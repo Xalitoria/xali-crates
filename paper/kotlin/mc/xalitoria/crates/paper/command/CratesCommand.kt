@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.builder.RequiredArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
 import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.bukkit.visiblePlayerNames
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.info
 import com.xalitoria.util.message.pass
@@ -886,16 +887,14 @@ class CratesCommand(private val plugin: XaliCrates) {
 
     private fun playerArg(): RequiredArgumentBuilder<CommandSourceStack, String> =
         Commands.argument("player", StringArgumentType.word()).suggests { ctx, b ->
-            val sender = ctx.source.sender
-            Bukkit.getOnlinePlayers().filter { sender !is Player || sender.canSee(it) }.map { it.name }
+            Bukkit.getServer().visiblePlayerNames(ctx.source.sender)
                 .filter { it.startsWith(b.remaining, ignoreCase = true) }.forEach(b::suggest)
             b.buildFuture()
         }
 
     private fun playerOrAllArg(): RequiredArgumentBuilder<CommandSourceStack, String> =
         Commands.argument("player", StringArgumentType.word()).suggests { ctx, b ->
-            val sender = ctx.source.sender
-            (listOf("all") + Bukkit.getOnlinePlayers().filter { sender !is Player || sender.canSee(it) }.map { it.name })
+            (listOf("all") + Bukkit.getServer().visiblePlayerNames(ctx.source.sender))
                 .filter { it.startsWith(b.remaining, ignoreCase = true) }
                 .forEach(b::suggest)
             b.buildFuture()
