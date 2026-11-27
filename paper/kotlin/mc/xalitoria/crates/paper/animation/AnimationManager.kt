@@ -11,6 +11,7 @@ import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.data.model.StageInventoryChange
+import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.NamedReward
 import mc.xalitoria.crates.paper.service.RewardRoller
 import net.kyori.adventure.text.format.TextDecoration
@@ -51,7 +52,7 @@ class AnimationManager(private val plugin: XaliCrates) {
 
     fun isInAnimation(playerId: UUID): Boolean = sessions.containsKey(playerId)
 
-    fun isAnimationInventory(inventory: Inventory?): Boolean = inventory?.holder is CrateAnimationHolder
+    fun isAnimationInventory(inventory: Inventory?): Boolean = inventory?.getHolder(false) is CrateAnimationHolder
 
     fun start(
         player: Player,
@@ -81,14 +82,22 @@ class AnimationManager(private val plugin: XaliCrates) {
     }
 
     fun handleClick(event: InventoryClickEvent) {
-        val holder = event.inventory.holder as? CrateAnimationHolder ?: return
+        val holder = event.inventory.getHolder(false) as? CrateAnimationHolder ?: return
         event.isCancelled = true
-        if (event.clickedInventory != event.view.topInventory) return
-        sessions[holder.playerId]?.onClick(event.slot)
+        val player = event.whoClicked as? Player ?: return
+        if (player.uniqueId != holder.playerId) return
+        if (event.clickedInventory !== event.view.topInventory) return
+        if (!GuiGuard.isHandledClick(event.click)) return
+        val slot = event.slot
+        // Defer click handling out of InventoryClickEvent so stage close/open or reward delivery never runs mid-click (B1).
+        player.runTask(plugin) {
+            if (!player.isOnline || player.openInventory.topInventory.getHolder(false) !== holder) return@runTask
+            sessions[holder.playerId]?.onClick(slot)
+        }
     }
 
     fun handleClose(event: InventoryCloseEvent) {
-        val holder = event.inventory.holder as? CrateAnimationHolder ?: return
+        val holder = event.inventory.getHolder(false) as? CrateAnimationHolder ?: return
         sessions[holder.playerId]?.onClose(event.player as? Player ?: return)
     }
 
@@ -165,13 +174,13 @@ class AnimationManager(private val plugin: XaliCrates) {
         }
 
         protected fun rewardStack(reward: NamedReward): ItemStack =
-            plugin.items.buildRewardPreviewItem(crateId, reward.id) ?: ItemStack(Material.DIAMOND)
+            GuiGuard.mark(plugin.items.buildRewardPreviewItem(crateId, reward.id) ?: ItemStack(Material.DIAMOND))
 
         protected fun fillerStack(materialName: String, name: String = " "): ItemStack {
             val mat = Material.matchMaterial(materialName.substringBefore(';')) ?: Material.GRAY_STAINED_GLASS_PANE
             val stack = ItemStack(if (mat.isItem) mat else Material.GRAY_STAINED_GLASS_PANE)
             stack.editMeta { it.customName(name.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
-            return stack
+            return GuiGuard.mark(stack)
         }
 
         protected fun buildAnimItem(item: AnimationItem, slot: Int = 0): ItemStack {
@@ -184,7 +193,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                 customModelData = item.customModelData,
                 itemModel = item.itemModel,
             )
-            return plugin.items.build(spec)
+            return GuiGuard.mark(plugin.items.build(spec))
         }
 
         protected fun deliverOnce() {
@@ -491,7 +500,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                         lore = [cfg.coverLore.replace("%remaining%", remaining.toString())],
                     ),
                 )
-                inv.setItem(slot, stack)
+                inv.setItem(slot, GuiGuard.mark(stack))
             }
         }
 
@@ -651,7 +660,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                     val token = cols[c]
                     if (token.isEmpty() || token.equals(sym.air, ignoreCase = true)) continue
                     val stack = resolveSymbol(token, slot)
-                    if (stack != null) inv.setItem(slot, stack)
+                    if (stack != null) inv.setItem(slot, GuiGuard.mark(stack))
                 }
             }
         }

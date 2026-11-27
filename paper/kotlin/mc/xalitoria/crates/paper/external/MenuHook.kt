@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper.external
 
+import com.xalitoria.util.bukkit.runTask
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.service.RewardRoller
 import net.xalitoria.menu.Action
@@ -269,8 +270,13 @@ class MenuHook(private val plugin: XaliCrates) {
     ) : Action {
         override fun run(ctx: MenuContext) {
             val id = ctx.parse(crateExpr).lowercase()
-            ctx.player.closeInventory()
-            plugin.openService.open(ctx.player, id, placed = null, force = false, skipAnimation = skip, virtual = virtual)
+            val player = ctx.player
+            // Defer close + open out of XaliMenu's InventoryClickEvent so vanilla never processes the click against a changed window.
+            player.runTask(plugin) {
+                if (!player.isOnline) return@runTask
+                player.closeInventory()
+                plugin.openService.open(player, id, placed = null, force = false, skipAnimation = skip, virtual = virtual)
+            }
         }
     }
 
@@ -281,6 +287,10 @@ class MenuHook(private val plugin: XaliCrates) {
     }
 
     private class ClaimKeyAction(private val plugin: XaliCrates, private val crateExpr: String, private val amount: Int) : Action {
+        init {
+            require(amount >= 1) { "amount must be at least 1, not $amount" }
+        }
+
         override fun run(ctx: MenuContext) {
             val id = ctx.parse(crateExpr).lowercase()
             plugin.keys.claimKey(ctx.player, id, amount) { ctx.refresh() }
@@ -288,6 +298,10 @@ class MenuHook(private val plugin: XaliCrates) {
     }
 
     private class DepositKeyAction(private val plugin: XaliCrates, private val crateExpr: String, private val amount: Int) : Action {
+        init {
+            require(amount >= 1) { "amount must be at least 1, not $amount" }
+        }
+
         override fun run(ctx: MenuContext) {
             val id = ctx.parse(crateExpr).lowercase()
             plugin.keys.depositKey(ctx.player, id, amount) { ctx.refresh() }

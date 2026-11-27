@@ -11,6 +11,7 @@ import mc.xalitoria.crates.paper.data.model.ObtainMethod
 import mc.xalitoria.crates.paper.data.model.RedeemDeliveryMode
 import mc.xalitoria.crates.paper.data.model.RewardConfig
 import mc.xalitoria.crates.paper.data.model.Validation
+import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import mc.xalitoria.crates.paper.service.RewardRoller
 import net.kyori.adventure.text.format.TextDecoration
@@ -44,7 +45,9 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         class RewardDetail(val crateId: String, val rewardId: String) : Screen { override lateinit var inv: Inventory }
     }
 
-    fun isEditorInventory(inventory: Inventory?): Boolean = inventory?.holder is Screen
+    fun isEditorInventory(inventory: Inventory?): Boolean = inventory?.getHolder(false) is Screen
+
+    fun isRewardsListInventory(inventory: Inventory?): Boolean = inventory?.getHolder(false) is Screen.RewardsList
 
     fun hasChatPrompt(playerId: UUID): Boolean = chatPrompts.containsKey(playerId)
 
@@ -90,7 +93,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
                     ).map { it.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) },
                 )
             }
-            inv.setItem(slot, stack)
+            inv.setItem(slot, GuiGuard.mark(stack))
         }
 
         if (page > 0) inv.setItem(45, button(Material.ARROW, "&aPrevious Page"))
@@ -205,7 +208,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
                 existingLore.add("&eClick to edit reward".toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
                 meta.lore(existingLore)
             }
-            inv.setItem(contentSlot(idx), stack)
+            inv.setItem(contentSlot(idx), GuiGuard.mark(stack))
         }
 
         if (page > 0) inv.setItem(45, button(Material.ARROW, "&aPrevious Page"))
@@ -231,7 +234,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         fillBorder(inv)
 
         val pct = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
-        inv.setItem(4, plugin.items.buildRewardPreviewItem(id, rewardId) ?: ItemStack(Material.DIAMOND))
+        inv.setItem(4, GuiGuard.mark(plugin.items.buildRewardPreviewItem(id, rewardId) ?: ItemStack(Material.DIAMOND)))
 
         inv.setItem(10, button(
             Material.PAPER,
@@ -286,22 +289,39 @@ class CrateEditorManager(private val plugin: XaliCrates) {
     }
 
     fun handleClick(event: InventoryClickEvent) {
-        val screen = event.inventory.holder as? Screen ?: return
+        val screen = event.inventory.getHolder(false) as? Screen ?: return
+        val resultBefore = event.result
+        event.isCancelled = true
         val player = event.whoClicked as? Player ?: return
 
-        // Allow picking up items in player's own bottom inventory only on RewardsList (for drag-and-drop onto slot 49)
-        if (event.clickedInventory != event.view.topInventory) {
-            if (screen !is Screen.RewardsList) event.isCancelled = true
+        // Allow picking up items in the player's own bottom inventory only on RewardsList (LEFT/RIGHT only, never shift/double-click).
+        if (event.clickedInventory !== event.view.topInventory) {
+            if (event.clickedInventory === player.inventory &&
+                GuiGuard.allowBottomPassThrough(screen is Screen.RewardsList, event.click) &&
+                !GuiGuard.isGuiItem(event.currentItem) &&
+                !GuiGuard.isGuiItem(event.cursor)
+            ) {
+                event.result = resultBefore
+            }
             return
         }
-        event.isCancelled = true
-        val slot = event.slot
+        if (!GuiGuard.isHandledClick(event.click)) return
 
-        when (screen) {
-            is Screen.CrateList -> handleCrateListClick(player, screen, slot)
-            is Screen.CrateDetail -> handleCrateDetailClick(player, screen, slot, event.click)
-            is Screen.RewardsList -> handleRewardsListClick(player, screen, slot, event.cursor)
-            is Screen.RewardDetail -> handleRewardDetailClick(player, screen, slot, event.click)
+        val slot = event.slot
+        val click = event.click
+        val cursor = if (screen is Screen.RewardsList) {
+            player.itemOnCursor.takeUnless { it.isEmpty || GuiGuard.isGuiItem(it) }?.clone()
+        } else null
+
+        // Defer screen transitions and inventory closes out of InventoryClickEvent so Paper finishes cancelling the click first.
+        player.runTask(plugin) {
+            if (!player.isOnline || player.openInventory.topInventory.getHolder(false) !== screen) return@runTask
+            when (screen) {
+                is Screen.CrateList -> handleCrateListClick(player, screen, slot)
+                is Screen.CrateDetail -> handleCrateDetailClick(player, screen, slot, click)
+                is Screen.RewardsList -> handleRewardsListClick(player, screen, slot, cursor)
+                is Screen.RewardDetail -> handleRewardDetailClick(player, screen, slot, click)
+            }
         }
     }
 
@@ -540,12 +560,14 @@ class CrateEditorManager(private val plugin: XaliCrates) {
     }
 
     private fun button(material: Material, name: String, lore: List<String> = []): ItemStack =
-        ItemStack(material).apply {
-            editMeta { meta ->
-                meta.customName(name.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
-                if (lore.isNotEmpty()) {
-                    meta.lore(lore.map { it.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) })
+        GuiGuard.mark(
+            ItemStack(material).apply {
+                editMeta { meta ->
+                    meta.customName(name.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
+                    if (lore.isNotEmpty()) {
+                        meta.lore(lore.map { it.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) })
+                    }
                 }
-            }
-        }
+            },
+        )
 }

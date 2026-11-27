@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper.listener
 
+import com.destroystokyo.paper.event.player.PlayerRecipeBookClickEvent
 import com.xalitoria.util.bukkit.runConsoleCommand
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.bukkit.runTaskLater
@@ -9,6 +10,7 @@ import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
+import mc.xalitoria.crates.paper.gui.GuiGuard
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.GameMode
 import org.bukkit.block.BlockFace
@@ -22,20 +24,52 @@ import org.bukkit.event.block.BlockExplodeEvent
 import org.bukkit.event.block.BlockPlaceEvent
 import org.bukkit.event.entity.EntityDamageByEntityEvent
 import org.bukkit.event.entity.EntityExplodeEvent
+import org.bukkit.event.entity.EntityPickupItemEvent
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
+import org.bukkit.event.inventory.InventoryCreativeEvent
 import org.bukkit.event.inventory.InventoryDragEvent
+import org.bukkit.event.player.PlayerDropItemEvent
 import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.world.ChunkLoadEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.inventory.EquipmentSlot
+import org.bukkit.inventory.ItemStack
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * All Folia-safe world, inventory, chat and connection listeners for XaliCrates.
  */
 class CrateListeners(private val plugin: XaliCrates) : Listener {
+    private val resyncPending = ConcurrentHashMap<UUID, Boolean>()
+
+    private fun scheduleResync(player: Player, sweep: Boolean = false) {
+        val id = player.uniqueId
+        var scheduled = false
+        resyncPending.compute(id) { _, existing ->
+            if (existing == null) {
+                scheduled = true
+                sweep
+            } else {
+                existing || sweep
+            }
+        }
+        if (!scheduled) return
+        player.runTaskLater(plugin, 1L) {
+            val shouldSweep = resyncPending.remove(id) ?: false
+            if (!player.isOnline) return@runTaskLater
+            if (shouldSweep || player.gameMode == GameMode.CREATIVE) GuiGuard.sweep(player)
+            player.updateInventory()
+        }
+    }
+
+    private fun hasCratesGuiOpen(player: Player): Boolean {
+        val top = player.openInventory.topInventory
+        return plugin.animations.isAnimationInventory(top) || plugin.editorGui.isEditorInventory(top)
+    }
 
     @EventHandler
     fun onChunkLoad(event: ChunkLoadEvent) {
@@ -45,7 +79,9 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler
     fun onJoin(event: PlayerJoinEvent) {
-        val uuid = event.player.uniqueId
+        val player = event.player
+        GuiGuard.sweep(player)
+        val uuid = player.uniqueId
         plugin.scope.launch {
             runCatching {
                 plugin.keys.load(uuid)
@@ -57,6 +93,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     @EventHandler
     fun onQuit(event: PlayerQuitEvent) {
         val player = event.player
+        resyncPending.remove(player.uniqueId)
         plugin.animations.handleQuit(player)
         plugin.proximity.forget(player.uniqueId)
         plugin.editorGui.forget(player.uniqueId)
@@ -75,26 +112,107 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onInventoryClick(event: InventoryClickEvent) {
+        val player = event.whoClicked as? Player
         if (plugin.animations.isAnimationInventory(event.inventory)) {
             plugin.animations.handleClick(event)
+            if (player != null && GuiGuard.needsResync(event.click, player.gameMode == GameMode.CREATIVE)) {
+                scheduleResync(player, sweep = player.gameMode == GameMode.CREATIVE)
+            }
             return
         }
         if (plugin.editorGui.isEditorInventory(event.inventory)) {
             plugin.editorGui.handleClick(event)
+            if (event.isCancelled && player != null && GuiGuard.needsResync(event.click, player.gameMode == GameMode.CREATIVE)) {
+                scheduleResync(player, sweep = player.gameMode == GameMode.CREATIVE)
+            }
+            return
         }
+        // Outside our GUIs, never allow a leaked crate animation or editor display stack to be moved.
+        if (GuiGuard.isGuiItem(event.currentItem) || GuiGuard.isGuiItem(event.cursor)) {
+            event.isCancelled = true
+            player?.let { scheduleResync(it, sweep = true) }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onInventoryCreative(event: InventoryCreativeEvent) {
+        val inGui = plugin.animations.isAnimationInventory(event.inventory) || plugin.editorGui.isEditorInventory(event.inventory)
+        val marked = GuiGuard.isGuiItem(event.cursor) || GuiGuard.isGuiItem(event.currentItem)
+        if (!inGui && !marked) return
+        event.isCancelled = true
+        if (GuiGuard.isGuiItem(event.cursor)) event.cursor = ItemStack.empty()
+        (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onInventoryClickMonitor(event: InventoryClickEvent) {
+        if (event.isCancelled) return
+        val anim = plugin.animations.isAnimationInventory(event.inventory)
+        val editor = !anim && plugin.editorGui.isEditorInventory(event.inventory)
+        if (!anim && !editor) return
+        val player = event.whoClicked as? Player ?: return
+        if (editor && event.clickedInventory === player.inventory &&
+            GuiGuard.allowBottomPassThrough(plugin.editorGui.isRewardsListInventory(event.inventory), event.click) &&
+            !GuiGuard.isGuiItem(event.currentItem) &&
+            !GuiGuard.isGuiItem(event.cursor)
+        ) {
+            return
+        }
+        plugin.logger.warning("Another plugin un-cancelled a ${event.click} click in a XaliCrates GUI for ${player.name}; resyncing inventory.")
+        scheduleResync(player, sweep = true)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onInventoryDrag(event: InventoryDragEvent) {
         if (plugin.animations.isAnimationInventory(event.inventory) || plugin.editorGui.isEditorInventory(event.inventory)) {
             event.isCancelled = true
+            (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = it.gameMode == GameMode.CREATIVE) }
+        } else if (GuiGuard.isGuiItem(event.oldCursor)) {
+            event.isCancelled = true
+            (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onInventoryDragMonitor(event: InventoryDragEvent) {
+        if (event.isCancelled) return
+        if (!plugin.animations.isAnimationInventory(event.inventory) && !plugin.editorGui.isEditorInventory(event.inventory)) return
+        val player = event.whoClicked as? Player ?: return
+        plugin.logger.warning("Another plugin un-cancelled an inventory drag in a XaliCrates GUI for ${player.name}; resyncing inventory.")
+        scheduleResync(player, sweep = true)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onRecipeBookClick(event: PlayerRecipeBookClickEvent) {
+        if (!hasCratesGuiOpen(event.player)) return
+        event.isCancelled = true
+        scheduleResync(event.player)
+    }
+
+    @EventHandler
+    fun onDrop(event: PlayerDropItemEvent) {
+        if (GuiGuard.isGuiItem(event.itemDrop.itemStack)) {
+            event.itemDrop.remove()
+            scheduleResync(event.player, sweep = true)
+        }
+    }
+
+    @EventHandler
+    fun onPickup(event: EntityPickupItemEvent) {
+        if (GuiGuard.isGuiItem(event.item.itemStack)) {
+            event.isCancelled = true
+            event.item.remove()
         }
     }
 
     @EventHandler
     fun onInventoryClose(event: InventoryCloseEvent) {
+        val player = event.player as? Player
         if (plugin.animations.isAnimationInventory(event.inventory)) {
             plugin.animations.handleClose(event)
+            player?.let { scheduleResync(it, sweep = true) }
+        } else if (plugin.editorGui.isEditorInventory(event.inventory)) {
+            player?.let { scheduleResync(it, sweep = true) }
         }
     }
 
