@@ -1,7 +1,7 @@
 package mc.xalitoria.crates.paper.data.db
 
-import com.xalitoria.database.Databases
-import com.xalitoria.database.inTransaction
+import com.xalitoria.util.database.Databases
+import com.xalitoria.util.database.inTransaction
 import com.xalitoria.util.config.DatabaseConfig
 import com.zaxxer.hikari.HikariDataSource
 import mc.xalitoria.crates.paper.XaliCrates

@@ -7,7 +7,6 @@ import io.papermc.paper.datacomponent.item.CustomModelData
 import io.papermc.paper.registry.RegistryAccess
 import io.papermc.paper.registry.RegistryKey
 import mc.xalitoria.crates.paper.XaliCrates
-import mc.xalitoria.crates.paper.data.model.AttributeSpec
 import mc.xalitoria.crates.paper.data.model.BannerPatternSpec
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FireworkConfig
@@ -21,7 +20,6 @@ import org.bukkit.DyeColor
 import org.bukkit.FireworkEffect
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
-import org.bukkit.attribute.Attribute
 import org.bukkit.attribute.AttributeModifier
 import org.bukkit.block.ShulkerBox
 import org.bukkit.block.banner.Pattern

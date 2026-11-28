@@ -4,7 +4,6 @@ import com.xalitoria.util.bukkit.coroutineScope
 import com.xalitoria.util.bukkit.register
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.config.YamlFile
-import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
@@ -22,14 +21,12 @@ import mc.xalitoria.crates.paper.data.db.DatabaseManager
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.CrateConfig
-import mc.xalitoria.crates.paper.editor.EditorApi
 import mc.xalitoria.crates.paper.editor.EditorFiles
 import mc.xalitoria.crates.paper.editor.EditorRelay
 import mc.xalitoria.crates.paper.editor.EditorServer
 import mc.xalitoria.crates.paper.editor.EditorSessions
 import mc.xalitoria.crates.paper.editor.PendingEdits
 import mc.xalitoria.crates.paper.external.CratesExpansion
-import mc.xalitoria.crates.paper.external.CustomItemHook
 import mc.xalitoria.crates.paper.external.EconomyHook
 import mc.xalitoria.crates.paper.external.MenuHook
 import mc.xalitoria.crates.paper.external.RedeemHook
