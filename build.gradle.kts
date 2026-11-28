@@ -28,7 +28,7 @@ paper {
     main = "mc.xalitoria.crates.paper.XaliCrates"
     prefix = "XaliCrates"
     author = "audizian"
-    website = "https://xalitoria.com"
+    website = "https://github.com/Xalitoria/xali-crates"
     description = "Customizable crates, animations, virtual keys, lucky chests, custom XaliMenu menus, and a web editor."
     apiVersion = "26.2"
     load = Load.POSTWORLD
