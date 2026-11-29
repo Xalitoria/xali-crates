@@ -132,6 +132,8 @@ data class MainConfig(
         val writeDefaults: Boolean = true,
         @YamlComment("XaliMenu menu opened by /crates.")
         val crates: String = "crates",
+        @YamlComment("XaliMenu menu opened for a placed multi-crate (receives the multi-crate id as arg 0).")
+        val multi: String = "crates-multi",
         @YamlComment("Default XaliMenu menu opened for reward previews (receives crate id as arg 0).")
         val preview: String = "crates-preview",
         @YamlComment("XaliMenu menu opened by /keys.")

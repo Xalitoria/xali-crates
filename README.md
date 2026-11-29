@@ -82,7 +82,9 @@ Standalone commands: `/xkeys` (also `/keys`, `/cratekeys`, `/xcratekeys`, `/crat
 
 ## XaliMenu integration
 
-On first start (when `menus.write-defaults: true`), XaliCrates writes four starter menus into `plugins/XaliMenu/menus/`: `crates.conf`, `crates-preview.conf`, `crates-keys.conf`, and `crates-history.conf`.
+On first start (when `menus.write-defaults: true`), XaliCrates writes five starter menus into `plugins/XaliMenu/menus/`: `crates.conf`, `crates-multi.conf`, `crates-preview.conf`, `crates-keys.conf`, and `crates-history.conf`.
+
+`/crates` opens `menus.crates` with no arguments, so that menu must not declare `args` (XaliMenu refuses to open a menu without every argument it declares, and prints its usage line). A placed multi-crate opens its own `menus.multi-crate` (default `menus.multi`, `crates-multi`) with the multi-crate's id as the argument. A `crates.conf` written by an earlier version that still has `args = ["multi"]` is not overwritten: delete its `args` line and the `multi-crate = "{multi}"` catalog setting, or delete the file, then run `/xmenu reload`.
 
 Registered XaliMenu extensions:
 - **Catalogs**: `xalicrates:crates`, `xalicrates:rewards`, `xalicrates:keys`, `xalicrates:history`.
@@ -150,6 +152,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/ValidationAndRegistryTest.kt` | Starter crate/animation round-trip and validation rules. |
 | `crates/paper/test/ProximityRulesTest.kt` | Hide radius: `0`, negative and non-finite radii are off, the distance is straight-line and inclusive, other worlds are not near, and two players hide only when they share a crate. |
 | `crates/paper/test/CrateToggleTest.kt` | A crate saved with `enabled: false` (what `admin disable` writes) loads back disabled and is switched on again by saving it enabled. |
+| `crates/paper/test/DefaultMenusTest.kt` | The `/crates` menu declares no `args` and uses no `{multi}`, the multi-crate menu declares `args = ["multi"]`, and the preview menu takes the crate. |
 | `crates/paper/test/ConfigFilesTest.kt` | `config.yml` and `language/en-us.yml` are written on the first start and an edited language file is read back. |
 | `crates/paper/test/CratesDatabaseTest.kt` | Guarded virtual key/crate updates, concurrent consumption, transfers, cooldowns, history pruning. |
 | `crates/paper/test/SpecializedCratesMigratorTest.kt` | Full migration of crates, multi-crates, animations, menus, and flatfile data. |

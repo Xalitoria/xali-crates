@@ -461,7 +461,7 @@ data class LuckyChestConfig(
 data class CrateMenusConfig(
     /** XaliMenu menu name opened to preview this crate's rewards (defaults to `menus.preview` from `config.yml`). */
     val preview: String? = null,
-    /** XaliMenu menu name opened when this crate is a multi-crate (defaults to `menus.crates` from `config.yml`). */
+    /** XaliMenu menu name opened when this crate is a multi-crate (defaults to `menus.multi` from `config.yml`). */
     @SerialName("multi-crate")
     val multiCrate: String? = null,
 )

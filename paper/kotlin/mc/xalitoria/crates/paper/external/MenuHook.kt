@@ -121,10 +121,12 @@ class MenuHook(private val plugin: XaliCrates) {
         return true
     }
 
+    /** `/crates` opens the hub menu, which takes no arguments; a multi-crate opens its own menu with its id as the argument. */
     fun openCratesHub(player: Player, multiCrateId: String? = null): Boolean {
-        val crateMenu = multiCrateId?.let { plugin.crates[it.lowercase()]?.menus?.multiCrate }
-        val menuName = crateMenu?.takeIf { it.isNotBlank() } ?: plugin.config.data.menus.crates
-        return if (multiCrateId != null) open(player, menuName, [multiCrateId]) else open(player, menuName)
+        if (multiCrateId == null) return open(player, plugin.config.data.menus.crates)
+        val crateMenu = plugin.crates[multiCrateId.lowercase()]?.menus?.multiCrate
+        val menuName = crateMenu?.takeIf { it.isNotBlank() } ?: plugin.config.data.menus.multi
+        return open(player, menuName, [multiCrateId])
     }
 
     fun openPreview(player: Player, crateId: String): Boolean {
@@ -145,6 +147,7 @@ class MenuHook(private val plugin: XaliCrates) {
         val cfg = plugin.config.data.menus
         val mapping = listOf(
             cfg.crates to "/menu/crates.conf",
+            cfg.multi to "/menu/crates-multi.conf",
             cfg.preview to "/menu/crates-preview.conf",
             cfg.keys to "/menu/crates-keys.conf",
             cfg.history to "/menu/crates-history.conf",

@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "crateRoot": "CrateConfig",
   "animationRoot": "AnimationConfig",
   "builtinAnimations": [
@@ -1098,7 +1098,7 @@
           },
           "required": false,
           "nullable": true,
-          "doc": "XaliMenu menu name opened when this crate is a multi-crate (defaults to `menus.crates` from `config.yml`)."
+          "doc": "XaliMenu menu name opened when this crate is a multi-crate (defaults to `menus.multi` from `config.yml`)."
         }
       ]
     },
