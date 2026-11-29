@@ -46,7 +46,6 @@ import net.kyori.adventure.text.event.HoverEvent
 import net.xalitoria.crates.XaliCratesApi
 import org.bukkit.command.CommandSender
 import org.bukkit.permissions.Permission
-import org.bukkit.permissions.PermissionDefault
 import org.bukkit.plugin.ServicePriority
 import org.bukkit.plugin.java.JavaPlugin
 import java.net.URLEncoder
@@ -368,24 +367,8 @@ class XaliCrates : JavaPlugin() {
 
     private fun registerPermissions() {
         val pm = server.pluginManager
-        val defaults = listOf(
-            Permissions.USE to PermissionDefault.TRUE,
-            Permissions.KEYS to PermissionDefault.TRUE,
-            Permissions.KEYS_SEND to PermissionDefault.TRUE,
-            Permissions.CLAIM to PermissionDefault.TRUE,
-            Permissions.PREVIEW to PermissionDefault.TRUE,
-            Permissions.HISTORY to PermissionDefault.TRUE,
-            Permissions.LUCKY_CHEST to PermissionDefault.TRUE,
-            Permissions.LUCKY_CHEST_TOGGLE to PermissionDefault.TRUE,
-            Permissions.PLACE_BYPASS to PermissionDefault.OP,
-            Permissions.ADMIN to PermissionDefault.OP,
-            Permissions.ADMIN_GIVE to PermissionDefault.OP,
-            Permissions.ADMIN_TAKE to PermissionDefault.OP,
-            Permissions.ADMIN_EDIT to PermissionDefault.OP,
-            Permissions.ADMIN_MIGRATE to PermissionDefault.OP,
-        )
-        for ([node, def] in defaults) {
-            if (pm.getPermission(node) == null) pm.addPermission(Permission(node, def))
+        for ([node, default] in Permissions.DEFAULTS) {
+            if (pm.getPermission(node) == null) pm.addPermission(Permission(node, default))
         }
     }
 

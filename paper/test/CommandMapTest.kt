@@ -16,11 +16,8 @@ import java.lang.reflect.Proxy
 
 /** The command map, walked with Brigadier's own dispatcher: no server, a sender that is only a set of permissions. */
 class CommandMapTest {
-    private val everything = setOf(
-        Permissions.USE, Permissions.KEYS, Permissions.KEYS_SEND, Permissions.CLAIM, Permissions.PREVIEW, Permissions.HISTORY,
-        Permissions.LUCKY_CHEST_TOGGLE, Permissions.ADMIN, Permissions.ADMIN_GIVE, Permissions.ADMIN_TAKE, Permissions.ADMIN_EDIT,
-        Permissions.ADMIN_MIGRATE,
-    )
+    /** Every node the plugin registers: a sender who holds them all must see the whole map. */
+    private val everything: Set<String> = Permissions.DEFAULTS.keys
     private val players = setOf(
         Permissions.USE, Permissions.KEYS, Permissions.KEYS_SEND, Permissions.CLAIM, Permissions.PREVIEW, Permissions.HISTORY,
         Permissions.LUCKY_CHEST_TOGGLE,
@@ -75,10 +72,10 @@ class CommandMapTest {
             open <crate>
             open <crate> <player>
             open <crate> <player> force
-            place <crate>
-            place <crate> <world> <x> <y> <z>
-            placed remove
-            placed clear <crate>
+            set <crate>
+            set <crate> <world> <x> <y> <z>
+            unset
+            unset all <crate>
             player <player> keys
             player <player> key give <crate>
             player <player> key give <crate> virtual
@@ -133,7 +130,7 @@ class CommandMapTest {
     fun eachStaffPermissionOpensItsOwnPart() {
         val admin = usage(players + Permissions.ADMIN)
         assertTrue("enable <crate>" in admin && "disable <crate>" in admin && "open <crate>" in admin && "player <player> keys" in admin && "reload" in admin)
-        assertFalse(admin.any { it.startsWith("place") || it.startsWith("editor") || it.startsWith("migrate") || " key " in it })
+        assertFalse(admin.any { it.startsWith("set ") || it.startsWith("unset") || it.startsWith("editor") || it.startsWith("migrate") || " key " in it })
 
         val give = usage(players + Permissions.ADMIN_GIVE)
         assertTrue("player <player> key give <crate>" in give && "player <player> crate give <crate>" in give)
@@ -144,10 +141,27 @@ class CommandMapTest {
         assertFalse(take.any { " give" in it })
 
         val edit = usage(players + Permissions.ADMIN_EDIT)
-        assertTrue("place <crate>" in edit && "placed clear <crate>" in edit && "editor" in edit && "web" in edit && "edits" in edit)
+        assertTrue("set <crate>" in edit && "unset all <crate>" in edit && "editor" in edit && "web" in edit && "edits" in edit)
         assertFalse(edit.any { it.startsWith("enable") || it == "reload" || it.startsWith("migrate") })
 
         assertEquals(["migrate specializedcrates", "migrate specializedcrates <options>"], usage(players + Permissions.ADMIN_MIGRATE).filter { it.startsWith("migrate") })
+    }
+
+    @Test
+    fun everyCommandNodeIsOneTheCommandsNeed() {
+        val full = usage(everything)
+        // Lucky chests and the placement bypass are checked by the listeners, not by a command.
+        for (node in everything - Permissions.LUCKY_CHEST - Permissions.PLACE_BYPASS) {
+            assertTrue(usage(everything - node) != full, "$node is registered but no command asks for it")
+        }
+    }
+
+    @Test
+    fun theReadmeListsEveryNode() {
+        val readme = java.nio.file.Path.of("..", "README.md")
+        org.junit.jupiter.api.Assumptions.assumeTrue(java.nio.file.Files.exists(readme), "README.md is not next to the module")
+        val text = java.nio.file.Files.readString(readme)
+        for (node in everything) assertTrue("`$node`" in text, "README.md does not list $node")
     }
 
     @Test
@@ -161,8 +175,8 @@ class CommandMapTest {
             "", "help", "preview starter", "keys", "keys send Notch starter 5", "claim", "claim starter 3", "history 20",
             "list", "info starter", "enable starter", "disable starter",
             "open starter", "open starter all", "open starter Notch force",
-            "place starter", "place starter world 10 64 -20",
-            "placed remove", "placed clear starter",
+            "set starter world 10 64 -20",
+            "set starter", "unset", "unset all starter",
             "player Notch keys", "player all key give starter", "player Notch key give starter 5 virtual",
             "player Notch key take starter virtual", "player all crate give starter 2",
             "editor", "editor starter", "web", "web stop", "web starter auto-reload", "share readonly starter", "share stop",
@@ -176,7 +190,7 @@ class CommandMapTest {
     @Test
     fun theOldNamesAreGone() {
         for (input in listOf(
-            "givekey Notch starter", "takekey Notch starter", "givecrate Notch starter", "forceopen starter",
+            "givekey Notch starter", "takekey Notch starter", "givecrate Notch starter", "forceopen starter", "place starter", "placed remove", "placed clear starter",
             "setcrate starter", "spawncrate starter world 1 2 3", "deletecrate", "delall starter",
             "validate", "toggleparticles", "admin enable starter", "open starter Notch virtual", "player Notch key give starter 5 --virtual",
             "keys Notch", "crate list", "crate starter info", "crate starter enable",
@@ -195,7 +209,7 @@ class CommandMapTest {
         assertTrue("migrate" !in commands.help("xalicrates", admin = true, give = true, edit = true))
         assertTrue("migrate specializedcrates" in commands.help("xalicrates", migrate = true))
         assertTrue("key give|take" in commands.help("xalicrates", give = true))
-        assertTrue("placed remove|clear" in commands.help("xalicrates", edit = true))
+        assertTrue("unset [all <crate>]" in commands.help("xalicrates", edit = true))
         // Every command a help line names is one the map has.
         val everyone = commands.help("xalicrates", admin = true, give = true, edit = true, migrate = true)
         for (word in listOf("list", "enable|disable <crate>", "player <player> keys", "particles", "auto-reload", "edits")) {

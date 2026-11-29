@@ -59,8 +59,8 @@ data class MessageConfig(
         """.trimIndent(),
         @SerialName("edit-help")
         private val editHelp: String = """
-            &d/{0} &rplace <crate> [<world> <x> <y> <z>] &7- place a crate where you look, or at a position
-            &d/{0} &rplaced remove|clear <crate> &7- remove the crate you look at, or every one of a crate
+            &d/{0} &rset <crate> [<world> <x> <y> <z>] &7- place a crate where you look, or at a position
+            &d/{0} &runset [all <crate>] &7- remove the crate you look at, or every placed one of a crate
             &d/{0} &reditor [crate] &7- open the in-game crate editor
             &d/{0} &rweb [crate] [auto-reload]|stop &7- open the web editor
             &d/{0} &rshare [readonly] [crate]|stop &7- share a web editor link

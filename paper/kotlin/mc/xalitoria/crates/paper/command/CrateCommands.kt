@@ -19,11 +19,11 @@ import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 
 /**
- * Staff commands about crates, verb first and the crate after it, as in `enable <crate>`: `list`, `info`, `enable`, `disable`,
- * `open` and `place`, and the crates that stand in the world (`placed`).
+ * Staff commands about crates, verb first and the crate after it, as in `enable <crate>`: `list`, `info`, `enable`, `disable` and
+ * `open`, and `set` and `unset` for the crates that stand in the world.
  */
 internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
-    /** `/xalicrates list`, `info <crate>`, `enable <crate>`, `disable <crate>`, `open <crate> [<player|all> [force]]` and `place <crate> [<world> <x> <y> <z>]`. */
+    /** `/xalicrates list`, `info <crate>`, `enable <crate>`, `disable <crate>`, `open <crate> [<player|all> [force]]`, `set <crate> [<world> <x> <y> <z>]` and `unset [all <crate>]`. */
     fun nodes(): List<LiteralArgumentBuilder<CommandSourceStack>> = [
         Commands.literal("list").permission(Permissions.ADMIN).executes { run(it) { sender -> listCrates(sender) } },
         Commands.literal("info").permission(Permissions.ADMIN)
@@ -45,7 +45,7 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                             ),
                     ),
             ),
-        Commands.literal("place").permission(Permissions.ADMIN_EDIT)
+        Commands.literal("set").permission(Permissions.ADMIN_EDIT)
             .then(
                 crateArg()
                     .executes { run(it) { sender -> withPlayer(sender) { p -> setCrateHere(p, str(it, "crate")) } } }
@@ -68,13 +68,10 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                             ),
                     ),
             ),
+        Commands.literal("unset").permission(Permissions.ADMIN_EDIT)
+            .executes { run(it) { sender -> withPlayer(sender) { p -> deleteTargetCrate(p) } } }
+            .then(Commands.literal("all").then(crateArg().executes { run(it) { sender -> deleteAllPlaced(sender, str(it, "crate")) } })),
     ]
-
-    /** `/xalicrates placed remove` (the one in sight) and `placed clear <crate>` (every one of a crate). */
-    fun placedNode(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("placed")
-        .permission(Permissions.ADMIN_EDIT)
-        .then(Commands.literal("remove").executes { run(it) { sender -> withPlayer(sender) { p -> deleteTargetCrate(p) } } })
-        .then(Commands.literal("clear").then(crateArg().executes { run(it) { sender -> deleteAllPlaced(sender, str(it, "crate")) } }))
 
     // ---- Handlers
 
