@@ -19,54 +19,56 @@ import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 
 /**
- * Staff commands whose subject is a crate, in the order a sentence reads: `crate <crate> <verb>`, plus `crate list` and the
- * crates that stand in the world (`placed`).
+ * Staff commands about crates, verb first and the crate after it, as in `enable <crate>`: `list`, `info`, `enable`, `disable`,
+ * `open` and `place`, and the crates that stand in the world (`placed`).
  */
 internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
-    /** `/xalicrates crate list` and `crate <crate> info|enable|disable|open|place`. */
-    fun crateNode(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("crate")
-        .permission(Permissions.ADMIN, Permissions.ADMIN_EDIT)
-        .then(Commands.literal("list").permission(Permissions.ADMIN).executes { run(it) { sender -> listCrates(sender) } })
-        .then(
-            crateArg()
-                .then(Commands.literal("info").permission(Permissions.ADMIN).executes { run(it) { sender -> crateInfo(sender, str(it, "crate")) } })
-                .then(Commands.literal("enable").permission(Permissions.ADMIN).executes { run(it) { sender -> setCrateEnabled(sender, str(it, "crate"), true) } })
-                .then(Commands.literal("disable").permission(Permissions.ADMIN).executes { run(it) { sender -> setCrateEnabled(sender, str(it, "crate"), false) } })
-                .then(
-                    Commands.literal("open").permission(Permissions.ADMIN)
-                        .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.openService.open(p, str(it, "crate"), null, force = false, virtual = true) } } }
-                        .then(
-                            playerOrAllArg()
-                                .executes { run(it) { sender -> openForTarget(sender, str(it, "crate"), str(it, "player"), force = false) } }
-                                .then(
-                                    Commands.literal("force")
-                                        .executes { run(it) { sender -> openForTarget(sender, str(it, "crate"), str(it, "player"), force = true) } },
-                                ),
-                        ),
-                )
-                .then(
-                    Commands.literal("place").permission(Permissions.ADMIN_EDIT)
-                        .executes { run(it) { sender -> withPlayer(sender) { p -> setCrateHere(p, str(it, "crate")) } } }
-                        .then(
-                            Commands.argument("world", StringArgumentType.word())
-                                .suggests { _, b -> b.suggestMatching(Bukkit.getWorlds().map { it.name }) }
-                                .then(
-                                    Commands.argument("x", IntegerArgumentType.integer())
-                                        .then(
-                                            Commands.argument("y", IntegerArgumentType.integer())
-                                                .then(
-                                                    Commands.argument("z", IntegerArgumentType.integer())
-                                                        .executes {
-                                                            run(it) { sender ->
-                                                                spawnCrateAt(sender, str(it, "crate"), str(it, "world"), num(it, "x"), num(it, "y"), num(it, "z"))
-                                                            }
-                                                        },
-                                                ),
-                                        ),
-                                ),
-                        ),
-                ),
-        )
+    /** `/xalicrates list`, `info <crate>`, `enable <crate>`, `disable <crate>`, `open <crate> [<player|all> [force]]` and `place <crate> [<world> <x> <y> <z>]`. */
+    fun nodes(): List<LiteralArgumentBuilder<CommandSourceStack>> = [
+        Commands.literal("list").permission(Permissions.ADMIN).executes { run(it) { sender -> listCrates(sender) } },
+        Commands.literal("info").permission(Permissions.ADMIN)
+            .then(crateArg().executes { run(it) { sender -> crateInfo(sender, str(it, "crate")) } }),
+        Commands.literal("enable").permission(Permissions.ADMIN)
+            .then(crateArg().executes { run(it) { sender -> setCrateEnabled(sender, str(it, "crate"), true) } }),
+        Commands.literal("disable").permission(Permissions.ADMIN)
+            .then(crateArg().executes { run(it) { sender -> setCrateEnabled(sender, str(it, "crate"), false) } }),
+        Commands.literal("open").permission(Permissions.ADMIN)
+            .then(
+                crateArg()
+                    .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.openService.open(p, str(it, "crate"), null, force = false, virtual = true) } } }
+                    .then(
+                        playerOrAllArg()
+                            .executes { run(it) { sender -> openForTarget(sender, str(it, "crate"), str(it, "player"), force = false) } }
+                            .then(
+                                Commands.literal("force")
+                                    .executes { run(it) { sender -> openForTarget(sender, str(it, "crate"), str(it, "player"), force = true) } },
+                            ),
+                    ),
+            ),
+        Commands.literal("place").permission(Permissions.ADMIN_EDIT)
+            .then(
+                crateArg()
+                    .executes { run(it) { sender -> withPlayer(sender) { p -> setCrateHere(p, str(it, "crate")) } } }
+                    .then(
+                        Commands.argument("world", StringArgumentType.word())
+                            .suggests { _, b -> b.suggestMatching(Bukkit.getWorlds().map { it.name }) }
+                            .then(
+                                Commands.argument("x", IntegerArgumentType.integer())
+                                    .then(
+                                        Commands.argument("y", IntegerArgumentType.integer())
+                                            .then(
+                                                Commands.argument("z", IntegerArgumentType.integer())
+                                                    .executes {
+                                                        run(it) { sender ->
+                                                            spawnCrateAt(sender, str(it, "crate"), str(it, "world"), num(it, "x"), num(it, "y"), num(it, "z"))
+                                                        }
+                                                    },
+                                            ),
+                                    ),
+                            ),
+                    ),
+            ),
+    ]
 
     /** `/xalicrates placed remove` (the one in sight) and `placed clear <crate>` (every one of a crate). */
     fun placedNode(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("placed")

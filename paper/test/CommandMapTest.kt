@@ -68,15 +68,15 @@ class CommandMapTest {
             history
             history <limit>
             luckychest
-            crate list
-            crate <crate> info
-            crate <crate> enable
-            crate <crate> disable
-            crate <crate> open
-            crate <crate> open <player>
-            crate <crate> open <player> force
-            crate <crate> place
-            crate <crate> place <world> <x> <y> <z>
+            list
+            info <crate>
+            enable <crate>
+            disable <crate>
+            open <crate>
+            open <crate> <player>
+            open <crate> <player> force
+            place <crate>
+            place <crate> <world> <x> <y> <z>
             placed remove
             placed clear <crate>
             player <player> keys
@@ -132,20 +132,20 @@ class CommandMapTest {
     @Test
     fun eachStaffPermissionOpensItsOwnPart() {
         val admin = usage(players + Permissions.ADMIN)
-        assertTrue("crate <crate> enable" in admin && "crate <crate> disable" in admin && "player <player> keys" in admin && "reload" in admin)
-        assertFalse(admin.any { it.startsWith("placed") || it.startsWith("editor") || it.startsWith("migrate") || " place" in it || " key " in it })
+        assertTrue("enable <crate>" in admin && "disable <crate>" in admin && "open <crate>" in admin && "player <player> keys" in admin && "reload" in admin)
+        assertFalse(admin.any { it.startsWith("place") || it.startsWith("editor") || it.startsWith("migrate") || " key " in it })
 
         val give = usage(players + Permissions.ADMIN_GIVE)
         assertTrue("player <player> key give <crate>" in give && "player <player> crate give <crate>" in give)
-        assertFalse(give.any { " key take" in it || it.startsWith("crate ") || it == "reload" })
+        assertFalse(give.any { " key take" in it || it.startsWith("enable") || it == "reload" })
 
         val take = usage(players + Permissions.ADMIN_TAKE)
         assertTrue("player <player> key take <crate>" in take)
         assertFalse(take.any { " give" in it })
 
         val edit = usage(players + Permissions.ADMIN_EDIT)
-        assertTrue("crate <crate> place" in edit && "placed clear <crate>" in edit && "editor" in edit && "web" in edit && "edits" in edit)
-        assertFalse(edit.any { it.endsWith(" enable") || it == "reload" || it.startsWith("migrate") })
+        assertTrue("place <crate>" in edit && "placed clear <crate>" in edit && "editor" in edit && "web" in edit && "edits" in edit)
+        assertFalse(edit.any { it.startsWith("enable") || it == "reload" || it.startsWith("migrate") })
 
         assertEquals(["migrate specializedcrates", "migrate specializedcrates <options>"], usage(players + Permissions.ADMIN_MIGRATE).filter { it.startsWith("migrate") })
     }
@@ -159,9 +159,9 @@ class CommandMapTest {
     fun commandsThatRun() {
         for (input in listOf(
             "", "help", "preview starter", "keys", "keys send Notch starter 5", "claim", "claim starter 3", "history 20",
-            "crate list", "crate starter info", "crate starter enable", "crate starter disable",
-            "crate starter open", "crate starter open all", "crate starter open Notch force",
-            "crate starter place", "crate starter place world 10 64 -20",
+            "list", "info starter", "enable starter", "disable starter",
+            "open starter", "open starter all", "open starter Notch force",
+            "place starter", "place starter world 10 64 -20",
             "placed remove", "placed clear starter",
             "player Notch keys", "player all key give starter", "player Notch key give starter 5 virtual",
             "player Notch key take starter virtual", "player all crate give starter 2",
@@ -176,10 +176,10 @@ class CommandMapTest {
     @Test
     fun theOldNamesAreGone() {
         for (input in listOf(
-            "givekey Notch starter", "takekey Notch starter", "givecrate Notch starter", "open starter", "forceopen starter",
-            "setcrate starter", "spawncrate starter world 1 2 3", "deletecrate", "delall starter", "list", "info starter",
-            "validate", "toggleparticles", "admin enable starter", "crate starter forceopen", "player Notch key give starter 5 --virtual",
-            "keys Notch", "crate starter open Notch virtual",
+            "givekey Notch starter", "takekey Notch starter", "givecrate Notch starter", "forceopen starter",
+            "setcrate starter", "spawncrate starter world 1 2 3", "deletecrate", "delall starter",
+            "validate", "toggleparticles", "admin enable starter", "open starter Notch virtual", "player Notch key give starter 5 --virtual",
+            "keys Notch", "crate list", "crate starter info", "crate starter enable",
         )) {
             assertFalse(runnable(everything, input), "/xalicrates $input should not exist")
         }
@@ -198,7 +198,7 @@ class CommandMapTest {
         assertTrue("placed remove|clear" in commands.help("xalicrates", edit = true))
         // Every command a help line names is one the map has.
         val everyone = commands.help("xalicrates", admin = true, give = true, edit = true, migrate = true)
-        for (word in listOf("crate list", "crate <crate> enable|disable", "player <player> keys", "particles", "auto-reload", "edits")) {
+        for (word in listOf("list", "enable|disable <crate>", "player <player> keys", "particles", "auto-reload", "edits")) {
             assertTrue(word in everyone, "help does not mention $word")
         }
         assertFalse(listOf("givekey", "setcrate", "delall", "toggleparticles", "forceopen").any { it in everyone })

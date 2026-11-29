@@ -45,10 +45,10 @@ data class MessageConfig(
         """.trimIndent(),
         @SerialName("admin-help")
         private val adminHelp: String = """
-            &d/{0} &rcrate list &7- list the crates
-            &d/{0} &rcrate <crate> info &7- show a crate
-            &d/{0} &rcrate <crate> enable|disable &7- turn a crate on or off at once
-            &d/{0} &rcrate <crate> open [<player|all> [force]] &7- open a crate for players
+            &d/{0} &rlist &7- list the crates
+            &d/{0} &rinfo <crate> &7- show a crate
+            &d/{0} &renable|disable <crate> &7- turn a crate on or off at once
+            &d/{0} &ropen <crate> [<player|all> [force]] &7- open a crate for players
             &d/{0} &rplayer <player> keys &7- view a player's virtual keys
             &d/{0} &rerrors|reload|debug|particles &7- configuration problems, reload, debug log, ambient particles
         """.trimIndent(),
@@ -59,7 +59,7 @@ data class MessageConfig(
         """.trimIndent(),
         @SerialName("edit-help")
         private val editHelp: String = """
-            &d/{0} &rcrate <crate> place [<world> <x> <y> <z>] &7- place a crate where you look, or at a position
+            &d/{0} &rplace <crate> [<world> <x> <y> <z>] &7- place a crate where you look, or at a position
             &d/{0} &rplaced remove|clear <crate> &7- remove the crate you look at, or every one of a crate
             &d/{0} &reditor [crate] &7- open the in-game crate editor
             &d/{0} &rweb [crate] [auto-reload]|stop &7- open the web editor

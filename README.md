@@ -36,7 +36,7 @@
 Main command: `/xalicrates` (also `/crates`, `/xcrates`, `/crate`, `/xcrate`).
 Standalone commands: `/xkeys` (also `/keys`, `/cratekeys`, `/xcratekeys`, `/cratekey`, `/xcratekey`), `/xrewards` (also `/rewards`).
 
-The map is laid out as LuckPerms lays out `/lp`. What a player does for themselves is a verb at the top. A staff command names its subject first and the verb after it: `crate <crate> <verb>` and `player <player> <thing> <verb>`. A node is hidden from tab completion and `help` for a sender who may not run it, and `help` lists only the sections a sender holds a permission for. Arguments in `<>` are required, in `[]` optional; `<player|all>` accepts `all` for everyone online.
+The map is laid out as LuckPerms lays out `/lp`. What a player does for themselves is a verb at the top. A staff command puts the verb first and then what it is about (`enable <crate>`), or names its subject first when that has verbs of its own (`player <player> key give <crate>`, `placed clear <crate>`). A node is hidden from tab completion and `help` for a sender who may not run it, and `help` lists only the sections a sender holds a permission for. Arguments in `<>` are required, in `[]` optional; `<player|all>` accepts `all` for everyone online.
 
 **Player**
 
@@ -55,11 +55,11 @@ The map is laid out as LuckPerms lays out `/lp`. What a player does for themselv
 
 | Command | Permission | What it does |
 |---|---|---|
-| `/xalicrates crate list` | `xalicrates.admin` | Lists the crates, whether each is on, its rewards and how many stand in worlds. |
-| `/xalicrates crate <crate> info` | `xalicrates.admin` | Shows one crate. |
-| `/xalicrates crate <crate> enable\|disable` | `xalicrates.admin` | Emergency switch: turns a crate off (or on) at once, with no reload, and saves `enabled` to its file so it stays that way after a restart. A disabled crate cannot be opened (by command, key click or menu), and is left out of the menus that list only enabled crates. |
-| `/xalicrates crate <crate> open [<player\|all> [force]]` | `xalicrates.admin` | Opens a crate for yourself or for players; `force` skips keys and cooldown. |
-| `/xalicrates crate <crate> place [<world> <x> <y> <z>]` | `xalicrates.admin.edit` | Places a crate on the block you look at, or at a position. |
+| `/xalicrates list` | `xalicrates.admin` | Lists the crates, whether each is on, its rewards and how many stand in worlds. |
+| `/xalicrates info <crate>` | `xalicrates.admin` | Shows one crate. |
+| `/xalicrates enable\|disable <crate>` | `xalicrates.admin` | Emergency switch: turns a crate off (or on) at once, with no reload, and saves `enabled` to its file so it stays that way after a restart. A disabled crate cannot be opened (by command, key click or menu), and is left out of the menus that list only enabled crates. |
+| `/xalicrates open <crate> [<player\|all> [force]]` | `xalicrates.admin` | Opens a crate for yourself or for players; `force` skips keys and cooldown. |
+| `/xalicrates place <crate> [<world> <x> <y> <z>]` | `xalicrates.admin.edit` | Places a crate on the block you look at, or at a position. |
 | `/xalicrates placed remove` / `placed clear <crate>` | `xalicrates.admin.edit` | Removes the placed crate you look at, or every placed instance of a crate. |
 | `/xalicrates player <player> keys` | `xalicrates.admin` | Lists a player's virtual keys and crates, online or not. |
 | `/xalicrates player <player\|all> key give\|take <crate> [amount] [virtual]` | `xalicrates.admin.give` / `.take` | Gives or removes physical keys, or with `virtual` the balance in the database (the only way to reach someone offline). |
