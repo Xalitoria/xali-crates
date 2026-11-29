@@ -224,9 +224,7 @@ class XaliCrates : JavaPlugin() {
 
         val cmd = CratesCommand(this)
         lifecycleManager.registerEventHandler(LifecycleEvents.COMMANDS) { event ->
-            event.registrar().register(this, cmd.mainBuilder().build(), cmd.description, cmd.aliases)
-            event.registrar().register(this, cmd.keysBuilder().build(), cmd.keysDescription, cmd.keysAliases)
-            event.registrar().register(this, cmd.rewardsBuilder().build(), cmd.rewardsDescription, cmd.rewardsAliases)
+            cmd.register(event.registrar())
         }
 
         logger.info(

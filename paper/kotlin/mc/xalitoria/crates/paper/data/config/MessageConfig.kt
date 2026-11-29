@@ -37,24 +37,38 @@ data class MessageConfig(
             $HEAD &dHELP
             &d/{0} &r- open the virtual crates menu
             &d/{0} &rpreview <crate> &7- preview a crate's rewards
-            &d/{0} &rkeys [send <player> <crate> <amount>] &7- view or send virtual keys
-            &d/{0} &rclaim &7- withdraw virtual keys as physical keys
+            &d/{0} &rkeys [list|send <player> <crate> <amount>] &7- view or send virtual keys
+            &d/{0} &rclaim [crate] [amount] &7- withdraw virtual keys as physical keys
             &d/{0} &rdeposit <crate> [amount] &7- deposit physical keys as virtual keys
             &d/{0} &rhistory [limit] &7- view your recent crate openings
             &d/{0} &rluckychest &7- toggle lucky chest spawns
         """.trimIndent(),
+        @SerialName("admin-help")
         private val adminHelp: String = """
-            &d/{0} &rgivekey|takekey <player> <crate> [amount] [--virtual] &7- manage keys
-            &d/{0} &rgivecrate <player> <crate> [amount] [--virtual] &7- give crate items
-            &d/{0} &ropen|forceopen <crate> <player|all> &7- open a crate for a player
-            &d/{0} &rsetcrate|spawncrate|deletecrate|delall &7- manage placed crates
+            &d/{0} &rcrate list &7- list the crates
+            &d/{0} &rcrate <crate> info &7- show a crate
+            &d/{0} &rcrate <crate> enable|disable &7- turn a crate on or off at once
+            &d/{0} &rcrate <crate> open [<player|all> [force]] &7- open a crate for players
+            &d/{0} &rplayer <player> keys &7- view a player's virtual keys
+            &d/{0} &rerrors|reload|debug|particles &7- configuration problems, reload, debug log, ambient particles
+        """.trimIndent(),
+        @SerialName("give-help")
+        private val giveHelp: String = """
+            &d/{0} &rplayer <player|all> key give|take <crate> [amount] [virtual] &7- give or take keys
+            &d/{0} &rplayer <player|all> crate give <crate> [amount] [virtual] &7- give crates
+        """.trimIndent(),
+        @SerialName("edit-help")
+        private val editHelp: String = """
+            &d/{0} &rcrate <crate> place [<world> <x> <y> <z>] &7- place a crate where you look, or at a position
+            &d/{0} &rplaced remove|clear <crate> &7- remove the crate you look at, or every one of a crate
             &d/{0} &reditor [crate] &7- open the in-game crate editor
-            &d/{0} &rweb [crate] [--auto-reload] &7- open the web editor
-            &d/{0} &rshare [readonly|stop] [crate] &7- share a web editor link
+            &d/{0} &rweb [crate] [auto-reload]|stop &7- open the web editor
+            &d/{0} &rshare [readonly] [crate]|stop &7- share a web editor link
             &d/{0} &redits [inspect|apply|drop <id>] &7- inspect or approve held web edits
-            &d/{0} &rmigrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data]
-            &d/{0} &radmin enable|disable <crate> &7- turn a crate on or off at once (kept in its file)
-            &d/{0} &rlist|info|errors|validate|toggleparticles|reload|debug
+        """.trimIndent(),
+        @SerialName("migrate-help")
+        private val migrateHelp: String = """
+            &d/{0} &rmigrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data] &7- migrate from SpecializedCrates
         """.trimIndent(),
         private val reload: String = "Configuration reloaded: {0} crates, {1} animations.",
         @SerialName("reload-failed")
@@ -66,7 +80,15 @@ data class MessageConfig(
     ) {
         fun playerNotFound(name: String): String = playerNotFound.formatArgs(name)
         fun unknownCrate(id: String): String = unknownCrate.formatArgs(id)
-        fun help(label: String, admin: Boolean): String = help.formatArgs(label) + if (admin) "\n" + adminHelp.formatArgs(label) else ""
+        /** The help of the sections a sender may run: the player's own, and the staff's by what they hold. */
+        fun help(label: String, admin: Boolean = false, give: Boolean = false, edit: Boolean = false, migrate: Boolean = false): String =
+            listOfNotNull(
+                help,
+                adminHelp.takeIf { admin },
+                giveHelp.takeIf { give },
+                editHelp.takeIf { edit },
+                migrateHelp.takeIf { migrate },
+            ).joinToString("\n") { it.formatArgs(label) }
         fun reload(crates: Int, animations: Int): String = reload.formatArgs(crates, animations)
         fun reloadFailed(reason: String): String = reloadFailed.formatArgs(reason)
     }
