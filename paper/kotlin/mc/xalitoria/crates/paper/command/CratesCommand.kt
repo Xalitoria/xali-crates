@@ -55,8 +55,12 @@ class CratesCommand(private val plugin: XaliCrates) {
         const val KEYS = "xkeys"
         const val REWARDS = "xrewards"
         const val DESCRIPTION = "Open crates, preview rewards, manage keys and edit crates"
-        val ALIASES = ["crates", "xcrates", "crate", "xcrate"]
-        val KEYS_ALIASES = ["keys", "cratekeys", "xcratekeys", "cratekey", "xcratekey"]
-        val REWARDS_ALIASES = ["rewards"]
+        val ALIASES = withAndWithoutX(["crates", "crate"])
+        val KEYS_ALIASES = withAndWithoutX(["keys", "cratekeys", "cratekey"]) - KEYS
+        val REWARDS_ALIASES = withAndWithoutX(["rewards"]) - REWARDS
+
+        /** Each name with and without a leading `x` (not for one letter: `/r` has no `/xr`), as every module registers its aliases. */
+        internal fun withAndWithoutX(names: List<String>): List<String> =
+            names.flatMap { name -> name.removePrefix("x").let { if (it.length > 1) [it, "x$it"] else [it] } }.distinct()
     }
 }

@@ -200,6 +200,27 @@ class CommandMapTest {
     }
 
     @Test
+    fun aliasesComeWithAndWithoutTheX() {
+        assertEquals(["crates", "xcrates", "crate", "xcrate"], CratesCommand.ALIASES)
+        assertEquals(["keys", "cratekeys", "xcratekeys", "cratekey", "xcratekey"], CratesCommand.KEYS_ALIASES)
+        assertEquals(["rewards"], CratesCommand.REWARDS_ALIASES)
+        for ([label, aliases] in listOf(
+            CratesCommand.LABEL to CratesCommand.ALIASES,
+            CratesCommand.KEYS to CratesCommand.KEYS_ALIASES,
+            CratesCommand.REWARDS to CratesCommand.REWARDS_ALIASES,
+        )) {
+            val names = aliases + label
+            // The plugin's own command (`xalicrates`) has `crates` and `xcrates`; a standalone one is `x<name>` with `<name>` an alias.
+            for (name in aliases) {
+                val twin = if (name.startsWith("x")) name.removePrefix("x") else "x$name"
+                assertTrue(twin in names, "/$name has no /$twin next to it")
+            }
+            assertEquals(names.size, names.toSet().size, "a name is registered twice for /$label")
+        }
+        assertEquals(["a", "ab", "xab"], CratesCommand.withAndWithoutX(["a", "ab"]))
+    }
+
+    @Test
     fun helpListsOnlyTheSectionsAPermissionOpens() {
         val commands = MessageConfig().commands
         val player = commands.help("xalicrates")
