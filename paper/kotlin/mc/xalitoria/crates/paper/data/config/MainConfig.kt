@@ -128,7 +128,7 @@ data class MainConfig(
     @Serializable
     data class MenusSettings(
         @SerialName("write-defaults")
-        @YamlComment("Write default XaliMenu .conf files into plugins/XaliMenu/menus/ when missing.")
+        @YamlComment("Keep the default menus in plugins/XaliCrates/menus up to date (XaliMenu reads them as xalicrates:<name>). A menu of your own with the same name in plugins/XaliMenu/menus is used instead.")
         val writeDefaults: Boolean = true,
         @YamlComment("XaliMenu menu opened by /crates.")
         val crates: String = "crates",

@@ -28,7 +28,7 @@
 
 ## Dependencies
 
-- **Required**: `XaliMenu` — renders all player-facing menus (virtual crates hub, multi-crates, reward previews, virtual keys, and opening history) from customizable `.conf` files. Admin in-game crate editor screens (`gui/editor/`) are hardcoded non-editable Bukkit inventories owned by XaliCrates.
+- **Required**: `XaliMenu` 0.8.0 or newer — renders all player-facing menus (virtual crates hub, multi-crates, reward previews, virtual keys, and opening history) from customizable `.conf` files. Admin in-game crate editor screens (`gui/editor/`) are hardcoded non-editable Bukkit inventories owned by XaliCrates.
 - **Optional**: `XaliRedeem` (stores overflow items and `redeem.mode: ALWAYS` dynamic rewards as pending rewards without static voucher configs), `Vault` / `VaultUnlocked`, `PlaceholderAPI`, `Nexo`, `ItemsAdder`, `HeadDatabase`. For [holograms](#holograms): `DecentHolograms`, `CMI`, `HolographicDisplays`, `packetevents`, `ProtocolLib`.
 
 ## Commands
@@ -105,9 +105,11 @@ The map is laid out as LuckPerms lays out `/lp`. What a player does for themselv
 
 ## XaliMenu integration
 
-On first start (when `menus.write-defaults: true`), XaliCrates writes five starter menus into `plugins/XaliMenu/menus/`: `crates.conf`, `crates-multi.conf`, `crates-preview.conf`, `crates-keys.conf`, and `crates-history.conf`.
+XaliCrates keeps its menus in its own folder, `plugins/XaliCrates/menus/`, and has XaliMenu read it as the [namespace](../menu/README.md#namespaces) `xalicrates`: `crates.conf`, `crates-multi.conf`, `crates-preview.conf`, `crates-keys.conf` and `crates-history.conf` are the menus `xalicrates:crates`, `xalicrates:crates-multi` and so on. With `menus.write-defaults: true` (the default) they are written again at every start where they differ, so an update of the plugin reaches them, and **a change made in that folder is lost**. XaliMenu's web editor shows them as *kept by a plugin* and does not save them. This needs XaliMenu 0.8.0 or newer.
 
-`/crates` opens `menus.crates` with no arguments, so that menu must not declare `args` (XaliMenu refuses to open a menu without every argument it declares, and prints its usage line). A placed multi-crate opens its own `menus.multi-crate` (default `menus.multi`, `crates-multi`) with the multi-crate's id as the argument. A `crates.conf` written by an earlier version that still has `args = ["multi"]` is not overwritten: delete its `args` line and the `multi-crate = "{multi}"` catalog setting, or delete the file, then run `/xmenu reload`.
+To change a menu, make a menu of your own with the same name in `plugins/XaliMenu/menus/` (copy the file from `plugins/XaliCrates/menus/`, then `/xmenu reload`): a menu of that folder's root wins its own name, so `/crates` opens yours. The menus of an earlier XaliCrates were written into that folder, and are still there and still win: the log names each one (`plugins/XaliMenu/menus/crates.conf is used instead of the menu XaliCrates keeps up to date`), and says when it is an old default that XaliMenu can no longer draw (it uses `layout` and `legend`, which became `matrix`). Delete such a file to use the shipped menu.
+
+`menus.crates`, `menus.multi`, `menus.preview`, `menus.keys` and `menus.history` name the menu each place opens: a bare name (`crates-preview`) is the menu of the server's folder of that name, or else this plugin's own, and an id (`shop:preview`) is that menu. `/crates` opens `menus.crates` with no arguments, so that menu must not declare `args` (XaliMenu refuses to open a menu without every argument it declares, and prints its usage line). A placed multi-crate opens its own `menus.multi-crate` (default `menus.multi`, `crates-multi`) with the multi-crate's id as the argument.
 
 Registered XaliMenu extensions:
 - **Catalogs**: `xalicrates:crates`, `xalicrates:rewards`, `xalicrates:keys`, `xalicrates:history`.

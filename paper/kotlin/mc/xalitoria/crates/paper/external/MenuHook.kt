@@ -113,11 +113,20 @@ class MenuHook(private val plugin: XaliCrates) {
 
     val loadedMenus: Set<String> get() = api.menus
 
-    fun hasMenu(name: String): Boolean = name in api.menus
+    /** The folder XaliCrates keeps its own menus in, which XaliMenu reads as the namespace [NAMESPACE]. */
+    val menuFolder: java.nio.file.Path get() = plugin.dataPath.resolve("menus")
+
+    /**
+     * The id of the menu a config names: an id that is loaded as it is written (a menu the server made in XaliMenu's folder, which is
+     * the server's own version and wins, or a `namespace:name`), else the menu of this plugin's own folder of that name.
+     */
+    fun idOf(name: String): String? = if (name in api.menus) name else api.menuId(plugin, name)
+
+    fun hasMenu(name: String): Boolean = idOf(name) != null
 
     fun open(player: Player, menu: String, args: List<String> = []): Boolean {
-        if (menu !in api.menus) return false
-        if (args.isEmpty()) api.open(player, menu) else api.open(player, menu, args)
+        val id = idOf(menu) ?: return false
+        if (args.isEmpty()) api.open(player, id) else api.open(player, id, args)
         return true
     }
 
@@ -140,27 +149,36 @@ class MenuHook(private val plugin: XaliCrates) {
 
     fun openHistory(player: Player): Boolean = open(player, plugin.config.data.menus.history)
 
-    /** Writes default XaliMenu `.conf` menus into `plugins/XaliMenu/menus/` where missing. */
-    fun writeDefaultMenus(): List<String> {
-        val dir = plugin.server.pluginManager.getPlugin("XaliMenu")?.dataPath?.resolve("menus") ?: return []
-        dir.createDirectories()
+    /** The shipped menus, by the name the config gives each (`menus.crates` and so on) and the resource it is written from. */
+    private fun shipped(): List<Pair<String, String>> {
         val cfg = plugin.config.data.menus
-        val mapping = listOf(
+        return listOf(
             cfg.crates to "/menu/crates.conf",
             cfg.multi to "/menu/crates-multi.conf",
             cfg.preview to "/menu/crates-preview.conf",
             cfg.keys to "/menu/crates-keys.conf",
             cfg.history to "/menu/crates-history.conf",
         )
-        val written = mutableListOf<String>()
-        for ([menuName, resource] in mapping) {
-            val file = dir.resolve("$menuName.conf")
-            if (file.exists()) continue
-            val text = MenuHook::class.java.getResourceAsStream(resource)?.use { String(it.readAllBytes(), Charsets.UTF_8) } ?: continue
-            file.writeText(text)
-            written.add(menuName)
-        }
-        return written
+    }
+
+    /**
+     * Has XaliMenu read [menuFolder] as the namespace `xalicrates`, so the menus are `xalicrates:crates` and so on and an update of the
+     * plugin replaces them (they are written again at every start: a menu of the server's own, with the same name in XaliMenu's menus
+     * folder, is what is used instead). Returns the namespace in effect.
+     */
+    fun registerMenus(): String = api.registerMenuFolder(plugin, menuFolder.toFile())
+
+    /** Writes the default menus into [menuFolder], where they differ from what is there. Returns the names of those written. */
+    fun writeDefaultMenus(): List<String> =
+        ShippedMenus.write(menuFolder, shipped()) { resource -> MenuHook::class.java.getResourceAsStream(resource)?.use { String(it.readAllBytes(), Charsets.UTF_8) } }
+
+    /**
+     * The files in XaliMenu's own menus folder that stand in for a menu this plugin ships, by menu name and whether the file is an old default that
+     * XaliMenu cannot draw (see [ShippedMenus.shadowing]).
+     */
+    fun shadowing(): List<Pair<String, Boolean>> {
+        val dir = plugin.server.pluginManager.getPlugin("XaliMenu")?.dataPath?.resolve("menus") ?: return []
+        return ShippedMenus.shadowing(dir, shipped().map { it.first })
     }
 
     private class CratesCatalog(

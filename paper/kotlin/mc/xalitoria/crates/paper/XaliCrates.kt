@@ -190,8 +190,15 @@ class XaliCrates : JavaPlugin() {
         if (config.data.menus.writeDefaults) {
             val written = menuHook.writeDefaultMenus()
             if (written.isNotEmpty()) {
-                logger.info("Wrote default XaliMenu configs: ${written.joinToString(", ")}")
+                logger.info("Wrote the menus ${written.joinToString(", ")} into plugins/XaliCrates/menus.")
             }
+        }
+        val namespace = menuHook.registerMenus()
+        for ([name, old] in menuHook.shadowing()) {
+            logger.warning(
+                "plugins/XaliMenu/menus/$name.conf is used instead of the menu XaliCrates keeps up to date ($namespace:$name)" +
+                    if (old) ", and it is an old default that XaliMenu cannot draw (layout and legend became matrix): delete it." else ". Keep it if it is your own, or delete it to use the shipped one.",
+            )
         }
 
         if (hasPlaceholders) {
