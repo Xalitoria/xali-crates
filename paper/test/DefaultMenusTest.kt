@@ -29,4 +29,14 @@ class DefaultMenusTest {
     fun previewMenuTakesTheCrate() {
         assertTrue(args(menu("crates-preview")) == "[\"crate\"]")
     }
+
+    @Test
+    fun menusDrawTheirBorderWithAMatrix() {
+        // XaliMenu 0.4 replaced the menu-level `layout` and `legend` with `matrix { cells, map }`; it ignores the old keys, so a border drawn with them has no slot.
+        for (name in listOf("crates", "crates-history", "crates-keys", "crates-multi", "crates-preview")) {
+            val text = menu(name)
+            assertFalse(Regex("(?m)^(layout|legend)\\b").containsMatchIn(text), "$name.conf has a menu-level layout or legend")
+            assertTrue(Regex("(?m)^matrix\\s*\\{").containsMatchIn(text), "$name.conf has no matrix")
+        }
+    }
 }
