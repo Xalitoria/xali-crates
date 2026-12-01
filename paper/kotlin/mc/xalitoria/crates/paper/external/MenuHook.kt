@@ -117,10 +117,11 @@ class MenuHook(private val plugin: XaliCrates) {
     val menuFolder: java.nio.file.Path get() = plugin.dataPath.resolve("menus")
 
     /**
-     * The id of the menu a config names: an id that is loaded as it is written (a menu the server made in XaliMenu's folder, which is
-     * the server's own version and wins, or a `namespace:name`), else the menu of this plugin's own folder of that name.
+     * The id of the menu a config names: an id that is loaded as it is written (a menu of the server's own, or `xalicrates:history`), else the
+     * menu of this plugin's own folder with that name, which is also what `xalicrates:history` comes to when another place wanted the
+     * namespace and every id is a folder's path instead.
      */
-    fun idOf(name: String): String? = if (name in api.menus) name else api.menuId(plugin, name)
+    fun idOf(name: String): String? = if (name in api.menus) name else api.menuId(plugin, ShippedMenus.current(name))
 
     fun hasMenu(name: String): Boolean = idOf(name) != null
 
@@ -149,17 +150,8 @@ class MenuHook(private val plugin: XaliCrates) {
 
     fun openHistory(player: Player): Boolean = open(player, plugin.config.data.menus.history)
 
-    /** The shipped menus, by the name the config gives each (`menus.crates` and so on) and the resource it is written from. */
-    private fun shipped(): List<Pair<String, String>> {
-        val cfg = plugin.config.data.menus
-        return listOf(
-            cfg.crates to "/menu/crates.conf",
-            cfg.multi to "/menu/crates-multi.conf",
-            cfg.preview to "/menu/crates-preview.conf",
-            cfg.keys to "/menu/crates-keys.conf",
-            cfg.history to "/menu/crates-history.conf",
-        )
-    }
+    /** The shipped menus: a name, which is the menu `xalicrates:<name>`, and the resource it is written from. */
+    private fun shipped(): List<Pair<String, String>> = ShippedMenus.NAMES.map { it to "/menu/$it.conf" }
 
     /**
      * Has XaliMenu read [menuFolder] as the namespace `xalicrates`, so the menus are `xalicrates:crates` and so on and an update of the
@@ -169,16 +161,27 @@ class MenuHook(private val plugin: XaliCrates) {
     fun registerMenus(): String = api.registerMenuFolder(plugin, menuFolder.toFile())
 
     /** Writes the default menus into [menuFolder], where they differ from what is there. Returns the names of those written. */
-    fun writeDefaultMenus(): List<String> =
-        ShippedMenus.write(menuFolder, shipped()) { resource -> MenuHook::class.java.getResourceAsStream(resource)?.use { String(it.readAllBytes(), Charsets.UTF_8) } }
+    fun writeDefaultMenus(): List<String> {
+        ShippedMenus.removeSuperseded(menuFolder)
+        return ShippedMenus.write(menuFolder, shipped()) { resource -> MenuHook::class.java.getResourceAsStream(resource)?.use { String(it.readAllBytes(), Charsets.UTF_8) } }
+    }
 
-    /**
-     * The files in XaliMenu's own menus folder that stand in for a menu this plugin ships, by menu name and whether the file is an old default that
-     * XaliMenu cannot draw (see [ShippedMenus.shadowing]).
-     */
-    fun shadowing(): List<Pair<String, Boolean>> {
+    /** What the config names for the shipped menu [menu] (`history`): the id or name it opens. */
+    fun configuredFor(menu: String): String? = with(plugin.config.data.menus) {
+        when (menu) {
+            "crates" -> crates
+            "multi" -> multi
+            "preview" -> preview
+            "keys" -> keys
+            "history" -> history
+            else -> null
+        }
+    }
+
+    /** The files an earlier version wrote into XaliMenu's own menus folder, which are not used any more (see [ShippedMenus.leftovers]). */
+    fun leftovers(): List<ShippedMenus.Leftover> {
         val dir = plugin.server.pluginManager.getPlugin("XaliMenu")?.dataPath?.resolve("menus") ?: return []
-        return ShippedMenus.shadowing(dir, shipped().map { it.first })
+        return ShippedMenus.leftovers(dir)
     }
 
     private class CratesCatalog(

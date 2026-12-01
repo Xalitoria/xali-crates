@@ -128,18 +128,18 @@ data class MainConfig(
     @Serializable
     data class MenusSettings(
         @SerialName("write-defaults")
-        @YamlComment("Keep the default menus in plugins/XaliCrates/menus up to date (XaliMenu reads them as xalicrates:<name>). A menu of your own with the same name in plugins/XaliMenu/menus is used instead.")
+        @YamlComment("Keep the default menus in plugins/XaliCrates/menus up to date (XaliMenu reads them as xalicrates:crates, xalicrates:history and so on). They are written again at every start. To change one, make a menu of your own in plugins/XaliMenu/menus and name it below.")
         val writeDefaults: Boolean = true,
-        @YamlComment("XaliMenu menu opened by /crates.")
+        @YamlComment("The XaliMenu menu opened by /crates: an id such as xalicrates:crates, or the name of a menu of your own.")
         val crates: String = "crates",
         @YamlComment("XaliMenu menu opened for a placed multi-crate (receives the multi-crate id as arg 0).")
-        val multi: String = "crates-multi",
+        val multi: String = "multi",
         @YamlComment("Default XaliMenu menu opened for reward previews (receives crate id as arg 0).")
-        val preview: String = "crates-preview",
+        val preview: String = "preview",
         @YamlComment("XaliMenu menu opened by /keys.")
-        val keys: String = "crates-keys",
+        val keys: String = "keys",
         @YamlComment("XaliMenu menu opened for crate history.")
-        val history: String = "crates-history",
+        val history: String = "history",
     )
 
     @Serializable

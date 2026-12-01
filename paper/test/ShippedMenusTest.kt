@@ -13,7 +13,7 @@ class ShippedMenusTest {
     private val own = root.resolve("XaliCrates/menus")
     private val shared = root.resolve("XaliMenu/menus").also { it.createDirectories() }
     private val resources = mutableMapOf("/menu/a.conf" to "title = \"A\"\n", "/menu/b.conf" to "title = \"B\"\n")
-    private val menus = listOf("crates" to "/menu/a.conf", "crates-keys" to "/menu/b.conf")
+    private val menus = listOf("crates" to "/menu/a.conf", "keys" to "/menu/b.conf")
 
     @AfterTest
     fun clean() {
@@ -22,7 +22,7 @@ class ShippedMenusTest {
 
     @Test
     fun theMenusAreWrittenIntoThePluginsOwnFolder() {
-        assertEquals(listOf("crates", "crates-keys"), ShippedMenus.write(own, menus) { resources[it] })
+        assertEquals(listOf("crates", "keys"), ShippedMenus.write(own, menus) { resources[it] })
         assertEquals("title = \"A\"\n", own.resolve("crates.conf").readText())
         assertEquals(emptyList(), shared.toFile().list()!!.toList(), "nothing goes into the server's menus folder")
     }
@@ -32,8 +32,8 @@ class ShippedMenusTest {
         ShippedMenus.write(own, menus) { resources[it] }
         assertEquals(emptyList(), ShippedMenus.write(own, menus) { resources[it] })
         resources["/menu/b.conf"] = "title = \"B2\"\n"
-        assertEquals(listOf("crates-keys"), ShippedMenus.write(own, menus) { resources[it] }, "an update of the plugin replaces what the earlier one wrote")
-        assertEquals("title = \"B2\"\n", own.resolve("crates-keys.conf").readText())
+        assertEquals(listOf("keys"), ShippedMenus.write(own, menus) { resources[it] }, "an update of the plugin replaces what the earlier one wrote")
+        assertEquals("title = \"B2\"\n", own.resolve("keys.conf").readText())
     }
 
     @Test
@@ -42,18 +42,41 @@ class ShippedMenusTest {
     }
 
     @Test
-    fun aFileInTheServersFolderThatStandsInIsToldAndAnOldDefaultIsMarked() {
+    fun theMenusHaveNoNameThatRepeatsTheNamespace() {
+        assertEquals(listOf("crates", "multi", "preview", "keys", "history"), ShippedMenus.NAMES)
+    }
+
+    @Test
+    fun whatAnEarlierVersionWroteIntoTheServersFolderIsToldAndAnOldDefaultIsMarked() {
         shared.resolve("crates.conf").writeText("title = \"mine\"\nsize = 9\nmatrix { cells = [\"#\"] }\n")
         shared.resolve("crates-keys.conf").writeText("title = \"old\"\nlayout = [\"#########\"]\nlegend { \"#\" = border }\n")
         shared.resolve("unrelated.conf").writeText("title = \"x\"\n")
         assertEquals(
-            listOf("crates" to false, "crates-keys" to true),
-            ShippedMenus.shadowing(shared, listOf("crates", "crates-keys", "crates-history")),
+            listOf(ShippedMenus.Leftover("crates", "crates", false), ShippedMenus.Leftover("crates-keys", "keys", true)),
+            ShippedMenus.leftovers(shared),
         )
     }
 
     @Test
-    fun nothingStandsInWhenTheServersFolderHasNoSuchFile() {
-        assertEquals(emptyList(), ShippedMenus.shadowing(shared, listOf("crates")))
+    fun nothingIsToldWhenTheServersFolderHasNoSuchFile() {
+        assertEquals(emptyList(), ShippedMenus.leftovers(shared))
+    }
+
+    @Test
+    fun theFilesAnEarlierNamingLeftInThePluginsFolderAreDeleted() {
+        own.createDirectories()
+        for (name in listOf("crates-multi", "crates-history", "crates", "mine")) own.resolve("$name.conf").writeText("x")
+        assertEquals(listOf("crates-multi", "crates-history"), ShippedMenus.removeSuperseded(own))
+        assertEquals(setOf("crates.conf", "mine.conf"), own.toFile().list()!!.toSet(), "the menus of the plugin and the folder's other files stay")
+    }
+
+    @Test
+    fun aConfigThatNamesAMenuTheOldWayStillFindsIt() {
+        assertEquals("history", ShippedMenus.current("crates-history"))
+        assertEquals("history", ShippedMenus.current("xalicrates:history"))
+        assertEquals("history", ShippedMenus.current("history"))
+        assertEquals("crates", ShippedMenus.current("crates"))
+        assertEquals("multi", ShippedMenus.current("crates-multi"))
+        assertEquals("my-history", ShippedMenus.current("my-history"), "a menu of the server's own is not renamed")
     }
 }

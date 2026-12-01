@@ -194,10 +194,19 @@ class XaliCrates : JavaPlugin() {
             }
         }
         val namespace = menuHook.registerMenus()
-        for ([name, old] in menuHook.shadowing()) {
+        for (left in menuHook.leftovers()) {
+            val file = "plugins/XaliMenu/menus/${left.file}.conf"
+            val shipped = "$namespace:${left.menu}"
             logger.warning(
-                "plugins/XaliMenu/menus/$name.conf is used instead of the menu XaliCrates keeps up to date ($namespace:$name)" +
-                    if (old) ", and it is an old default that XaliMenu cannot draw (layout and legend became matrix): delete it." else ". Keep it if it is your own, or delete it to use the shipped one.",
+                if (menuHook.configuredFor(left.menu) == left.file) {
+                    // The config an earlier version wrote still names it, so it is the menu that opens.
+                    "$file was written by an earlier XaliCrates, and menus.${left.menu} in the config still names it, so it is what opens. " +
+                        "Set menus.${left.menu} to \"$shipped\" and delete the file to use the menu XaliCrates keeps up to date" +
+                        if (left.oldDefault) " (it is an old default that XaliMenu cannot draw: layout and legend became matrix)." else "."
+                } else {
+                    "$file was written by an earlier XaliCrates and is not used any more: the menu opened is $shipped. " +
+                        if (left.oldDefault) "It is an old default that XaliMenu cannot draw (layout and legend became matrix): delete it." else "Delete it, or keep it as your own menu and set menus.${left.menu} to \"${left.file}\"."
+                },
             )
         }
 
