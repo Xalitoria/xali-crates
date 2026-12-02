@@ -7,6 +7,8 @@ import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class ShippedMenusTest {
     private val root: Path = Files.createTempDirectory("shipped-menus")
@@ -43,6 +45,17 @@ class ShippedMenusTest {
     @Test
     fun aMissingResourceIsSkipped() {
         assertEquals(listOf("crates"), ShippedMenus.write(own, menus) { if (it == "/menu/b.conf") null else resources[it] })
+    }
+
+    @Test
+    fun aResetThatCannotWriteLeavesTheOldFileWhereItWas() {
+        ShippedMenus.write(own, listOf("a" to "a.conf")) { "title = \"A\"\n" }
+        own.resolve("a.conf").writeText("title = \"mine\"\n")
+        // Nothing can be written where a folder is.
+        own.resolve("a.conf.tmp").createDirectories()
+        assertTrue(runCatching { ShippedMenus.write(own, listOf("a" to "a.conf"), replace = true) { "title = \"A\"\n" } }.isFailure)
+        assertEquals("title = \"mine\"\n", own.resolve("a.conf").readText())
+        assertFalse(Files.exists(own.resolve("a.conf.bak")))
     }
 
     @Test

@@ -2,6 +2,7 @@ package mc.xalitoria.crates.paper.external
 
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.moveTo
 import kotlin.io.path.readText
@@ -13,6 +14,7 @@ object ShippedMenus {
     val NAMES = listOf("crates", "multi", "preview", "keys", "history")
 
     /** Renames `<name>.conf` in [folder] to `<name>.conf.bak`, replacing an earlier backup; false if there is no such file. XaliMenu does not read a `.bak`. */
+    @Synchronized
     fun backUp(folder: Path, name: String): Boolean {
         val file = folder.resolve("$name.conf")
         if (!file.exists()) return false
@@ -24,8 +26,10 @@ object ShippedMenus {
      * Writes each of [menus] (a menu's name and the resource it comes from, read by [read]) as `<name>.conf` into [folder] where there is no such
      * file. A file that is there is the admin's and is left as it is, unless [replace] (the admin asked for a reset): then it is written again where
      * it differs. A file that is replaced
-     * is kept beside the new one, see [backUp]. Returns the names written.
+     * is kept beside the new one, see [backUp]. One call at a time, so that two resets can't make the shipped menu the backup.
+     * Returns the names written.
      */
+    @Synchronized
     fun write(folder: Path, menus: List<Pair<String, String>>, replace: Boolean = false, read: (String) -> String?): List<String> {
         folder.createDirectories()
         val written = ArrayList<String>()
@@ -34,11 +38,22 @@ object ShippedMenus {
             if (file.exists() && !replace) continue
             val text = read(resource) ?: continue
             if (file.exists() && file.readText(Charsets.UTF_8) == text) continue
-            backUp(folder, name)
-            file.writeText(text, Charsets.UTF_8)
+            put(folder, name, text)
             written.add(name)
         }
         return written
+    }
+
+    /** Writes [text] as `<name>.conf`, setting aside a file that is there. It is written in full first, so that a write that fails leaves the old file where it was. */
+    private fun put(folder: Path, name: String, text: String) {
+        val staged = folder.resolve("$name.conf.tmp")
+        try {
+            staged.writeText(text, Charsets.UTF_8)
+            backUp(folder, name)
+            staged.moveTo(folder.resolve("$name.conf"), overwrite = true)
+        } finally {
+            staged.deleteIfExists()
+        }
     }
 
     /** The menu a file an earlier version wrote into XaliMenu's own folder (`crates-history.conf`) was, by the name it has now (`history`). */

@@ -80,14 +80,14 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             return
         }
         val written = plugin.menuHook.resetMenus(menu)
-        if (written.isEmpty()) {
-            sender info msg.commands.menusCurrent
-            return
-        }
-        // Registering the folder again is what has XaliMenu read it, which it does on the global thread.
+        // Registering the folder again is what has XaliMenu read it, which it does on the global thread. With nothing written
+        // too: what XaliMenu has loaded may be older than the files.
         plugin.runTask {
             plugin.menuHook.registerMenus()
-            sender.runOwned(plugin) { sender pass msg.commands.menusReset(written.joinToString()) }
+            sender.runOwned(plugin) {
+                if (written.isEmpty()) sender info msg.commands.menusCurrent
+                else sender pass msg.commands.menusReset(written.joinToString())
+            }
         }
     }
 
