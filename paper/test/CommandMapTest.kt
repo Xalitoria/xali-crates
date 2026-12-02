@@ -107,6 +107,8 @@ class CommandMapTest {
             edits drop <id>
             errors
             reload
+            menus reset
+            menus reset <menu>
             debug
             particles
             migrate specializedcrates
@@ -180,7 +182,7 @@ class CommandMapTest {
             "player Notch keys", "player all key give starter", "player Notch key give starter 5 virtual",
             "player Notch key take starter virtual", "player all crate give starter 2",
             "editor", "editor starter", "web", "web stop", "web starter auto-reload", "share readonly starter", "share stop",
-            "edits", "edits apply 3", "errors", "reload", "debug", "particles",
+            "edits", "edits apply 3", "errors", "reload", "menus reset", "menus reset history", "debug", "particles",
             "migrate specializedcrates", "migrate specializedcrates --dry-run /srv/old",
         )) {
             assertTrue(runnable(everything, input), "/xalicrates $input should run")

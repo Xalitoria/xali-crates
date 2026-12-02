@@ -1,8 +1,13 @@
 package mc.xalitoria.crates.paper.command
 
+import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.xalitoria.util.message.pass
+import com.xalitoria.util.bukkit.runOwned
+import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.bukkit.suggestMatching
 import com.xalitoria.util.message.fail
+import com.xalitoria.util.message.info
+import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.warn
 import io.papermc.paper.command.brigadier.CommandSourceStack
@@ -10,6 +15,7 @@ import io.papermc.paper.command.brigadier.Commands
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
+import mc.xalitoria.crates.paper.external.ShippedMenus
 import org.bukkit.command.CommandSender
 
 /** The plugin itself: configuration problems, reload, debug logging and the ambient particles. */
@@ -17,6 +23,15 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     fun nodes(): List<LiteralArgumentBuilder<CommandSourceStack>> = [
         Commands.literal("errors").permission(Permissions.ADMIN).executes { run(it) { sender -> showProblems(sender) } },
         Commands.literal("reload").permission(Permissions.ADMIN).executes { run(it) { sender -> doReload(sender) } },
+        Commands.literal("menus").permission(Permissions.ADMIN).then(
+            Commands.literal("reset")
+                .executes { run(it) { sender -> resetMenus(sender, null) } }
+                .then(
+                    Commands.argument("menu", StringArgumentType.word())
+                        .suggests { _, b -> b.suggestMatching(ShippedMenus.NAMES) }
+                        .executes { run(it) { sender -> resetMenus(sender, str(it, "menu")) } },
+                ),
+        ),
         Commands.literal("debug").permission(Permissions.ADMIN)
             .executes { run(it) { sender -> sender send msg.commands.debug.get(plugin.toggleDebug()) } },
         Commands.literal("particles").permission(Permissions.ADMIN)
@@ -54,6 +69,25 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             }
         } catch (e: Exception) {
             sender fail msg.commands.reloadFailed(e.message ?: e::class.simpleName.orEmpty())
+        }
+    }
+
+    /** Puts the shipped menu [name], or every one, back over what is in the plugin's folder, and has XaliMenu read the menus again. */
+    private fun resetMenus(sender: CommandSender, name: String?) {
+        val menu = name?.let { ShippedMenus.current(it.lowercase()) }
+        if (menu != null && menu !in ShippedMenus.NAMES) {
+            sender fail msg.commands.menusUnknown(name, ShippedMenus.NAMES.joinToString())
+            return
+        }
+        val written = plugin.menuHook.resetMenus(menu)
+        if (written.isEmpty()) {
+            sender info msg.commands.menusCurrent
+            return
+        }
+        // Registering the folder again is what has XaliMenu read it, which it does on the global thread.
+        plugin.runTask {
+            plugin.menuHook.registerMenus()
+            sender.runOwned(plugin) { sender pass msg.commands.menusReset(written.joinToString()) }
         }
     }
 

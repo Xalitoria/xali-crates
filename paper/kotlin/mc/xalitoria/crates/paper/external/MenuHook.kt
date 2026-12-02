@@ -153,18 +153,17 @@ class MenuHook(private val plugin: XaliCrates) {
     /** The shipped menus: a name, which is the menu `xalicrates:<name>`, and the resource it is written from. */
     private fun shipped(): List<Pair<String, String>> = ShippedMenus.NAMES.map { it to "/menu/$it.conf" }
 
-    /**
-     * Has XaliMenu read [menuFolder] as the namespace `xalicrates`, so the menus are `xalicrates:crates` and so on and an update of the
-     * plugin replaces them (they are written again at every start: a menu of the server's own, with the same name in XaliMenu's menus
-     * folder, is what is used instead). Returns the namespace in effect.
-     */
+    /** Has XaliMenu read [menuFolder] as the namespace `xalicrates`, so the menus are `xalicrates:crates` and so on. Returns the namespace in effect. */
     fun registerMenus(): String = api.registerMenuFolder(plugin, menuFolder.toFile())
 
-    /** Writes the default menus into [menuFolder], where they differ from what is there. Returns the names of those written. */
-    fun writeDefaultMenus(): List<String> {
-        ShippedMenus.removeSuperseded(menuFolder)
-        return ShippedMenus.write(menuFolder, shipped()) { resource -> MenuHook::class.java.getResourceAsStream(resource)?.use { String(it.readAllBytes(), Charsets.UTF_8) } }
-    }
+    /** Writes the default menus [menuFolder] does not have; a file that is there is left as the admin has it. Returns the names of those written. */
+    fun writeDefaultMenus(): List<String> = ShippedMenus.write(menuFolder, shipped(), read = ::resource)
+
+    /** Puts the shipped menu [name], or every one, back into [menuFolder] over what is there. Returns the names that differed and were written. */
+    fun resetMenus(name: String? = null): List<String> =
+        ShippedMenus.write(menuFolder, shipped().filter { name == null || it.first == name }, replace = true, read = ::resource)
+
+    private fun resource(path: String): String? = MenuHook::class.java.getResourceAsStream(path)?.use { String(it.readAllBytes(), Charsets.UTF_8) }
 
     /** What the config names for the shipped menu [menu] (`history`): the id or name it opens. */
     fun configuredFor(menu: String): String? = with(plugin.config.data.menus) {

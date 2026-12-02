@@ -28,11 +28,13 @@ class ShippedMenusTest {
     }
 
     @Test
-    fun aMenuThatIsTheSameIsLeftAloneAndOneThatChangedIsWrittenAgain() {
+    fun aMenuThatIsThereIsLeftAloneUntilItIsReset() {
         ShippedMenus.write(own, menus) { resources[it] }
-        assertEquals(emptyList(), ShippedMenus.write(own, menus) { resources[it] })
+        own.resolve("keys.conf").writeText("title = \"mine\"\n")
         resources["/menu/b.conf"] = "title = \"B2\"\n"
-        assertEquals(listOf("keys"), ShippedMenus.write(own, menus) { resources[it] }, "an update of the plugin replaces what the earlier one wrote")
+        assertEquals(emptyList(), ShippedMenus.write(own, menus) { resources[it] }, "neither an edit nor an update of the plugin replaces a file that is there")
+        assertEquals("title = \"mine\"\n", own.resolve("keys.conf").readText())
+        assertEquals(listOf("keys"), ShippedMenus.write(own, menus, replace = true) { resources[it] })
         assertEquals("title = \"B2\"\n", own.resolve("keys.conf").readText())
     }
 
@@ -60,14 +62,6 @@ class ShippedMenusTest {
     @Test
     fun nothingIsToldWhenTheServersFolderHasNoSuchFile() {
         assertEquals(emptyList(), ShippedMenus.leftovers(shared))
-    }
-
-    @Test
-    fun theFilesAnEarlierNamingLeftInThePluginsFolderAreDeleted() {
-        own.createDirectories()
-        for (name in listOf("crates-multi", "crates-history", "crates", "mine")) own.resolve("$name.conf").writeText("x")
-        assertEquals(listOf("crates-multi", "crates-history"), ShippedMenus.removeSuperseded(own))
-        assertEquals(setOf("crates.conf", "mine.conf"), own.toFile().list()!!.toSet(), "the menus of the plugin and the folder's other files stay")
     }
 
     @Test

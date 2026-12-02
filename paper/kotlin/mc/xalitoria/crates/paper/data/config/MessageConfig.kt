@@ -51,6 +51,7 @@ data class MessageConfig(
             &d/{0} &ropen <crate> [<player|all> [force]] &7- open a crate for players
             &d/{0} &rplayer <player> keys &7- view a player's virtual keys
             &d/{0} &rerrors|reload|debug|particles &7- configuration problems, reload, debug log, ambient particles
+            &d/{0} &rmenus reset [menu] &7- put the shipped menus back, replacing your changes
         """.trimIndent(),
         @SerialName("give-help")
         private val giveHelp: String = """
@@ -71,6 +72,12 @@ data class MessageConfig(
             &d/{0} &rmigrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data] &7- migrate from SpecializedCrates
         """.trimIndent(),
         private val reload: String = "Configuration reloaded: {0} crates, {1} animations.",
+        @SerialName("menus-reset")
+        private val menusReset: String = "Reset to the shipped version: {0}.",
+        @SerialName("menus-current")
+        val menusCurrent: String = "Nothing to reset: that is already the shipped version.",
+        @SerialName("menus-unknown")
+        private val menusUnknown: String = "There is no menu {0}. The menus: {1}.",
         @SerialName("reload-failed")
         private val reloadFailed: String = "Configuration could not be reloaded: {0}",
         val debug: State = State("Debug logging is on.", "Debug logging is off."),
@@ -91,6 +98,8 @@ data class MessageConfig(
             ).joinToString("\n") { it.formatArgs(label) }
         fun reload(crates: Int, animations: Int): String = reload.formatArgs(crates, animations)
         fun reloadFailed(reason: String): String = reloadFailed.formatArgs(reason)
+        fun menusReset(menus: String): String = menusReset.formatArgs(menus)
+        fun menusUnknown(name: String, menus: String): String = menusUnknown.formatArgs(name, menus)
     }
 
     @Serializable

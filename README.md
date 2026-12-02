@@ -74,6 +74,7 @@ The map is laid out as LuckPerms lays out `/lp`. What a player does for themselv
 | `/xalicrates share [readonly] [crate]` / `share stop` | `xalicrates.admin.edit` | Shares a web editor link whose saves are held for admin approval. |
 | `/xalicrates edits [inspect\|apply\|drop <id>]` | `xalicrates.admin.edit` | Lists, inspects, approves or discards the held edits. |
 | `/xalicrates errors` | `xalicrates.admin` | Shows the configuration problems found at the last load. |
+| `/xalicrates menus reset [menu]` | `xalicrates.admin` | Puts the shipped menu, or every one, back over your changes. |
 | `/xalicrates reload` / `debug` / `particles` | `xalicrates.admin` | Reloads the configuration, toggles debug logging, toggles the ambient particles. |
 | `/xalicrates migrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data]` | `xalicrates.admin.migrate` | Migrates SpecializedCrates configs, animations, custom menus, placed crates, and player data. The path and the flags can come in any order. |
 
@@ -105,7 +106,7 @@ The map is laid out as LuckPerms lays out `/lp`. What a player does for themselv
 
 ## XaliMenu integration
 
-XaliCrates keeps its menus in its own folder, `plugins/XaliCrates/menus/`, and has XaliMenu read it as the [namespace](../menu/README.md#namespaces) `xalicrates`: `crates.conf`, `multi.conf`, `preview.conf`, `keys.conf` and `history.conf` are the menus `xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys` and `xalicrates:history` (the namespace says whose they are, so no name repeats it). With `menus.write-defaults: true` (the default) they are written again at every start where they differ, so an update of the plugin reaches them, and **a change made in that folder is lost**. XaliMenu's web editor shows them as *kept by a plugin* and does not save them. This needs XaliMenu 0.8.0 or newer.
+XaliCrates keeps its menus in its own folder, `plugins/XaliCrates/menus/`, and has XaliMenu read it as the [namespace](../menu/README.md#namespaces) `xalicrates`: `crates.conf`, `multi.conf`, `preview.conf`, `keys.conf` and `history.conf` are the menus `xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys` and `xalicrates:history` (the namespace says whose they are, so no name repeats it). A menu is written only when its file is missing (`menus.write-defaults`): **a file that is there is yours and is never changed**, so edit it and run `/xmenu reload`. An update of the plugin therefore does not change a menu you already have; `/xalicrates menus reset [menu]` puts the shipped version back, replacing your changes, and has XaliMenu read it. XaliMenu's web editor shows them as *kept by a plugin* and does not save them, so edit the files themselves. This needs XaliMenu 0.8.0 or newer.
 
 To change one, make a menu of your own in `plugins/XaliMenu/menus/` (copy the file from `plugins/XaliCrates/menus/` under a name of your own, then `/xmenu reload`) and name it in the config. `menus.crates`, `menus.multi`, `menus.preview`, `menus.keys` and `menus.history` say which menu each place opens; they default to the ids above, and take any menu's id or name (`menus.history: my-history`). Nothing that happens to be called `history` in the server's folder takes the place of the shipped one, since the default is the id.
 

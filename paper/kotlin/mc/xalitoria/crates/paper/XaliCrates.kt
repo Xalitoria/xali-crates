@@ -190,7 +190,7 @@ class XaliCrates : JavaPlugin() {
         if (config.data.menus.writeDefaults) {
             val written = menuHook.writeDefaultMenus()
             if (written.isNotEmpty()) {
-                logger.info("Wrote the menus ${written.joinToString(", ")} into plugins/XaliCrates/menus.")
+                logger.info("Wrote the missing menus ${written.joinToString(", ")} into plugins/XaliCrates/menus.")
             }
         }
         val namespace = menuHook.registerMenus()
@@ -201,7 +201,7 @@ class XaliCrates : JavaPlugin() {
                 if (menuHook.configuredFor(left.menu) == left.file) {
                     // The config an earlier version wrote still names it, so it is the menu that opens.
                     "$file was written by an earlier XaliCrates, and menus.${left.menu} in the config still names it, so it is what opens. " +
-                        "Set menus.${left.menu} to \"$shipped\" and delete the file to use the menu XaliCrates keeps up to date" +
+                        "Set menus.${left.menu} to \"$shipped\" and delete the file to use the menu XaliCrates ships" +
                         if (left.oldDefault) " (it is an old default that XaliMenu cannot draw: layout and legend became matrix)." else "."
                 } else {
                     "$file was written by an earlier XaliCrates and is not used any more: the menu opened is $shipped. " +

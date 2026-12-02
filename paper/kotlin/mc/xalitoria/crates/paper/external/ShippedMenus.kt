@@ -11,23 +11,17 @@ object ShippedMenus {
     /** The names of the menus, each `xalicrates:<name>`: the namespace says whose they are, so no name repeats it. */
     val NAMES = listOf("crates", "multi", "preview", "keys", "history")
 
-    /** What an earlier version called the menus (`crates-history` and so on), which no longer are the plugin's. */
-    private val SUPERSEDED = listOf("crates-multi", "crates-preview", "crates-keys", "crates-history")
-
-    /** Deletes what an earlier version wrote into [folder] under a name the menus no longer have, so that they are not read twice. Returns the names deleted. */
-    fun removeSuperseded(folder: Path): List<String> = SUPERSEDED.filter { name ->
-        java.nio.file.Files.deleteIfExists(folder.resolve("$name.conf"))
-    }
-
     /**
-     * Writes each of [menus] (a menu's name and the resource it comes from, read by [read]) as `<name>.conf` into [folder], where the file is
-     * missing or differs: the folder is the plugin's, so an update of the plugin replaces what an earlier one wrote. Returns the names written.
+     * Writes each of [menus] (a menu's name and the resource it comes from, read by [read]) as `<name>.conf` into [folder] where there is no such
+     * file. A file that is there is the admin's and is left as it is, unless [replace] (the admin asked for a reset): then it is written again where
+     * it differs. Returns the names written.
      */
-    fun write(folder: Path, menus: List<Pair<String, String>>, read: (String) -> String?): List<String> {
+    fun write(folder: Path, menus: List<Pair<String, String>>, replace: Boolean = false, read: (String) -> String?): List<String> {
         folder.createDirectories()
         val written = ArrayList<String>()
         for ([name, resource] in menus) {
             val file = folder.resolve("$name.conf")
+            if (file.exists() && !replace) continue
             val text = read(resource) ?: continue
             if (file.exists() && file.readText(Charsets.UTF_8) == text) continue
             file.writeText(text, Charsets.UTF_8)
