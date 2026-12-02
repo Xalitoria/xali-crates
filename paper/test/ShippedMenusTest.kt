@@ -36,6 +36,8 @@ class ShippedMenusTest {
         assertEquals("title = \"mine\"\n", own.resolve("keys.conf").readText())
         assertEquals(listOf("keys"), ShippedMenus.write(own, menus, replace = true) { resources[it] })
         assertEquals("title = \"B2\"\n", own.resolve("keys.conf").readText())
+        assertEquals("title = \"mine\"\n", own.resolve("keys.conf.bak").readText(), "what was there is kept")
+        assertEquals(setOf("crates.conf", "keys.conf", "keys.conf.bak"), own.toFile().list()!!.toSet())
     }
 
     @Test

@@ -3,6 +3,7 @@ package mc.xalitoria.crates.paper.external
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.moveTo
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -11,10 +12,19 @@ object ShippedMenus {
     /** The names of the menus, each `xalicrates:<name>`: the namespace says whose they are, so no name repeats it. */
     val NAMES = listOf("crates", "multi", "preview", "keys", "history")
 
+    /** Renames `<name>.conf` in [folder] to `<name>.conf.bak`, replacing an earlier backup; false if there is no such file. XaliMenu does not read a `.bak`. */
+    fun backUp(folder: Path, name: String): Boolean {
+        val file = folder.resolve("$name.conf")
+        if (!file.exists()) return false
+        file.moveTo(folder.resolve("$name.conf.bak"), overwrite = true)
+        return true
+    }
+
     /**
      * Writes each of [menus] (a menu's name and the resource it comes from, read by [read]) as `<name>.conf` into [folder] where there is no such
      * file. A file that is there is the admin's and is left as it is, unless [replace] (the admin asked for a reset): then it is written again where
-     * it differs. Returns the names written.
+     * it differs. A file that is replaced
+     * is kept beside the new one, see [backUp]. Returns the names written.
      */
     fun write(folder: Path, menus: List<Pair<String, String>>, replace: Boolean = false, read: (String) -> String?): List<String> {
         folder.createDirectories()
@@ -24,6 +34,7 @@ object ShippedMenus {
             if (file.exists() && !replace) continue
             val text = read(resource) ?: continue
             if (file.exists() && file.readText(Charsets.UTF_8) == text) continue
+            backUp(folder, name)
             file.writeText(text, Charsets.UTF_8)
             written.add(name)
         }

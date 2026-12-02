@@ -51,7 +51,7 @@ data class MessageConfig(
             &d/{0} &ropen <crate> [<player|all> [force]] &7- open a crate for players
             &d/{0} &rplayer <player> keys &7- view a player's virtual keys
             &d/{0} &rerrors|reload|debug|particles &7- configuration problems, reload, debug log, ambient particles
-            &d/{0} &rmenus reset [menu] &7- put the shipped menus back, replacing your changes
+            &d/{0} &rmenus reset [menu] &7- put the shipped menus back, keeping yours as .conf.bak
         """.trimIndent(),
         @SerialName("give-help")
         private val giveHelp: String = """
@@ -73,7 +73,7 @@ data class MessageConfig(
         """.trimIndent(),
         private val reload: String = "Configuration reloaded: {0} crates, {1} animations.",
         @SerialName("menus-reset")
-        private val menusReset: String = "Reset to the shipped version: {0}.",
+        private val menusReset: String = "Reset to the shipped version: {0}. A file that was there is kept beside it as .conf.bak.",
         @SerialName("menus-current")
         val menusCurrent: String = "Nothing to reset: that is already the shipped version.",
         @SerialName("menus-unknown")

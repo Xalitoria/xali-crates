@@ -128,7 +128,7 @@ data class MainConfig(
     @Serializable
     data class MenusSettings(
         @SerialName("write-defaults")
-        @YamlComment("Writes the default menus that are missing from plugins/XaliCrates/menus (XaliMenu reads them as xalicrates:crates, xalicrates:history and so on). A file that is there is never changed: edit it and run /xmenu reload. /xalicrates menus reset [menu] puts the shipped one back.")
+        @YamlComment("Writes the default menus that are missing from plugins/XaliCrates/menus (XaliMenu reads them as xalicrates:crates, xalicrates:history and so on). A file that is there is never changed: edit it and run /xmenu reload. /xalicrates menus reset [menu] puts the shipped one back and keeps yours as .conf.bak.")
         val writeDefaults: Boolean = true,
         @YamlComment("The XaliMenu menu opened by /crates: an id such as xalicrates:crates, or the name of a menu of your own.")
         val crates: String = "crates",

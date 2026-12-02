@@ -159,7 +159,7 @@ class MenuHook(private val plugin: XaliCrates) {
     /** Writes the default menus [menuFolder] does not have; a file that is there is left as the admin has it. Returns the names of those written. */
     fun writeDefaultMenus(): List<String> = ShippedMenus.write(menuFolder, shipped(), read = ::resource)
 
-    /** Puts the shipped menu [name], or every one, back into [menuFolder] over what is there. Returns the names that differed and were written. */
+    /** Puts the shipped menu [name], or every one, back into [menuFolder]; a file it replaces is kept as `<name>.conf.bak`. Returns the names that differed and were written. */
     fun resetMenus(name: String? = null): List<String> =
         ShippedMenus.write(menuFolder, shipped().filter { name == null || it.first == name }, replace = true, read = ::resource)
 
