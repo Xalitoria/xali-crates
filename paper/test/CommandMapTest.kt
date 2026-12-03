@@ -3,7 +3,9 @@ package mc.xalitoria.crates.paper
 import com.mojang.brigadier.CommandDispatcher
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import mc.xalitoria.crates.paper.command.CratesCommand
+import mc.xalitoria.crates.paper.command.HoldingOptions
 import mc.xalitoria.crates.paper.command.MigrateOptions
+import mc.xalitoria.crates.paper.command.OpenOptions
 import mc.xalitoria.crates.paper.data.config.MessageConfig
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import org.bukkit.command.CommandSender
@@ -56,44 +58,46 @@ class CommandMapTest {
             preview <crate>
             keys
             keys list
+            keys send <player> <crate>
             keys send <player> <crate> <amount>
+            keys <player>
             claim
+            claim all
             claim <crate>
+            claim <crate> all
             claim <crate> <amount>
+            deposit
+            deposit all
             deposit <crate>
+            deposit <crate> all
             deposit <crate> <amount>
             history
             history <limit>
+            history view <player>
+            history view <player> <limit>
             luckychest
+            luckychest on
+            luckychest off
+            give <player> <crate>
+            give <player> <crate> <options>
+            take <player> <crate>
+            take <player> <crate> <options>
             list
             info <crate>
             enable <crate>
             disable <crate>
             open <crate>
-            open <crate> <player>
-            open <crate> <player> force
+            open <crate> <options>
             set <crate>
             set <crate> <world> <x> <y> <z>
             unset
             unset all <crate>
-            player <player> keys
-            player <player> key give <crate>
-            player <player> key give <crate> virtual
-            player <player> key give <crate> <amount>
-            player <player> key give <crate> <amount> virtual
-            player <player> key take <crate>
-            player <player> key take <crate> virtual
-            player <player> key take <crate> <amount>
-            player <player> key take <crate> <amount> virtual
-            player <player> crate give <crate>
-            player <player> crate give <crate> virtual
-            player <player> crate give <crate> <amount>
-            player <player> crate give <crate> <amount> virtual
             editor
             editor <crate>
             web
             web stop
             web auto-reload
+            web auto-reload <crate>
             web <crate>
             web <crate> auto-reload
             share
@@ -101,6 +105,7 @@ class CommandMapTest {
             share readonly
             share readonly <crate>
             share <crate>
+            share <crate> readonly
             edits
             edits inspect <id>
             edits apply <id>
@@ -110,7 +115,11 @@ class CommandMapTest {
             menus reset
             menus reset <menu>
             debug
+            debug on
+            debug off
             particles
+            particles on
+            particles off
             migrate specializedcrates
             migrate specializedcrates <options>
             """.trimIndent().lines(),
@@ -122,8 +131,14 @@ class CommandMapTest {
     fun aPlayerSeesNoStaffCommand() {
         val seen = usage(players)
         assertEquals(
-            ["help", "preview <crate>", "keys", "keys list", "keys send <player> <crate> <amount>", "claim", "claim <crate>",
-                "claim <crate> <amount>", "deposit <crate>", "deposit <crate> <amount>", "history", "history <limit>", "luckychest"],
+            [
+                "help", "preview <crate>", "keys", "keys list",
+                "keys send <player> <crate>", "keys send <player> <crate> <amount>",
+                "claim", "claim all", "claim <crate>", "claim <crate> all", "claim <crate> <amount>",
+                "deposit", "deposit all", "deposit <crate>", "deposit <crate> all", "deposit <crate> <amount>",
+                "history", "history <limit>",
+                "luckychest", "luckychest on", "luckychest off",
+            ],
             seen,
         )
     }
@@ -131,16 +146,23 @@ class CommandMapTest {
     @Test
     fun eachStaffPermissionOpensItsOwnPart() {
         val admin = usage(players + Permissions.ADMIN)
-        assertTrue("enable <crate>" in admin && "disable <crate>" in admin && "open <crate>" in admin && "player <player> keys" in admin && "reload" in admin)
-        assertFalse(admin.any { it.startsWith("set ") || it.startsWith("unset") || it.startsWith("editor") || it.startsWith("migrate") || " key " in it })
+        assertTrue(
+            "enable <crate>" in admin &&
+                "disable <crate>" in admin &&
+                "open <crate>" in admin &&
+                "keys <player>" in admin &&
+                "history view <player>" in admin &&
+                "reload" in admin,
+        )
+        assertFalse(admin.any { it.startsWith("give ") || it.startsWith("take ") || it.startsWith("set ") || it.startsWith("unset") || it.startsWith("editor") || it.startsWith("migrate") })
 
         val give = usage(players + Permissions.ADMIN_GIVE)
-        assertTrue("player <player> key give <crate>" in give && "player <player> crate give <crate>" in give)
-        assertFalse(give.any { " key take" in it || it.startsWith("enable") || it == "reload" })
+        assertTrue("give <player> <crate>" in give && "give <player> <crate> <options>" in give)
+        assertFalse(give.any { it.startsWith("take ") || it.startsWith("enable") || it == "reload" })
 
         val take = usage(players + Permissions.ADMIN_TAKE)
-        assertTrue("player <player> key take <crate>" in take)
-        assertFalse(take.any { " give" in it })
+        assertTrue("take <player> <crate>" in take && "take <player> <crate> <options>" in take)
+        assertFalse(take.any { it.startsWith("give ") || it.startsWith("enable") || it == "reload" })
 
         val edit = usage(players + Permissions.ADMIN_EDIT)
         assertTrue("set <crate>" in edit && "unset all <crate>" in edit && "editor" in edit && "web" in edit && "edits" in edit)
@@ -174,15 +196,25 @@ class CommandMapTest {
     @Test
     fun commandsThatRun() {
         for (input in listOf(
-            "", "help", "preview starter", "keys", "keys send Notch starter 5", "claim", "claim starter 3", "history 20",
+            "", "help", "preview starter",
+            "keys", "keys list", "keys Notch", "keys send Notch starter", "keys send Notch starter 5",
+            "claim", "claim all", "claim starter", "claim starter 3", "claim starter all",
+            "deposit", "deposit all", "deposit starter", "deposit starter 3", "deposit starter all",
+            "history", "history 20", "history view Notch", "history view Notch 10",
+            "luckychest", "luckychest on", "luckychest off",
+            "give all starter", "give Notch starter 5 virtual", "give Notch starter 1 key virtual -s",
+            "give Notch starter 2 crate virtual -silent", "give Notch 5 starter key virtual",
+            "take Notch starter", "take Notch starter virtual -s", "take all starter 2 crate virtual",
             "list", "info starter", "enable starter", "disable starter",
-            "open starter", "open starter all", "open starter Notch force",
-            "set starter world 10 64 -20",
-            "set starter", "unset", "unset all starter",
-            "player Notch keys", "player all key give starter", "player Notch key give starter 5 virtual",
-            "player Notch key take starter virtual", "player all crate give starter 2",
-            "editor", "editor starter", "web", "web stop", "web starter auto-reload", "share readonly starter", "share stop",
-            "edits", "edits apply 3", "errors", "reload", "menus reset", "menus reset history", "debug", "particles",
+            "open starter", "open starter force", "open starter -s", "open starter force -s",
+            "open starter all", "open starter Notch force -silent",
+            "set starter world 10 64 -20", "set starter", "unset", "unset all starter",
+            "editor", "editor starter",
+            "web", "web stop", "web starter auto-reload", "web auto-reload starter",
+            "share", "share readonly starter", "share starter readonly", "share stop",
+            "edits", "edits inspect 1", "edits apply 3", "edits drop 2",
+            "errors", "reload", "menus reset", "menus reset history",
+            "debug", "debug on", "debug off", "particles", "particles on", "particles off",
             "migrate specializedcrates", "migrate specializedcrates --dry-run /srv/old",
         )) {
             assertTrue(runnable(everything, input), "/xalicrates $input should run")
@@ -192,13 +224,65 @@ class CommandMapTest {
     @Test
     fun theOldNamesAreGone() {
         for (input in listOf(
-            "givekey Notch starter", "takekey Notch starter", "givecrate Notch starter", "forceopen starter", "place starter", "placed remove", "placed clear starter",
+            "givekey Notch starter", "takekey Notch starter", "givecrate Notch starter", "forceopen starter",
+            "place starter", "placed remove", "placed clear starter",
             "setcrate starter", "spawncrate starter world 1 2 3", "deletecrate", "delall starter",
-            "validate", "toggleparticles", "admin enable starter", "open starter Notch virtual", "player Notch key give starter 5 --virtual",
-            "keys Notch", "crate list", "crate starter info", "crate starter enable",
+            "validate", "toggleparticles", "admin enable starter",
+            "player Notch keys", "player Notch key give starter 5 virtual", "player all crate give starter 2",
+            "crate list", "crate starter info", "crate starter enable",
         )) {
             assertFalse(runnable(everything, input), "/xalicrates $input should not exist")
         }
+    }
+
+    @Test
+    fun holdingOptionsParsing() {
+        val crates = setOf("starter", "legendary")
+        assertEquals(
+            HoldingOptions.Result.Ok(HoldingOptions(crateId = "starter", amount = 1, isCrate = false, virtual = false, silent = false)),
+            HoldingOptions.parse("starter", "", crates),
+        )
+        assertEquals(
+            HoldingOptions.Result.Ok(HoldingOptions(crateId = "starter", amount = 5, isCrate = false, virtual = true, silent = true)),
+            HoldingOptions.parse("starter", "5 key virtual -s", crates),
+        )
+        assertEquals(
+            HoldingOptions.Result.Ok(HoldingOptions(crateId = "legendary", amount = 3, isCrate = true, virtual = true, silent = true)),
+            HoldingOptions.parse("legendary", "-silent virtual crate 3", crates),
+        )
+        // Amount-first natural fallback: `/xcrates give Steve 1 starter key virtual`
+        assertEquals(
+            HoldingOptions.Result.Ok(HoldingOptions(crateId = "starter", amount = 1, isCrate = false, virtual = true, silent = false)),
+            HoldingOptions.parse("1", "starter key virtual", crates),
+        )
+        assertTrue(HoldingOptions.parse("starter", "0", crates) is HoldingOptions.Result.Invalid)
+        assertTrue(HoldingOptions.parse("starter", "-2", crates) is HoldingOptions.Result.Invalid)
+        assertTrue(HoldingOptions.parse("starter", "5 10", crates) is HoldingOptions.Result.Invalid)
+        assertTrue(HoldingOptions.parse("starter", "key crate", crates) is HoldingOptions.Result.Invalid)
+        assertTrue(HoldingOptions.parse("starter", "physical virtual", crates) is HoldingOptions.Result.Invalid)
+        assertTrue(HoldingOptions.parse("starter", "bogus", crates) is HoldingOptions.Result.Invalid)
+        assertTrue(HoldingOptions.parse("5", "virtual", crates) is HoldingOptions.Result.Invalid)
+
+        assertEquals(listOf("1", "key", "crate", "virtual", "physical", "-s", "-silent"), HoldingOptions.suggestions("starter", emptyList(), crates))
+        assertEquals(listOf("key", "crate", "-s", "-silent"), HoldingOptions.suggestions("starter", listOf("5", "virtual"), crates))
+        assertEquals(listOf("-s", "-silent"), HoldingOptions.suggestions("starter", listOf("5", "key", "virtual"), crates))
+        assertEquals(emptyList<String>(), HoldingOptions.suggestions("starter", listOf("5", "key", "virtual", "-s"), crates))
+        assertEquals(crates.toList(), HoldingOptions.suggestions("5", emptyList(), crates))
+    }
+
+    @Test
+    fun openOptionsParsing() {
+        assertEquals(OpenOptions.Result.Ok(OpenOptions()), OpenOptions.parse(""))
+        assertEquals(OpenOptions.Result.Ok(OpenOptions(target = null, force = true, silent = true)), OpenOptions.parse("force -s"))
+        assertEquals(OpenOptions.Result.Ok(OpenOptions(target = null, force = true, silent = true)), OpenOptions.parse("-silent force"))
+        assertEquals(OpenOptions.Result.Ok(OpenOptions(target = "Notch", force = true, silent = true)), OpenOptions.parse("Notch force -s"))
+        assertEquals(OpenOptions.Result.Ok(OpenOptions(target = "all", force = false, silent = true)), OpenOptions.parse("-s all"))
+        assertTrue(OpenOptions.parse("Notch extra") is OpenOptions.Result.Invalid)
+
+        assertEquals(listOf("all", "Notch", "force", "-s", "-silent"), OpenOptions.suggestions(emptyList(), listOf("Notch")))
+        assertEquals(listOf("force", "-s", "-silent"), OpenOptions.suggestions(listOf("Notch"), listOf("Notch")))
+        assertEquals(listOf("-s", "-silent"), OpenOptions.suggestions(listOf("Notch", "force"), listOf("Notch")))
+        assertEquals(emptyList<String>(), OpenOptions.suggestions(listOf("Notch", "force", "-s"), listOf("Notch")))
     }
 
     @Test
@@ -227,18 +311,36 @@ class CommandMapTest {
         val commands = MessageConfig().commands
         val player = commands.help("xalicrates")
         assertTrue("/xalicrates preview <crate>" in player.replace("&d", "").replace("&r", ""))
-        assertFalse(listOf("crate list", "player <player", "placed", "editor", "reload", "migrate").any { it in player })
+        assertFalse(listOf("give <player", "take <player", "editor", "reload", "migrate").any { it in player })
 
         assertTrue("migrate" !in commands.help("xalicrates", admin = true, give = true, edit = true))
         assertTrue("migrate specializedcrates" in commands.help("xalicrates", migrate = true))
-        assertTrue("key give|take" in commands.help("xalicrates", give = true))
+        assertTrue("give <player|all> <crate>" in commands.help("xalicrates", give = true))
+        assertTrue("take <player|all> <crate>" in commands.help("xalicrates", give = true))
         assertTrue("unset [all <crate>]" in commands.help("xalicrates", edit = true))
         // Every command a help line names is one the map has.
         val everyone = commands.help("xalicrates", admin = true, give = true, edit = true, migrate = true)
-        for (word in listOf("list", "enable|disable <crate>", "player <player> keys", "particles", "auto-reload", "edits")) {
+        for (word in listOf("list", "enable|disable <crate>", "keys <player>", "history view <player>", "open <crate>", "particles", "auto-reload", "edits")) {
             assertTrue(word in everyone, "help does not mention $word")
         }
-        assertFalse(listOf("givekey", "setcrate", "delall", "toggleparticles", "forceopen").any { it in everyone })
+        assertFalse(listOf("givekey", "setcrate", "delall", "toggleparticles", "forceopen", "player <player").any { it in everyone })
+    }
+
+    @Test
+    fun messagePluralizationAndSelfPhrasing() {
+        val cfg = MessageConfig()
+        fun plain(s: String) = s.replace(Regex("""&[0-9a-fk-or]"""), "")
+        assertEquals("Gave Notch 1x Starter virtual key.", plain(cfg.admin.gaveKey("Notch", 1, "Starter", "virtual")))
+        assertEquals("Gave Notch 5x Starter virtual keys.", plain(cfg.admin.gaveKey("Notch", 5, "Starter", "virtual")))
+        assertEquals("Gave Notch 1x Starter virtual key. (silent)", plain(cfg.admin.gaveKey("Notch", 1, "Starter", "virtual", silent = true)))
+        assertEquals("Gave yourself 1x Starter virtual key.", plain(cfg.admin.gaveKeySelf(1, "Starter", "virtual")))
+        assertEquals("Took 1x Starter virtual key from yourself.", plain(cfg.admin.tookKeySelf(1, "Starter", "virtual")))
+        assertTrue(plain(cfg.admin.takenKey(1, "Starter", "virtual")).endsWith("1x Starter virtual key was taken from you."))
+        assertTrue(plain(cfg.admin.takenKey(3, "Starter", "virtual")).endsWith("3x Starter virtual keys were taken from you."))
+        assertEquals("Gave 1x Starter virtual key to 1 online player.", plain(cfg.admin.gaveAll(1, "Starter", "virtual", isCrate = false, players = 1)))
+        assertEquals("Gave 2x Starter virtual crates to 4 online players.", plain(cfg.admin.gaveAll(2, "Starter", "virtual", isCrate = true, players = 4)))
+        assertEquals("Configuration reloaded: 1 crate, 1 animation.", cfg.commands.reload(1, 1))
+        assertEquals("Configuration reloaded: 3 crates, 2 animations.", cfg.commands.reload(3, 2))
     }
 
     @Test

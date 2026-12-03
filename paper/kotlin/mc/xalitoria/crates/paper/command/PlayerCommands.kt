@@ -29,23 +29,38 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         previewNode("preview"),
         keysNode("keys"),
         Commands.literal("claim").permission(Permissions.CLAIM)
-            .executes { run(it) { sender -> withPlayer(sender) { p -> claimAll(p) } } }
+            .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.claimAllKeys(p) } } }
+            .then(Commands.literal("all").executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.claimAllKeys(p) } } })
             .then(
                 crateArg()
                     .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.claimKey(p, str(it, "crate"), 1) } } }
+                    .then(Commands.literal("all").executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.claimKey(p, str(it, "crate"), 1, claimAll = true) } } })
                     .then(amountArg().executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.claimKey(p, str(it, "crate"), num(it, "amount")) } } }),
             ),
         Commands.literal("deposit").permission(Permissions.KEYS)
+            .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.depositAllKeys(p) } } }
+            .then(Commands.literal("all").executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.depositAllKeys(p) } } })
             .then(
                 crateArg()
-                    .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.depositKey(p, str(it, "crate"), 64) } } }
+                    .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.depositKey(p, str(it, "crate"), Int.MAX_VALUE) } } }
+                    .then(Commands.literal("all").executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.depositKey(p, str(it, "crate"), Int.MAX_VALUE) } } })
                     .then(amountArg().executes { run(it) { sender -> withPlayer(sender) { p -> plugin.keys.depositKey(p, str(it, "crate"), num(it, "amount")) } } }),
             ),
         Commands.literal("history").permission(Permissions.HISTORY)
             .executes { run(it) { sender -> withPlayer(sender) { p -> openHistory(p, null) } } }
-            .then(amountArg("limit").executes { run(it) { sender -> withPlayer(sender) { p -> showHistoryText(p, p.uniqueId, p.name, num(it, "limit")) } } }),
+            .then(amountArg("limit").executes { run(it) { sender -> withPlayer(sender) { p -> showHistoryText(p, p.uniqueId, p.name, num(it, "limit")) } } })
+            .then(
+                Commands.literal("view").permission(Permissions.ADMIN)
+                    .then(
+                        playerArg()
+                            .executes { run(it) { sender -> showOtherHistory(sender, str(it, "player"), 15) } }
+                            .then(amountArg("limit").executes { run(it) { sender -> showOtherHistory(sender, str(it, "player"), num(it, "limit")) } }),
+                    ),
+            ),
         Commands.literal("luckychest").permission(Permissions.LUCKY_CHEST_TOGGLE)
-            .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.luckyChests.togglePlayer(p) } } },
+            .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.luckyChests.togglePlayer(p) } } }
+            .then(Commands.literal("on").executes { run(it) { sender -> withPlayer(sender) { p -> plugin.luckyChests.setPlayer(p, true) } } })
+            .then(Commands.literal("off").executes { run(it) { sender -> withPlayer(sender) { p -> plugin.luckyChests.setPlayer(p, false) } } }),
     ]
 
     /** The standalone `/xkeys`. */
@@ -81,15 +96,21 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             Commands.literal("send").permission(Permissions.KEYS_SEND)
                 .then(
                     playerArg().then(
-                        crateArg().then(
-                            amountArg().executes {
-                                run(it) { sender ->
-                                    withPlayer(sender) { p -> sendKeys(p, str(it, "player"), str(it, "crate"), num(it, "amount")) }
-                                }
-                            },
-                        ),
+                        crateArg()
+                            .executes { run(it) { sender -> withPlayer(sender) { p -> sendKeys(p, str(it, "player"), str(it, "crate"), 1) } } }
+                            .then(
+                                amountArg().executes {
+                                    run(it) { sender ->
+                                        withPlayer(sender) { p -> sendKeys(p, str(it, "player"), str(it, "crate"), num(it, "amount")) }
+                                    }
+                                },
+                            ),
                     ),
                 ),
+        )
+        .then(
+            playerArg().permission(Permissions.ADMIN)
+                .executes { run(it) { sender -> showOtherKeys(sender, str(it, "player")) } },
         )
 
     // ---- Handlers
@@ -108,7 +129,7 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             return
         }
         if (!plugin.menuHook.openPreview(player, crateId)) {
-            player fail "Preview menu is not loaded in XaliMenu. Run /xmenu reload."
+            player fail msg.commands.previewMenuMissing
         }
     }
 
@@ -116,6 +137,22 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         if (!plugin.menuHook.openKeys(player)) {
             showKeysText(player, player.uniqueId, player.name)
         }
+    }
+
+    private fun showOtherKeys(sender: CommandSender, playerName: String) {
+        val target = resolveOffline(playerName) ?: run {
+            sender fail msg.commands.playerNotFound(playerName)
+            return
+        }
+        showKeysText(sender, target.first, target.second)
+    }
+
+    private fun showOtherHistory(sender: CommandSender, playerName: String, limit: Int) {
+        val target = resolveOffline(playerName) ?: run {
+            sender fail msg.commands.playerNotFound(playerName)
+            return
+        }
+        showHistoryText(sender, target.first, target.second, limit)
     }
 
     private fun openHistory(player: Player, limit: Int?) {
@@ -155,7 +192,7 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             return
         }
         if (target.first == sender.uniqueId) {
-            sender fail "You cannot send keys to yourself."
+            sender fail msg.keys.cannotSendSelf
             return
         }
         val crateDisplay = plugin.displayNameOf(id, crate)
@@ -176,17 +213,6 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         }
     }
 
-    private fun claimAll(player: Player) {
-        val owned = plugin.keys.cachedAll(player.uniqueId).filterValues { it.keys > 0 }
-        if (owned.isEmpty()) {
-            player send msg.keys.noneToClaim
-            return
-        }
-        for ([id, bal] in owned) {
-            plugin.keys.claimKey(player, id, bal.keys)
-        }
-    }
-
     private fun showHistoryText(sender: CommandSender, target: UUID, name: String, limit: Int) {
         plugin.scope.launch {
             val rows = HistoryRepository.recent(target, limit.coerceIn(1, 50))
@@ -197,8 +223,12 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                 } else {
                     for (row in rows) {
                         val time = timeFormat.format(Instant.ofEpochMilli(row.openedAt))
-                        val crateDisplay = plugin.crates[row.crateId]?.let { plugin.displayNameOf(row.crateId, it) } ?: row.crateId
-                        sender send msg.admin.historyEntry(time, crateDisplay, row.rewards.joinToString(", "))
+                        val crate = plugin.crates[row.crateId]
+                        val crateDisplay = crate?.let { plugin.displayNameOf(row.crateId, it) } ?: row.crateId
+                        val rewards = row.rewards.joinToString("&7, &f") { rid ->
+                            crate?.rewards?.get(rid)?.displayItem?.name ?: rid
+                        }
+                        sender send msg.admin.historyEntry(time, crateDisplay, rewards)
                     }
                 }
             }

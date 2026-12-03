@@ -29,7 +29,8 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         .then(Commands.literal("stop").executes { run(it) { sender -> stopWebSessions(sender, shared = false) } })
         .then(
             Commands.literal("auto-reload")
-                .executes { run(it) { sender -> plugin.startWebEditor(sender, initialCrate = null, autoReload = true) } },
+                .executes { run(it) { sender -> plugin.startWebEditor(sender, initialCrate = null, autoReload = true) } }
+                .then(crateArg().executes { run(it) { sender -> plugin.startWebEditor(sender, initialCrate = str(it, "crate"), autoReload = true) } }),
         )
         .then(
             crateArg()
@@ -49,7 +50,14 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                 .executes { run(it) { sender -> plugin.startSharedWebEditor(sender, initialCrate = null, readOnly = true) } }
                 .then(crateArg().executes { run(it) { sender -> plugin.startSharedWebEditor(sender, initialCrate = str(it, "crate"), readOnly = true) } }),
         )
-        .then(crateArg().executes { run(it) { sender -> plugin.startSharedWebEditor(sender, initialCrate = str(it, "crate"), readOnly = false) } })
+        .then(
+            crateArg()
+                .executes { run(it) { sender -> plugin.startSharedWebEditor(sender, initialCrate = str(it, "crate"), readOnly = false) } }
+                .then(
+                    Commands.literal("readonly")
+                        .executes { run(it) { sender -> plugin.startSharedWebEditor(sender, initialCrate = str(it, "crate"), readOnly = true) } },
+                ),
+        )
 
     private fun editsNode(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("edits")
         .permission(Permissions.ADMIN_EDIT)
@@ -72,7 +80,7 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private fun stopWebSessions(sender: CommandSender, shared: Boolean) {
         val owner = if (sender is Player && !sender.hasPermission(Permissions.ADMIN)) sender.name else null
         val stopped = plugin.stopWebSessions(owner, shared)
-        sender send msg.editor.webStopped(stopped)
+        sender send if (stopped == 0) msg.editor.webStoppedNone else msg.editor.webStopped(stopped)
     }
 
     private fun listPendingEdits(sender: CommandSender) {
@@ -111,7 +119,7 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun inspectPendingEdit(sender: CommandSender, id: Int) {
         val edit = plugin.pendingEdits.peek(id) ?: run {
-            sender fail "No pending edit #$id."
+            sender fail msg.editor.pendingNotFound(id)
             return
         }
         val target = "${edit.kind.name.lowercase()}/${edit.name}"
@@ -133,7 +141,7 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun applyPendingEdit(sender: CommandSender, id: Int) {
         val edit = plugin.pendingEdits.take(id) ?: run {
-            sender fail "No pending edit #$id."
+            sender fail msg.editor.pendingNotFound(id)
             return
         }
         val target = "${edit.kind.name.lowercase()}/${edit.name}"
@@ -147,7 +155,7 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun dropPendingEdit(sender: CommandSender, id: Int) {
         val edit = plugin.pendingEdits.take(id) ?: run {
-            sender fail "No pending edit #$id."
+            sender fail msg.editor.pendingNotFound(id)
             return
         }
         sender send msg.editor.pendingDropped(edit.id)

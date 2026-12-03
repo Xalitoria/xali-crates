@@ -92,7 +92,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
     }
 
     /**
-     * Entry point for opening a crate (from clicking a placed crate, XaliMenu, `/xcrates open`, or `/xcrates forceopen`).
+     * Entry point for opening a crate (from clicking a placed crate, XaliMenu, or `/xcrates open`).
      */
     fun open(
         player: Player,
@@ -102,6 +102,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         skipAnimation: Boolean = false,
         virtual: Boolean = false,
         openAllShiftClick: Boolean = false,
+        silent: Boolean = false,
     ): Boolean {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return false
@@ -199,13 +200,12 @@ class CrateOpenService(private val plugin: XaliCrates) {
         } ?: player.location
 
         if (force) {
-            startOpening(player, id, crate, placed, openLoc, skipAnimation, virtual)
+            startOpening(player, id, crate, placed, openLoc, skipAnimation, virtual, silent)
             return true
         }
 
         // Consume payment (key and/or economy) cleanly
-        consumePaymentAndStart(player, id, crate, placed, openLoc, skipAnimation, virtual)
-        return true
+        return consumePaymentAndStart(player, id, crate, placed, openLoc, skipAnimation, virtual, silent)
     }
 
     private fun consumePaymentAndStart(
@@ -216,7 +216,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
         openLoc: Location,
         skipAnimation: Boolean,
         virtual: Boolean,
-    ) {
+        silent: Boolean = false,
+    ): Boolean {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
         val hasPhysical = plugin.keys.countPhysicalKeys(player, crateId) > 0
@@ -234,13 +235,13 @@ class CrateOpenService(private val plugin: XaliCrates) {
         if (useKey && !hasKey) {
             player send msg.crate.missingKey(crateDisplay, crate.key.item.name ?: crate.key.item.material)
             pushBack(player, placed != null)
-            return
+            return false
         }
         if (useEco) {
             if (eco == null || !eco.has(player, cost, crate.cost.currency)) {
                 player send msg.crate.insufficientFunds(eco?.format(cost, crate.cost.currency) ?: cost.toString(), crateDisplay)
                 pushBack(player, placed != null)
-                return
+                return false
             }
         }
 
@@ -250,12 +251,12 @@ class CrateOpenService(private val plugin: XaliCrates) {
         if (useKey) {
             val keyEvent = KeyUseEvent(player, crateId, takeVirtualKey)
             plugin.server.pluginManager.callEvent(keyEvent)
-            if (keyEvent.isCancelled) return
+            if (keyEvent.isCancelled) return false
         }
 
         if (useEco && !eco!!.withdraw(player, cost, crate.cost.currency)) {
             player send msg.crate.insufficientFunds(eco.format(cost, crate.cost.currency), crateDisplay)
-            return
+            return false
         }
 
         val consumeVirtualCrate = virtual && plugin.config.data.virtual.requireVirtualCrateAndKey
@@ -263,11 +264,11 @@ class CrateOpenService(private val plugin: XaliCrates) {
             if (useKey && !plugin.keys.consumePhysicalKey(player, crateId)) {
                 if (useEco) eco?.deposit(player, cost, crate.cost.currency)
                 player send msg.crate.missingKey(crateDisplay, crate.key.item.name ?: crate.key.item.material)
-                return
+                return false
             }
             applyCooldown(player, crateId, crate, placed)
-            startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual)
-            return
+            startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
+            return true
         }
 
         // Atomic async DB consumption for virtual key / virtual crate
@@ -291,9 +292,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
                     return@runTask
                 }
                 applyCooldown(player, crateId, crate, placed)
-                startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual)
+                startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
             }
         }
+        return true
     }
 
     private fun openBatch(
@@ -360,9 +362,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
         openLoc: Location,
         skipAnimation: Boolean,
         virtual: Boolean,
+        silent: Boolean = false,
     ) {
         activeOpenings.incrementAndGet()
-        plugin.effects.playPreOpen(player, crateId, crate)
+        plugin.effects.playPreOpen(player, crateId, crate, silent = silent)
 
         // Remove non-static placed crate immediately unless open-chest handles it at end
         val animName = crate.opening.animation.lowercase()
@@ -372,7 +375,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
         if (skipAnimation || animName == "instant") {
             val rolled = listOfNotNull(RewardRoller.roll(crate)) + RewardRoller.guaranteed(crate)
-            completeOpening(player, crateId, crate, placed, openLoc, rolled, 1, virtual)
+            completeOpening(player, crateId, crate, placed, openLoc, rolled, 1, virtual, silent)
             return
         }
 
@@ -380,7 +383,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
             if (placed != null && crate.obtain != ObtainMethod.STATIC && animName == "open-chest") {
                 plugin.placed.removeAt(openLoc, clearBlock = true)
             }
-            completeOpening(player, crateId, crate, placed, openLoc, won, 1, virtual)
+            completeOpening(player, crateId, crate, placed, openLoc, won, 1, virtual, silent)
         }
     }
 
@@ -394,6 +397,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         rewards: List<NamedReward>,
         openedCount: Int,
         virtual: Boolean,
+        silent: Boolean = false,
     ) {
         try {
             val delivered = mutableListOf<NamedReward>()
@@ -407,7 +411,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
             lastRewardIdByCrate[crateId] = primary.id
             lastRewardNameByCrate[crateId] = primary.config.displayItem.name ?: primary.id
 
-            plugin.effects.playOpenEffects(player, openLoc, crateId, crate, delivered)
+            plugin.effects.playOpenEffects(player, openLoc, crateId, crate, delivered, silent = silent)
             if (placed != null && crate.obtain == ObtainMethod.STATIC && crate.hologram.rewardLine.isNotBlank()) {
                 val text = plugin.effects.fillPlaceholders(player, crateId, crate, delivered, crate.hologram.rewardLine)
                 plugin.placed.showRewardHologram(placed, crate, text)

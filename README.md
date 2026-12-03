@@ -36,7 +36,7 @@
 Main command: `/xalicrates` (also `/crates`, `/xcrates`, `/crate`, `/xcrate`).
 Standalone commands: `/xkeys` (also `/keys`, `/cratekeys`, `/xcratekeys`, `/cratekey`, `/xcratekey`), `/xrewards` (also `/rewards`).
 
-The map is laid out as LuckPerms lays out `/lp`. What a player does for themselves is a verb at the top. A staff command puts the verb first and then what it is about (`enable <crate>`, `set <crate>`), or names its subject first when that has verbs of its own (`player <player> key give <crate>`). A node is hidden from tab completion and `help` for a sender who may not run it, and `help` lists only the sections a sender holds a permission for. Arguments in `<>` are required, in `[]` optional; `<player|all>` accepts `all` for everyone online.
+Every command puts its verb first and reads from left to right (`give <player> <crate> 5 virtual -s`, `open <crate> force -s`). A node is hidden from tab completion and `help` for a sender who may not run it, and `help` lists only the sections a sender holds a permission for. Arguments in `<>` are required, in `[]` optional; `<player|all>` accepts `all` for everyone online. Flags and modifiers after `<crate>` on `give`, `take`, and `open` can be written in any order, and `-s` / `-silent` suppresses target notifications (or server-wide broadcasts on `open`; when targeting yourself with `give`/`take`, it silences feedback completely).
 
 **Player**
 
@@ -44,38 +44,39 @@ The map is laid out as LuckPerms lays out `/lp`. What a player does for themselv
 |---|---|---|
 | `/xalicrates` | `xalicrates.use` | Opens the virtual crates XaliMenu hub. |
 | `/xalicrates help` | `xalicrates.use` | Lists the commands the sender may run. |
-| `/xalicrates preview <crate>` / `/xrewards <crate>` | `xalicrates.preview` | Opens the crate's XaliMenu reward preview. |
-| `/xalicrates keys [list\|send <player> <crate> <amount>]` / `/xkeys` | `xalicrates.keys` | Opens the virtual keys menu, lists balances, or sends virtual keys (`xalicrates.keys.send`). |
-| `/xalicrates claim [crate [amount]]` | `xalicrates.claim` | Withdraws virtual keys into physical key items. |
-| `/xalicrates deposit <crate> [amount]` | `xalicrates.keys` | Deposits physical keys into virtual storage. |
-| `/xalicrates history [limit]` | `xalicrates.history` | Views recent crate openings. |
-| `/xalicrates luckychest` | `xalicrates.luckychest.toggle` | Toggles mining-spawned lucky chests for the player. |
+| `/xalicrates preview <crate>` / `/xrewards [crate]` | `xalicrates.preview` | Opens the crate's XaliMenu reward preview (or the hub when omitted on `/xrewards`). |
+| `/xalicrates keys [list\|send <player> <crate> [amount]]` / `/xkeys` | `xalicrates.keys` | Opens the virtual keys menu, lists balances, or sends virtual keys (`xalicrates.keys.send`; amount defaults to `1`). |
+| `/xalicrates claim [crate [amount\|all]]` | `xalicrates.claim` | Withdraws virtual keys into physical key items (`claim` / `claim all` withdraws everything; `claim <crate>` withdraws 1). |
+| `/xalicrates deposit [crate [amount\|all]]` | `xalicrates.keys` | Deposits physical keys into virtual storage (`deposit` / `deposit all` deposits every key in your inventory; `deposit <crate>` deposits all keys of that crate). |
+| `/xalicrates history [limit]` | `xalicrates.history` | Opens the opening history menu, or prints your recent crate openings in chat. |
+| `/xalicrates luckychest [on\|off]` | `xalicrates.luckychest.toggle` | Toggles or sets personal mining-spawned lucky chests. |
 
-**Staff: crates and players**
+**Staff: keys, crates, and players**
 
 | Command | Permission | What it does |
 |---|---|---|
+| `/xalicrates give <player\|all> <crate> [amount] [key\|crate] [physical\|virtual] [-s\|-silent]` | `xalicrates.admin.give` | Gives physical or virtual keys (default) or crates. Modifiers after `<crate>` come in any order (`give Notch starter 5 virtual -s`, `give Notch starter crate virtual`). Offline players require `virtual`. `-s`/`-silent` skips notifying recipients (and silences self-targeted commands). |
+| `/xalicrates take <player\|all> <crate> [amount] [key\|crate] [physical\|virtual] [-s\|-silent]` | `xalicrates.admin.take` | Takes physical or virtual keys (default) or crates, reporting the actual amount removed. Notifies online targets unless `-s`/`-silent` is passed. |
+| `/xalicrates open <crate> [player\|all] [force] [-s\|-silent]` | `xalicrates.admin` | Opens a crate for yourself (when `<player>` is omitted) or for players; `force` skips keys, cost, and cooldown; `-s`/`-silent` suppresses server-wide crate broadcasts. |
+| `/xalicrates keys <player>` | `xalicrates.admin` | Lists a player's virtual keys and crates, online or offline. |
+| `/xalicrates history view <player> [limit]` | `xalicrates.admin` | Prints a player's recent crate openings in chat (default 15). |
 | `/xalicrates list` | `xalicrates.admin` | Lists the crates, whether each is on, its rewards and how many stand in worlds. |
 | `/xalicrates info <crate>` | `xalicrates.admin` | Shows one crate. |
 | `/xalicrates enable\|disable <crate>` | `xalicrates.admin` | Emergency switch: turns a crate off (or on) at once, with no reload, and saves `enabled` to its file so it stays that way after a restart. A disabled crate cannot be opened (by command, key click or menu), and is left out of the menus that list only enabled crates. |
-| `/xalicrates open <crate> [<player\|all> [force]]` | `xalicrates.admin` | Opens a crate for yourself or for players; `force` skips keys and cooldown. |
 | `/xalicrates set <crate> [<world> <x> <y> <z>]` | `xalicrates.admin.edit` | Places a crate on the block you look at, or at a position. |
 | `/xalicrates unset [all <crate>]` | `xalicrates.admin.edit` | Removes the placed crate you look at, or with `all` every placed instance of a crate. |
-| `/xalicrates player <player> keys` | `xalicrates.admin` | Lists a player's virtual keys and crates, online or not. |
-| `/xalicrates player <player\|all> key give\|take <crate> [amount] [virtual]` | `xalicrates.admin.give` / `.take` | Gives or removes physical keys, or with `virtual` the balance in the database (the only way to reach someone offline). |
-| `/xalicrates player <player\|all> crate give <crate> [amount] [virtual]` | `xalicrates.admin.give` | Gives physical or virtual crates. |
 
 **Staff: editors and the plugin**
 
 | Command | Permission | What it does |
 |---|---|---|
 | `/xalicrates editor [crate]` | `xalicrates.admin.edit` | Opens the hardcoded, non-editable in-game admin crate editor. |
-| `/xalicrates web [crate] [auto-reload]` / `web stop` | `xalicrates.admin.edit` | Opens an encrypted live web editor session. |
-| `/xalicrates share [readonly] [crate]` / `share stop` | `xalicrates.admin.edit` | Shares a web editor link whose saves are held for admin approval. |
+| `/xalicrates web [crate] [auto-reload]` / `web stop` | `xalicrates.admin.edit` | Opens an encrypted live web editor session (`auto-reload` and `<crate>` work in either order). |
+| `/xalicrates share [readonly] [crate]` / `share stop` | `xalicrates.admin.edit` | Shares a web editor link whose saves are held for admin approval (`readonly` and `<crate>` work in either order). |
 | `/xalicrates edits [inspect\|apply\|drop <id>]` | `xalicrates.admin.edit` | Lists, inspects, approves or discards the held edits. |
 | `/xalicrates errors` | `xalicrates.admin` | Shows the configuration problems found at the last load. |
 | `/xalicrates menus reset [menu]` | `xalicrates.admin` | Puts the shipped menu, or every one, back, keeping your file as `<name>.conf.bak`. |
-| `/xalicrates reload` / `debug` / `particles` | `xalicrates.admin` | Reloads the configuration, toggles debug logging, toggles the ambient particles. |
+| `/xalicrates reload` / `debug [on\|off]` / `particles [on\|off]` | `xalicrates.admin` | Reloads the configuration, toggles or sets debug logging, toggles or sets ambient crate particles. |
 | `/xalicrates migrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data]` | `xalicrates.admin.migrate` | Migrates SpecializedCrates configs, animations, custom menus, placed crates, and player data. The path and the flags can come in any order. |
 
 ## Permissions
@@ -91,9 +92,9 @@ The map is laid out as LuckPerms lays out `/lp`. What a player does for themselv
 | `xalicrates.luckychest` | `true` | Eligible to spawn lucky chests while mining. |
 | `xalicrates.luckychest.toggle` | `true` | Toggle personal lucky chest spawns. |
 | `xalicrates.place.bypass` | `op` | Bypass block-placement restrictions for static crates. |
-| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `player <player> keys`, `errors`, `reload`, `debug`, `particles`. |
-| `xalicrates.admin.give` | `op` | `player … key give` and `player … crate give`. |
-| `xalicrates.admin.take` | `op` | `player … key take`. |
+| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `errors`, `menus reset`, `reload`, `debug`, `particles`. |
+| `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates). |
+| `xalicrates.admin.take` | `op` | `take` (physical or virtual keys and crates). |
 | `xalicrates.admin.edit` | `op` | Changing what is in the world and the files: `set`, `unset`, the in-game editor, the web editor, `share` and `edits`. |
 | `xalicrates.admin.migrate` | `op` | Run migration commands. |
 
@@ -179,7 +180,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/RewardRollerTest.kt` | Probabilities, weighted roll, repeat limits, fallback cycle guard, `%amountX-Y%`. |
 | `crates/paper/test/ValidationAndRegistryTest.kt` | Starter crate/animation round-trip and validation rules. |
 | `crates/paper/test/ProximityRulesTest.kt` | Hide radius: `0`, negative and non-finite radii are off, the distance is straight-line and inclusive, other worlds are not near, and two players hide only when they share a crate. |
-| `crates/paper/test/CommandMapTest.kt` | The command map, walked with Brigadier's dispatcher and a sender that is a set of permissions: the whole staff map, what a player and each staff permission may see, the commands that run, the old names that do not exist, the migrate flags, and the permissions (every registered node is asked for by a command, and the README lists each). |
+| `crates/paper/test/CommandMapTest.kt` | The command map, walked with Brigadier's dispatcher and a sender that is a set of permissions: the whole staff map, what a player and each staff permission may see, the commands that run, the old names that do not exist, `give`/`take`/`open`/`migrate` option parsing and tab-completion, message pluralization, and the permissions (every registered node is asked for by a command, and the README lists each). |
 | `crates/paper/test/CrateToggleTest.kt` | A crate saved with `enabled: false` (what `admin disable` writes) loads back disabled and is switched on again by saving it enabled. |
 | `crates/paper/test/DefaultMenusTest.kt` | The `/crates` menu declares no `args` and uses no `{multi}`, the multi-crate menu declares `args = ["multi"]`, and the preview menu takes the crate. |
 | `crates/paper/test/ConfigFilesTest.kt` | `config.yml` and `language/en-us.yml` are written on the first start and an edited language file is read back. |

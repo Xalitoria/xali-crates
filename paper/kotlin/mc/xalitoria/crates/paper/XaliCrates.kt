@@ -4,6 +4,7 @@ import com.xalitoria.util.bukkit.coroutineScope
 import com.xalitoria.util.bukkit.register
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.config.YamlFile
+import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
@@ -281,8 +282,10 @@ class XaliCrates : JavaPlugin() {
         return crates.size to animationConfigs.size
     }
 
-    fun toggleDebug(): Boolean {
-        debugEnabled = !debugEnabled
+    fun toggleDebug(): Boolean = setDebug(!debugEnabled)
+
+    fun setDebug(enabled: Boolean): Boolean {
+        debugEnabled = enabled
         return debugEnabled
     }
 
@@ -311,7 +314,12 @@ class XaliCrates : JavaPlugin() {
         autoReload: Boolean,
     ) {
         val settings = config.data.editor
-        val cleanCrate = initialCrate?.lowercase()?.takeIf { it in crates }
+        val cleanCrate = initialCrate?.lowercase()?.also { id ->
+            if (id !in crates) {
+                sender fail messageConfig.data.commands.unknownCrate(initialCrate)
+                return
+            }
+        }
         val owner = sender.name
         val player = sender as? org.bukkit.entity.Player
         val ownerIp = player?.let { runCatching { it.address?.address?.hostAddress }.getOrNull() }

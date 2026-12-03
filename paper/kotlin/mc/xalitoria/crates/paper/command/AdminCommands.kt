@@ -33,17 +33,21 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                 ),
         ),
         Commands.literal("debug").permission(Permissions.ADMIN)
-            .executes { run(it) { sender -> sender send msg.commands.debug.get(plugin.toggleDebug()) } },
+            .executes { run(it) { sender -> sender send msg.commands.debug.get(plugin.toggleDebug()) } }
+            .then(Commands.literal("on").executes { run(it) { sender -> sender send msg.commands.debug.get(plugin.setDebug(true)) } })
+            .then(Commands.literal("off").executes { run(it) { sender -> sender send msg.commands.debug.get(plugin.setDebug(false)) } }),
         Commands.literal("particles").permission(Permissions.ADMIN)
-            .executes {
-                run(it) { sender ->
-                    plugin.placed.particlesEnabled = !plugin.placed.particlesEnabled
-                    sender send msg.commands.particles.get(plugin.placed.particlesEnabled)
-                }
-            },
+            .executes { run(it) { sender -> setParticles(sender, !plugin.placed.particlesEnabled) } }
+            .then(Commands.literal("on").executes { run(it) { sender -> setParticles(sender, true) } })
+            .then(Commands.literal("off").executes { run(it) { sender -> setParticles(sender, false) } }),
     ]
 
     // ---- Handlers
+
+    private fun setParticles(sender: CommandSender, enabled: Boolean) {
+        plugin.placed.particlesEnabled = enabled
+        sender send msg.commands.particles.get(enabled)
+    }
 
     private fun showProblems(sender: CommandSender) {
         val problems = plugin.problems
@@ -65,7 +69,7 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             val [cratesCount, animsCount] = plugin.reload()
             sender pass msg.commands.reload(cratesCount, animsCount)
             if (plugin.problems.isNotEmpty()) {
-                sender warn "Found problems in ${plugin.problems.size} file(s). Run /$label errors for details."
+                sender warn msg.commands.reloadProblems(plugin.problems.size, label)
             }
         } catch (e: Exception) {
             sender fail msg.commands.reloadFailed(e.message ?: e::class.simpleName.orEmpty())

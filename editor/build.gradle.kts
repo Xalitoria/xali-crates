@@ -10,7 +10,7 @@ plugins {
 dependencies {
     implementation(sibling("paper"))
     implementation(libs.folia.api)
-    implementation(libs.xalicraft.util)
+    implementation(libs.xalicraft.util.paper)
 }
 
 val pluginJar = "${sibling("paper").path}:shadowJar"

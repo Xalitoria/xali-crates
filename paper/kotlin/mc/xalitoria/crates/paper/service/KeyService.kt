@@ -71,12 +71,39 @@ class KeyService(private val plugin: XaliCrates) {
         return false
     }
 
+    /** Consumes 1 physical crate item from [player]'s inventory (preferring main hand); returns true if taken. */
+    fun consumePhysicalCrate(player: Player, crateId: String): Boolean {
+        val id = crateId.lowercase()
+        val mainHand = player.inventory.itemInMainHand
+        if (plugin.items.crateIdOf(mainHand) == id) {
+            if (mainHand.amount <= 1) player.inventory.setItemInMainHand(null) else mainHand.amount -= 1
+            return true
+        }
+        val contents = player.inventory.storageContents
+        for (i in contents.indices) {
+            val stack = contents[i] ?: continue
+            if (plugin.items.crateIdOf(stack) == id) {
+                if (stack.amount <= 1) player.inventory.setItem(i, null) else stack.amount -= 1
+                return true
+            }
+        }
+        return false
+    }
+
     /** Gives physical keys to [player], respecting `keys.virtual-on-full-inventory` and XaliRedeem overflow. */
     fun givePhysicalKeys(player: Player, crateId: String, amount: Int): Boolean {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return false
-        val stack = plugin.items.buildKeyItem(id, amount) ?: return false
-        val overflow = player.inventory.addItem(stack).values.toList()
+        val template = plugin.items.buildKeyItem(id, 1) ?: return false
+        val maxStack = template.maxStackSize.coerceAtLeast(1)
+        val overflow = mutableListOf<org.bukkit.inventory.ItemStack>()
+        var remaining = amount.coerceAtLeast(1)
+        while (remaining > 0) {
+            val batch = minOf(remaining, maxStack)
+            val stack = template.clone().also { it.amount = batch }
+            overflow.addAll(player.inventory.addItem(stack).values)
+            remaining -= batch
+        }
         if (overflow.isNotEmpty()) {
             val overflowCount = overflow.sumOf { it.amount }
             val redeem = plugin.redeemHook
@@ -107,8 +134,16 @@ class KeyService(private val plugin: XaliCrates) {
     fun givePhysicalCrates(player: Player, crateId: String, amount: Int): Boolean {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return false
-        val stack = plugin.items.buildCrateItem(id, amount) ?: return false
-        val overflow = player.inventory.addItem(stack).values.toList()
+        val template = plugin.items.buildCrateItem(id, 1) ?: return false
+        val maxStack = template.maxStackSize.coerceAtLeast(1)
+        val overflow = mutableListOf<org.bukkit.inventory.ItemStack>()
+        var remaining = amount.coerceAtLeast(1)
+        while (remaining > 0) {
+            val batch = minOf(remaining, maxStack)
+            val stack = template.clone().also { it.amount = batch }
+            overflow.addAll(player.inventory.addItem(stack).values)
+            remaining -= batch
+        }
         if (overflow.isNotEmpty()) {
             val redeem = plugin.redeemHook
             if (redeem != null && plugin.config.data.redeem.enabled && plugin.config.data.crates.fullInventory == FullInventoryPolicy.REDEEM) {
@@ -158,8 +193,8 @@ class KeyService(private val plugin: XaliCrates) {
         return taken
     }
 
-    /** Withdraws [amount] virtual keys into physical key items. */
-    fun claimKey(player: Player, crateId: String, amount: Int, after: Runnable? = null) {
+    /** Withdraws [amount] virtual keys into physical key items (or all of [crateId] when [claimAll] is true). */
+    fun claimKey(player: Player, crateId: String, amount: Int, claimAll: Boolean = false, after: Runnable? = null) {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
             player fail plugin.messageConfig.data.commands.unknownCrate(crateId)
@@ -167,15 +202,50 @@ class KeyService(private val plugin: XaliCrates) {
             return
         }
         val msg = plugin.messageConfig.data
+        val want = if (claimAll) Int.MAX_VALUE else amount.coerceAtLeast(1)
         plugin.scope.launch {
-            val taken = VirtualBalanceRepository.takeKeys(player.uniqueId, id, amount.coerceAtLeast(1))
+            val taken = VirtualBalanceRepository.takeKeys(player.uniqueId, id, want)
             refresh(player.uniqueId)
             player.runTask(plugin) {
+                val display = plugin.displayNameOf(id, crate)
                 if (taken <= 0) {
-                    player send msg.keys.notEnough(amount, plugin.displayNameOf(id, crate))
+                    player send if (claimAll) msg.keys.noneToClaimCrate(display) else msg.keys.notEnough(want, display)
                 } else {
                     givePhysicalKeys(player, id, taken)
-                    player send msg.keys.claimed(taken, plugin.displayNameOf(id, crate))
+                    player send msg.keys.claimed(taken, display)
+                }
+                after?.run()
+            }
+        }
+    }
+
+    /** Withdraws all virtual keys across every loaded crate into physical key items. */
+    fun claimAllKeys(player: Player, after: Runnable? = null) {
+        val msg = plugin.messageConfig.data
+        plugin.scope.launch {
+            val balances = VirtualBalanceRepository.of(player.uniqueId).filter { [id, bal] -> bal.keys > 0 && id in plugin.crates }
+            if (balances.isEmpty()) {
+                player.runTask(plugin) {
+                    player send msg.keys.noneToClaim
+                    after?.run()
+                }
+                return@launch
+            }
+            val claimed = linkedMapOf<String, Int>()
+            for (id in balances.keys.sorted()) {
+                val taken = VirtualBalanceRepository.takeKeys(player.uniqueId, id, Int.MAX_VALUE)
+                if (taken > 0) claimed[id] = taken
+            }
+            refresh(player.uniqueId)
+            player.runTask(plugin) {
+                if (claimed.isEmpty()) {
+                    player send msg.keys.noneToClaim
+                } else {
+                    for ([id, taken] in claimed) {
+                        val display = plugin.crates[id]?.let { plugin.displayNameOf(id, it) } ?: id
+                        givePhysicalKeys(player, id, taken)
+                        player send msg.keys.claimed(taken, display)
+                    }
                 }
                 after?.run()
             }
@@ -218,6 +288,43 @@ class KeyService(private val plugin: XaliCrates) {
             refresh(player.uniqueId)
             player.runTask(plugin) {
                 player send msg.keys.deposited(deposited, plugin.displayNameOf(id, crate))
+                after?.run()
+            }
+        }
+    }
+
+    /** Deposits every physical crate key in [player]'s inventory into virtual storage. */
+    fun depositAllKeys(player: Player, after: Runnable? = null) {
+        val msg = plugin.messageConfig.data
+        if (!plugin.config.data.virtual.allowKeyDeposit) {
+            player send msg.keys.depositDisabled
+            after?.run()
+            return
+        }
+        val removedByCrate = linkedMapOf<String, Int>()
+        val contents = player.inventory.storageContents
+        for (i in contents.indices) {
+            val stack = contents[i] ?: continue
+            val id = plugin.items.keyCrateIdOf(stack) ?: continue
+            if (id !in plugin.crates) continue
+            removedByCrate[id] = (removedByCrate[id] ?: 0) + stack.amount
+            player.inventory.setItem(i, null)
+        }
+        if (removedByCrate.isEmpty()) {
+            player send msg.keys.noneToDepositAny
+            after?.run()
+            return
+        }
+        plugin.scope.launch {
+            for ([id, count] in removedByCrate) {
+                VirtualBalanceRepository.giveKeys(player.uniqueId, id, count)
+            }
+            refresh(player.uniqueId)
+            player.runTask(plugin) {
+                for ([id, count] in removedByCrate.toSortedMap()) {
+                    val display = plugin.crates[id]?.let { plugin.displayNameOf(id, it) } ?: id
+                    player send msg.keys.deposited(count, display)
+                }
                 after?.run()
             }
         }

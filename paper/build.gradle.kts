@@ -13,7 +13,7 @@ repositories {
 dependencies {
     implementation(sibling("api"))
     // Libraries the server downloads when the plugin loads (see loader.json); nothing declared here is shaded.
-    api(libs.xalicraft.util)
+    api(libs.xalicraft.util.paper)
     api(libs.xalicraft.database)
     api(libs.bundles.exposed)
 
@@ -33,7 +33,7 @@ dependencies {
     compileOnly(libs.packetevents)
     compileOnly(libs.protocollib)
 
-    testImplementation(libs.xalicraft.util)
+    testImplementation(libs.xalicraft.util.paper)
     testImplementation(libs.folia.api)
     testImplementation(libs.xali.menu.api)
     testImplementation(libs.xali.redeem.api)

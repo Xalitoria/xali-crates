@@ -33,13 +33,21 @@ import kotlin.math.sin
  * (messages, broadcasts, titles, actionbars, console/player commands) with tier override resolution.
  */
 class EffectPlayer(private val plugin: XaliCrates) {
-    fun playPreOpen(player: Player, crateId: String, crate: CrateConfig) {
+    fun playPreOpen(player: Player, crateId: String, crate: CrateConfig, silent: Boolean = false) {
+        if (silent) return
         val pre = crate.effects.actions.filter { it.type == CrateActionType.PRE_BROADCAST }
         if (pre.isEmpty()) return
-        executeActions(player, crateId, crate, pre, emptyList())
+        executeActions(player, crateId, crate, pre, emptyList(), silent = false)
     }
 
-    fun playOpenEffects(player: Player, location: Location, crateId: String, crate: CrateConfig, won: List<NamedReward>) {
+    fun playOpenEffects(
+        player: Player,
+        location: Location,
+        crateId: String,
+        crate: CrateConfig,
+        won: List<NamedReward>,
+        silent: Boolean = false,
+    ) {
         val rarity = won.firstOrNull()?.config?.rarity?.lowercase() ?: "default"
         val tier = crate.tiers.entries.firstOrNull { it.key.equals(rarity, ignoreCase = true) }?.value
 
@@ -62,7 +70,7 @@ class EffectPlayer(private val plugin: XaliCrates) {
             fireworks.addAll(tier.fireworks)
         }
 
-        executeActions(player, crateId, crate, actions, won)
+        executeActions(player, crateId, crate, actions, won, silent = silent)
         sounds.forEach { playSound(player, location, it) }
         location.runTask(plugin) {
             particles.forEach { spawnParticle(location, it, step = 0L) }
@@ -118,6 +126,7 @@ class EffectPlayer(private val plugin: XaliCrates) {
         crate: CrateConfig,
         actions: List<CrateActionConfig>,
         won: List<NamedReward>,
+        silent: Boolean = false,
     ) {
         var titleText: String? = null
         var subtitleText: String? = null
@@ -126,8 +135,10 @@ class EffectPlayer(private val plugin: XaliCrates) {
             when (action.type) {
                 CrateActionType.MESSAGE -> player send formatted
                 CrateActionType.BROADCAST, CrateActionType.PRE_BROADCAST -> {
-                    val comp = formatted.toComponent()
-                    plugin.server.onlinePlayers.forEach { it.sendMessage(comp) }
+                    if (!silent) {
+                        val comp = formatted.toComponent()
+                        plugin.server.onlinePlayers.forEach { it.sendMessage(comp) }
+                    }
                 }
                 CrateActionType.ACTIONBAR -> player.sendActionBar(formatted.toComponent())
                 CrateActionType.TITLE -> titleText = formatted

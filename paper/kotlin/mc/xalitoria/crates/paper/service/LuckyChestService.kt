@@ -32,13 +32,12 @@ class LuckyChestService(private val plugin: XaliCrates) {
 
     fun isEnabledFor(player: UUID): Boolean = player !in disabledPlayers
 
-    fun togglePlayer(player: Player): Boolean {
-        val nowEnabled = if (disabledPlayers.remove(player.uniqueId)) true else {
-            disabledPlayers.add(player.uniqueId)
-            false
-        }
-        player send plugin.messageConfig.data.lucky.toggle.get(nowEnabled)
-        return nowEnabled
+    fun togglePlayer(player: Player): Boolean = setPlayer(player, !isEnabledFor(player.uniqueId))
+
+    fun setPlayer(player: Player, enabled: Boolean): Boolean {
+        if (enabled) disabledPlayers.remove(player.uniqueId) else disabledPlayers.add(player.uniqueId)
+        player send plugin.messageConfig.data.lucky.toggle.get(enabled)
+        return enabled
     }
 
     /** Called on [org.bukkit.event.block.BlockBreakEvent] (on the block/player region thread). */

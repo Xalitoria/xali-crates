@@ -3,7 +3,6 @@ package mc.xalitoria.crates.paper.command
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.xalitoria.util.bukkit.runTask
-import com.xalitoria.util.bukkit.suggestMatching
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.info
 import com.xalitoria.util.message.send
@@ -51,7 +50,12 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                 .executes { run(it) { sender -> runMigrate(sender, MigrateOptions()) } }
                 .then(
                     Commands.argument("options", StringArgumentType.greedyString())
-                        .suggests { _, b -> b.suggestMatching(MigrateOptions.FLAGS) }
+                        .suggests { _, b ->
+                            b.suggestLastToken { prior ->
+                                val used = prior.map { it.lowercase() }.toSet()
+                                MigrateOptions.FLAGS.filter { it !in used }
+                            }
+                        }
                         .executes { run(it) { sender -> runMigrate(sender, MigrateOptions.parse(str(it, "options"))) } },
                 ),
         )
@@ -102,12 +106,12 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                         }
                     }
                     if (!options.dryRun && report.menusGenerated > 0) {
-                        sender info "Run /xmenu reload to load the ${report.menusGenerated} generated XaliMenu preview/multi-crate menus."
+                        sender info msg.migrate.menusReloadHint(report.menusGenerated)
                     }
                 }
             } catch (e: Exception) {
                 plugin.logger.warning("SpecializedCrates migration failed: ${e.message}")
-                plugin.runTask { sender fail "Migration failed: ${e.message}" }
+                plugin.runTask { sender fail msg.migrate.failed(e.message ?: e::class.simpleName.orEmpty()) }
             }
         }
     }

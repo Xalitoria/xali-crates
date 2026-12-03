@@ -3,10 +3,11 @@ package mc.xalitoria.crates.paper.command
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
+import com.xalitoria.util.bukkit.runOwned
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.bukkit.suggestMatching
+import com.xalitoria.util.bukkit.visiblePlayerNames
 import com.xalitoria.util.message.fail
-import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
@@ -18,12 +19,67 @@ import org.bukkit.Location
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 
+/** Parsed modifiers for `/xalicrates open <crate> [player|all] [force] [-s|-silent]`. */
+internal data class OpenOptions(
+    val target: String? = null,
+    val force: Boolean = false,
+    val silent: Boolean = false,
+) {
+    sealed interface Result {
+        data class Ok(val options: OpenOptions) : Result
+        data class Invalid(val message: String) : Result
+    }
+
+    companion object {
+        fun parse(raw: String): Result {
+            var target: String? = null
+            var force = false
+            var silent = false
+            for (token in raw.trim().split(CommandGroup.WHITESPACE).filter { it.isNotEmpty() }) {
+                val lower = token.lowercase()
+                when {
+                    lower == "force" -> force = true
+                    CommandGroup.isSilentFlag(lower) -> silent = true
+                    target == null -> target = token
+                    else -> return Result.Invalid("Unknown option '$token'. Use [player|all] [force] [-s|-silent].")
+                }
+            }
+            return Result.Ok(OpenOptions(target = target, force = force, silent = silent))
+        }
+
+        fun suggestions(prior: List<String>, playerNames: Collection<String>): List<String> {
+            var hasTarget = false
+            var hasForce = false
+            var hasSilent = false
+            for (token in prior) {
+                val lower = token.lowercase()
+                when {
+                    lower == "force" -> hasForce = true
+                    CommandGroup.isSilentFlag(lower) -> hasSilent = true
+                    else -> hasTarget = true
+                }
+            }
+            return buildList {
+                if (!hasTarget) {
+                    add("all")
+                    addAll(playerNames)
+                }
+                if (!hasForce) add("force")
+                if (!hasSilent) {
+                    add("-s")
+                    add("-silent")
+                }
+            }
+        }
+    }
+}
+
 /**
- * Staff commands about crates, verb first and the crate after it, as in `enable <crate>`: `list`, `info`, `enable`, `disable` and
- * `open`, and `set` and `unset` for the crates that stand in the world.
+ * Staff commands about crates, verb first and the crate after it: `list`, `info`, `enable`, `disable`, `open`,
+ * and `set` / `unset` for the crates that stand in the world.
  */
 internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
-    /** `/xalicrates list`, `info <crate>`, `enable <crate>`, `disable <crate>`, `open <crate> [<player|all> [force]]`, `set <crate> [<world> <x> <y> <z>]` and `unset [all <crate>]`. */
+    /** `/xalicrates list`, `info <crate>`, `enable <crate>`, `disable <crate>`, `open <crate> [player|all] [force] [-s|-silent]`, `set <crate> [<world> <x> <y> <z>]` and `unset [all <crate>]`. */
     fun nodes(): List<LiteralArgumentBuilder<CommandSourceStack>> = [
         Commands.literal("list").permission(Permissions.ADMIN).executes { run(it) { sender -> listCrates(sender) } },
         Commands.literal("info").permission(Permissions.ADMIN)
@@ -35,14 +91,14 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         Commands.literal("open").permission(Permissions.ADMIN)
             .then(
                 crateArg()
-                    .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.openService.open(p, str(it, "crate"), null, force = false, virtual = true) } } }
+                    .executes { run(it) { sender -> handleOpen(sender, str(it, "crate"), "") } }
                     .then(
-                        playerOrAllArg()
-                            .executes { run(it) { sender -> openForTarget(sender, str(it, "crate"), str(it, "player"), force = false) } }
-                            .then(
-                                Commands.literal("force")
-                                    .executes { run(it) { sender -> openForTarget(sender, str(it, "crate"), str(it, "player"), force = true) } },
-                            ),
+                        Commands.argument("options", StringArgumentType.greedyString())
+                            .suggests { ctx, b ->
+                                val players = Bukkit.getServer().visiblePlayerNames(ctx.source.sender).toList()
+                                b.suggestLastToken { prior -> OpenOptions.suggestions(prior, players) }
+                            }
+                            .executes { run(it) { sender -> handleOpen(sender, str(it, "crate"), str(it, "options")) } },
                     ),
             ),
         Commands.literal("set").permission(Permissions.ADMIN_EDIT)
@@ -77,9 +133,15 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun listCrates(sender: CommandSender) {
         sender send msg.admin.listHeader
+        if (plugin.crates.isEmpty()) {
+            sender send msg.admin.listEmpty
+            return
+        }
         for ([id, crate] in plugin.crates.toSortedMap()) {
             val state = if (crate.enabled) "&aenabled" else "&cdisabled"
-            sender send msg.admin.listEntry(id, state, crate.rewards.size, plugin.placed.countOf(id))
+            val placed = plugin.placed.countOf(id)
+            sender send if (crate.isMultiCrate) msg.admin.listMultiEntry(id, state, placed)
+            else msg.admin.listEntry(id, state, crate.rewards.size, placed)
         }
     }
 
@@ -89,10 +151,12 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             sender fail msg.commands.unknownCrate(crateId)
             return
         }
+        val costText = if (crate.cost.amount <= 0.0) "none" else crate.cost.amount.toString()
+        val cooldownText = crate.cooldown.duration.takeIf { it.isNotBlank() && it != "0s" && it != "0" } ?: "none"
         sender send "{#a0a>}&lXALI{#fff<}&f&lCRATES &7> &d$id"
         sender send "&7Display: &r${plugin.displayNameOf(id, crate)} &8(${if (crate.enabled) "&aenabled" else "&cdisabled"}&8)"
         sender send "&7Obtain: &f${crate.obtain.name} &8| &7Animation: &f${crate.opening.animation} &8| &7Multi-crate: &f${crate.isMultiCrate}"
-        sender send "&7Key required: &f${crate.key.required} &8| &7Cost: &f${crate.cost.amount} &8| &7Cooldown: &f${crate.cooldown.duration}"
+        sender send "&7Key required: &f${crate.key.required} &8| &7Cost: &f$costText &8| &7Cooldown: &f$cooldownText"
         sender send "&7Rewards: &f${crate.rewards.size} &8| &7Tiers: &f${crate.tiers.size} &8| &7Placed: &f${plugin.placed.countOf(id)}"
     }
 
@@ -120,25 +184,59 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         sender send if (enabled) msg.admin.crateEnabled(display) else msg.admin.crateDisabled(display)
     }
 
-    private fun openForTarget(sender: CommandSender, crateId: String, target: String, force: Boolean) {
+    private fun handleOpen(sender: CommandSender, crateId: String, rawOptions: String) {
+        val opts = when (val parsed = OpenOptions.parse(rawOptions)) {
+            is OpenOptions.Result.Invalid -> {
+                sender fail parsed.message
+                return
+            }
+            is OpenOptions.Result.Ok -> parsed.options
+        }
         val id = crateId.lowercase()
-        if (id !in plugin.crates) {
+        val crate = plugin.crates[id] ?: run {
             sender fail msg.commands.unknownCrate(crateId)
             return
         }
-        val targets = if (target.equals("all", ignoreCase = true)) {
-            Bukkit.getOnlinePlayers().toList()
-        } else {
-            val p = Bukkit.getPlayerExact(target) ?: run {
-                sender fail msg.commands.playerNotFound(target)
+        if (!crate.enabled) {
+            sender send msg.crate.disabled
+            return
+        }
+        val crateDisplay = plugin.displayNameOf(id, crate)
+
+        if (opts.target == null) {
+            withPlayer(sender) { p ->
+                plugin.openService.open(p, id, null, force = opts.force, virtual = true, silent = opts.silent)
+            }
+            return
+        }
+
+        if (opts.target.equals("all", ignoreCase = true)) {
+            val targets = Bukkit.getOnlinePlayers().toList()
+            if (targets.isEmpty()) {
+                sender fail msg.commands.noOnlinePlayers
                 return
             }
-            listOf(p)
+            for (p in targets) {
+                p.runTask(plugin) { plugin.openService.open(p, id, null, force = opts.force, virtual = true, silent = opts.silent) }
+            }
+            sender send msg.admin.openedAll(crateDisplay, targets.size, opts.silent)
+            return
         }
-        for (p in targets) {
-            p.runTask(plugin) { plugin.openService.open(p, id, null, force = force, virtual = true) }
+
+        val target = Bukkit.getPlayerExact(opts.target) ?: run {
+            sender fail msg.commands.playerNotFound(opts.target)
+            return
         }
-        sender pass "Opening $id for ${targets.size} player(s)."
+        val self = isSelf(sender, target.uniqueId)
+        target.runTask(plugin) {
+            val opened = plugin.openService.open(target, id, null, force = opts.force, virtual = true, silent = opts.silent)
+            if (!self) {
+                sender.runOwned(plugin) {
+                    if (opened) sender send msg.admin.openedFor(crateDisplay, target.name, opts.silent)
+                    else sender fail msg.admin.openFailed(crateDisplay, target.name)
+                }
+            }
+        }
     }
 
     private fun setCrateHere(player: Player, crateId: String) {
@@ -162,7 +260,7 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             return
         }
         val world = Bukkit.getWorld(worldName) ?: run {
-            sender fail "Unknown world '$worldName'."
+            sender fail msg.commands.unknownWorld(worldName)
             return
         }
         val loc = Location(world, x.toDouble(), y.toDouble(), z.toDouble())
@@ -186,6 +284,10 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private fun deleteAllPlaced(sender: CommandSender, crateId: String) {
         val id = crateId.lowercase()
         val count = plugin.placed.removeAllOf(id, clearBlock = false)
+        if (count == 0 && id !in plugin.crates) {
+            sender fail msg.commands.unknownCrate(crateId)
+            return
+        }
         val display = plugin.crates[id]?.let { plugin.displayNameOf(id, it) } ?: id
         sender send msg.admin.deletedAll(count, display)
     }

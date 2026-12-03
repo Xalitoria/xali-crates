@@ -1,9 +1,10 @@
 package mc.xalitoria.crates.paper.command
 
+import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
+import com.xalitoria.util.bukkit.runOwned
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.message.fail
-import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
@@ -14,81 +15,175 @@ import org.bukkit.Bukkit
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Parsed modifiers for `/xalicrates give|take <player|all> <crate> [amount] [key|crate] [physical|virtual] [-s|-silent]`. */
+internal data class HoldingOptions(
+    val crateId: String,
+    val amount: Int = 1,
+    val isCrate: Boolean = false,
+    val virtual: Boolean = false,
+    val silent: Boolean = false,
+) {
+    sealed interface Result {
+        data class Ok(val options: HoldingOptions) : Result
+        data class Invalid(val message: String) : Result
+    }
+
+    companion object {
+        fun parse(
+            firstArg: String,
+            rawOptions: String,
+            knownCrates: Set<String> = emptySet(),
+        ): Result {
+            val tokens = rawOptions.trim().split(CommandGroup.WHITESPACE).filter { it.isNotEmpty() }
+            var crateId: String? = firstArg
+            var amount: Int? = null
+            var isCrate: Boolean? = null
+            var virtual: Boolean? = null
+            var silent = false
+
+            // Support `<player> <amount> <crate> ...` as a natural fallback when the second token is a number, not a crate id.
+            val firstAsInt = firstArg.toIntOrNull()
+            if (firstAsInt != null && firstArg.lowercase() !in knownCrates) {
+                if (firstAsInt <= 0) return Result.Invalid("Amount must be at least 1.")
+                amount = firstAsInt
+                crateId = null
+            }
+
+            for (token in tokens) {
+                val lower = token.lowercase()
+                val asInt = lower.toIntOrNull()
+                when {
+                    CommandGroup.isSilentFlag(lower) -> silent = true
+                    asInt != null -> {
+                        if (asInt <= 0) return Result.Invalid("Amount must be at least 1.")
+                        if (amount != null) return Result.Invalid("Specify only one amount.")
+                        amount = asInt
+                    }
+                    lower == "key" || lower == "keys" -> {
+                        if (isCrate == true) return Result.Invalid("Choose either key or crate, not both.")
+                        isCrate = false
+                    }
+                    lower == "crate" || lower == "crates" -> {
+                        if (isCrate == false) return Result.Invalid("Choose either key or crate, not both.")
+                        isCrate = true
+                    }
+                    lower == "virtual" -> {
+                        if (virtual == false) return Result.Invalid("Choose either physical or virtual, not both.")
+                        virtual = true
+                    }
+                    lower == "physical" -> {
+                        if (virtual == true) return Result.Invalid("Choose either physical or virtual, not both.")
+                        virtual = false
+                    }
+                    crateId == null -> crateId = token
+                    else -> return Result.Invalid("Unknown option '$token'. Use [amount] [key|crate] [physical|virtual] [-s|-silent].")
+                }
+            }
+
+            val resolvedCrate = crateId ?: return Result.Invalid("Specify a crate name.")
+            return Result.Ok(
+                HoldingOptions(
+                    crateId = resolvedCrate,
+                    amount = amount ?: 1,
+                    isCrate = isCrate ?: false,
+                    virtual = virtual ?: false,
+                    silent = silent,
+                ),
+            )
+        }
+
+        /** Suggests the next valid option tokens given [firstArg] and any already-typed [prior] tokens. */
+        fun suggestions(firstArg: String, prior: List<String>, knownCrates: Collection<String>): List<String> {
+            val firstIsNumber = firstArg.toIntOrNull()?.let { it > 0 } == true && firstArg.lowercase() !in knownCrates.map { it.lowercase() }
+            var hasCrate = !firstIsNumber
+            var hasAmount = firstIsNumber
+            var hasKind = false
+            var hasStorage = false
+            var hasSilent = false
+            for (token in prior) {
+                val lower = token.lowercase()
+                when {
+                    CommandGroup.isSilentFlag(lower) -> hasSilent = true
+                    lower.toIntOrNull() != null -> hasAmount = true
+                    lower == "key" || lower == "keys" || lower == "crate" || lower == "crates" -> hasKind = true
+                    lower == "virtual" || lower == "physical" -> hasStorage = true
+                    !hasCrate -> hasCrate = true
+                }
+            }
+            if (!hasCrate) return knownCrates.toList()
+            return buildList {
+                if (!hasAmount) add("1")
+                if (!hasKind) {
+                    add("key")
+                    add("crate")
+                }
+                if (!hasStorage) {
+                    add("virtual")
+                    add("physical")
+                }
+                if (!hasSilent) {
+                    add("-s")
+                    add("-silent")
+                }
+            }
+        }
+    }
+}
 
 /**
- * Staff commands whose subject is a player, `player <player|all> <thing> <verb>`: their keys (`keys`) and the keys and crates they
- * are given or lose. `all` means everyone online. `virtual` after the amount works on the balance kept in the database instead of
- * the items, and is the only way to reach a player who is offline.
+ * Staff commands to give or take physical/virtual keys and crates:
+ * `/xalicrates give|take <player|all> <crate> [amount] [key|crate] [physical|virtual] [-s|-silent]`.
  */
-internal class PlayerAdminCommands(plugin: XaliCrates, private val players: PlayerCommands) : CommandGroup(plugin) {
-    /** `/xalicrates player <player|all> keys | key give|take <crate> [amount] [virtual] | crate give <crate> [amount] [virtual]`. */
-    fun node(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("player")
-        .permission(Permissions.ADMIN, Permissions.ADMIN_GIVE, Permissions.ADMIN_TAKE)
-        .then(
-            playerOrAllArg()
-                .then(Commands.literal("keys").permission(Permissions.ADMIN).executes { run(it) { sender -> showOtherKeys(sender, str(it, "player")) } })
-                .then(
-                    Commands.literal("key")
-                        .then(holding("give", isGive = true, isCrate = false))
-                        .then(holding("take", isGive = false, isCrate = false)),
-                )
-                .then(Commands.literal("crate").then(holding("give", isGive = true, isCrate = true))),
-        )
+internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
+    fun nodes(): List<LiteralArgumentBuilder<CommandSourceStack>> = [
+        holdingNode("give", isGive = true),
+        holdingNode("take", isGive = false),
+    ]
 
-    /** `give|take <crate> [amount] [virtual]`, which a sender needs `xalicrates.admin.give` or `.take` for. */
-    private fun holding(verb: String, isGive: Boolean, isCrate: Boolean): LiteralArgumentBuilder<CommandSourceStack> =
+    private fun holdingNode(verb: String, isGive: Boolean): LiteralArgumentBuilder<CommandSourceStack> =
         Commands.literal(verb)
             .permission(if (isGive) Permissions.ADMIN_GIVE else Permissions.ADMIN_TAKE)
             .then(
-                crateArg()
-                    .executes { run(it) { sender -> modifyHolding(sender, str(it, "player"), str(it, "crate"), 1, isGive, isCrate, virtual = false) } }
-                    .then(
-                        Commands.literal("virtual")
-                            .executes { run(it) { sender -> modifyHolding(sender, str(it, "player"), str(it, "crate"), 1, isGive, isCrate, virtual = true) } },
-                    )
-                    .then(
-                        amountArg()
-                            .executes { run(it) { sender -> modifyHolding(sender, str(it, "player"), str(it, "crate"), num(it, "amount"), isGive, isCrate, virtual = false) } }
-                            .then(
-                                Commands.literal("virtual")
-                                    .executes { run(it) { sender -> modifyHolding(sender, str(it, "player"), str(it, "crate"), num(it, "amount"), isGive, isCrate, virtual = true) } },
-                            ),
-                    ),
+                playerOrAllArg().then(
+                    crateArg()
+                        .executes { run(it) { sender -> handleHolding(sender, str(it, "player"), str(it, "crate"), "", isGive) } }
+                        .then(
+                            Commands.argument("options", StringArgumentType.greedyString())
+                                .suggests { ctx, b ->
+                                    val firstArg = runCatching { str(ctx, "crate") }.getOrDefault("")
+                                    b.suggestLastToken { prior -> HoldingOptions.suggestions(firstArg, prior, plugin.crates.keys) }
+                                }
+                                .executes {
+                                    run(it) { sender ->
+                                        handleHolding(sender, str(it, "player"), str(it, "crate"), str(it, "options"), isGive)
+                                    }
+                                },
+                        ),
+                ),
             )
 
     // ---- Handlers
 
-    private fun showOtherKeys(sender: CommandSender, playerName: String) {
-        val target = resolveOffline(playerName) ?: run {
-            sender fail msg.commands.playerNotFound(playerName)
-            return
+    private fun handleHolding(sender: CommandSender, targetArg: String, firstArg: String, rawOptions: String, isGive: Boolean) {
+        val opts = when (val parsed = HoldingOptions.parse(firstArg, rawOptions, plugin.crates.keys)) {
+            is HoldingOptions.Result.Invalid -> {
+                sender fail parsed.message
+                return
+            }
+            is HoldingOptions.Result.Ok -> parsed.options
         }
-        players.showKeysText(sender, target.first, target.second)
-    }
-
-    private fun modifyHolding(
-        sender: CommandSender,
-        targetArg: String,
-        crateId: String,
-        amount: Int,
-        isGive: Boolean,
-        isCrate: Boolean,
-        virtual: Boolean,
-    ) {
-        val id = crateId.lowercase()
+        val id = opts.crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            sender fail msg.commands.unknownCrate(crateId)
+            sender fail msg.commands.unknownCrate(opts.crateId)
             return
         }
         val crateDisplay = plugin.displayNameOf(id, crate)
-        val kindWord = if (virtual) "virtual" else "physical"
+        val kindWord = if (opts.virtual) "virtual" else "physical"
 
         if (targetArg.equals("all", ignoreCase = true)) {
-            val online = Bukkit.getOnlinePlayers().toList()
-            for (p in online) {
-                applyOneHolding(p.uniqueId, p.name, p, id, crateDisplay, amount, isGive, isCrate, virtual, kindWord, sender, silentSender = true)
-            }
-            sender pass "${if (isGive) "Gave" else "Took"} ${amount}x $crateDisplay $kindWord ${if (isCrate) "crates" else "keys"} (${online.size} online players)."
+            applyAll(sender, id, crateDisplay, opts, isGive, kindWord)
             return
         }
 
@@ -97,67 +192,207 @@ internal class PlayerAdminCommands(plugin: XaliCrates, private val players: Play
             return
         }
         val online = Bukkit.getPlayer(resolved.first)
-        if (!virtual && online == null) {
-            sender fail "${resolved.second} is offline. Add virtual to modify virtual balances offline."
+        if (!opts.virtual && online == null) {
+            sender fail msg.admin.offlineNeedsVirtual(resolved.second)
             return
         }
-        applyOneHolding(resolved.first, resolved.second, online, id, crateDisplay, amount, isGive, isCrate, virtual, kindWord, sender, silentSender = false)
+        applyOne(resolved.first, resolved.second, online, id, crateDisplay, opts, isGive, kindWord, sender)
     }
 
-    private fun applyOneHolding(
+    private fun applyAll(
+        sender: CommandSender,
+        crateId: String,
+        crateDisplay: String,
+        opts: HoldingOptions,
+        isGive: Boolean,
+        kindWord: String,
+    ) {
+        val online = Bukkit.getOnlinePlayers().toList()
+        if (online.isEmpty()) {
+            sender fail msg.commands.noOnlinePlayers
+            return
+        }
+
+        if (opts.virtual) {
+            plugin.scope.launch {
+                var totalTaken = 0
+                var affected = 0
+                for (p in online) {
+                    val self = isSelf(sender, p.uniqueId)
+                    if (isGive) {
+                        if (opts.isCrate) plugin.keys.giveVirtualCrates(p.uniqueId, crateId, opts.amount)
+                        else plugin.keys.giveVirtualKeys(p.uniqueId, crateId, opts.amount)
+                        if (!opts.silent && !self && p.isOnline) {
+                            p.runTask(plugin) {
+                                p send if (opts.isCrate) msg.admin.receivedCrate(opts.amount, crateDisplay, kindWord)
+                                else msg.admin.receivedKey(opts.amount, crateDisplay, kindWord)
+                            }
+                        }
+                    } else {
+                        val taken = if (opts.isCrate) plugin.keys.takeVirtualCrates(p.uniqueId, crateId, opts.amount)
+                        else plugin.keys.takeVirtualKeys(p.uniqueId, crateId, opts.amount)
+                        if (taken > 0) {
+                            totalTaken += taken
+                            affected++
+                            if (!opts.silent && !self && p.isOnline) {
+                                p.runTask(plugin) {
+                                    p send if (opts.isCrate) msg.admin.takenCrate(taken, crateDisplay, kindWord)
+                                    else msg.admin.takenKey(taken, crateDisplay, kindWord)
+                                }
+                            }
+                        }
+                    }
+                }
+                sender.runOwned(plugin) {
+                    if (isGive) {
+                        sender send msg.admin.gaveAll(opts.amount, crateDisplay, kindWord, opts.isCrate, online.size, opts.silent)
+                    } else if (totalTaken == 0) {
+                        sender fail msg.admin.nothingToTakeAll(crateDisplay, kindWord, opts.isCrate)
+                    } else {
+                        sender send msg.admin.tookAll(totalTaken, crateDisplay, kindWord, opts.isCrate, affected, opts.silent)
+                    }
+                }
+            }
+            return
+        }
+
+        if (isGive) {
+            for (p in online) {
+                val self = isSelf(sender, p.uniqueId)
+                p.runTask(plugin) {
+                    if (opts.isCrate) plugin.keys.givePhysicalCrates(p, crateId, opts.amount)
+                    else plugin.keys.givePhysicalKeys(p, crateId, opts.amount)
+                    if (!opts.silent && !self) {
+                        p send if (opts.isCrate) msg.admin.receivedCrate(opts.amount, crateDisplay, kindWord)
+                        else msg.admin.receivedKey(opts.amount, crateDisplay, kindWord)
+                    }
+                }
+            }
+            sender send msg.admin.gaveAll(opts.amount, crateDisplay, kindWord, opts.isCrate, online.size, opts.silent)
+        } else {
+            val remaining = AtomicInteger(online.size)
+            val totalTaken = AtomicInteger(0)
+            val affected = AtomicInteger(0)
+            for (p in online) {
+                val self = isSelf(sender, p.uniqueId)
+                p.runTask(plugin) {
+                    var taken = 0
+                    repeat(opts.amount) {
+                        val removed = if (opts.isCrate) plugin.keys.consumePhysicalCrate(p, crateId)
+                        else plugin.keys.consumePhysicalKey(p, crateId)
+                        if (removed) taken++
+                    }
+                    if (taken > 0) {
+                        totalTaken.addAndGet(taken)
+                        affected.incrementAndGet()
+                        if (!opts.silent && !self) {
+                            p send if (opts.isCrate) msg.admin.takenCrate(taken, crateDisplay, kindWord)
+                            else msg.admin.takenKey(taken, crateDisplay, kindWord)
+                        }
+                    }
+                    if (remaining.decrementAndGet() == 0) {
+                        sender.runOwned(plugin) {
+                            val total = totalTaken.get()
+                            if (total == 0) sender fail msg.admin.nothingToTakeAll(crateDisplay, kindWord, opts.isCrate)
+                            else sender send msg.admin.tookAll(total, crateDisplay, kindWord, opts.isCrate, affected.get(), opts.silent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyOne(
         uuid: UUID,
         name: String,
         online: Player?,
         crateId: String,
         crateDisplay: String,
-        amount: Int,
+        opts: HoldingOptions,
         isGive: Boolean,
-        isCrate: Boolean,
-        virtual: Boolean,
         kindWord: String,
         sender: CommandSender,
-        silentSender: Boolean,
     ) {
-        if (virtual) {
+        val self = isSelf(sender, uuid)
+        if (opts.virtual) {
             plugin.scope.launch {
-                if (isGive) {
-                    if (isCrate) plugin.keys.giveVirtualCrates(uuid, crateId, amount)
-                    else plugin.keys.giveVirtualKeys(uuid, crateId, amount)
+                val actual = if (isGive) {
+                    if (opts.isCrate) plugin.keys.giveVirtualCrates(uuid, crateId, opts.amount)
+                    else plugin.keys.giveVirtualKeys(uuid, crateId, opts.amount)
+                    opts.amount
                 } else {
-                    if (isCrate) plugin.keys.takeVirtualCrates(uuid, crateId, amount)
-                    else plugin.keys.takeVirtualKeys(uuid, crateId, amount)
+                    if (opts.isCrate) plugin.keys.takeVirtualCrates(uuid, crateId, opts.amount)
+                    else plugin.keys.takeVirtualKeys(uuid, crateId, opts.amount)
                 }
-                plugin.runTask {
-                    if (!silentSender) {
-                        sender send when {
-                            isGive && isCrate -> msg.admin.gaveCrate(name, amount, crateDisplay, kindWord)
-                            isGive -> msg.admin.gaveKey(name, amount, crateDisplay, kindWord)
-                            else -> msg.admin.tookKey(name, amount, crateDisplay, kindWord)
-                        }
-                    }
-                    if (isGive && online != null && online.isOnline) {
-                        online.runTask(plugin) {
-                            online send if (isCrate) msg.admin.receivedCrate(amount, crateDisplay, kindWord)
-                            else msg.admin.receivedKey(amount, crateDisplay, kindWord)
-                        }
-                    }
+                sender.runOwned(plugin) {
+                    sendSingleOutcome(sender, name, self, online, crateDisplay, actual, opts, isGive, kindWord)
                 }
             }
         } else if (online != null) {
             online.runTask(plugin) {
-                if (isGive) {
-                    if (isCrate) plugin.keys.givePhysicalCrates(online, crateId, amount)
-                    else plugin.keys.givePhysicalKeys(online, crateId, amount)
-                    if (!silentSender) {
-                        sender send if (isCrate) msg.admin.gaveCrate(name, amount, crateDisplay, kindWord)
-                        else msg.admin.gaveKey(name, amount, crateDisplay, kindWord)
-                    }
-                    online send if (isCrate) msg.admin.receivedCrate(amount, crateDisplay, kindWord)
-                    else msg.admin.receivedKey(amount, crateDisplay, kindWord)
+                val actual = if (isGive) {
+                    if (opts.isCrate) plugin.keys.givePhysicalCrates(online, crateId, opts.amount)
+                    else plugin.keys.givePhysicalKeys(online, crateId, opts.amount)
+                    opts.amount
                 } else {
                     var taken = 0
-                    repeat(amount) { if (plugin.keys.consumePhysicalKey(online, crateId)) taken++ }
-                    if (!silentSender) sender send msg.admin.tookKey(name, taken, crateDisplay, kindWord)
+                    repeat(opts.amount) {
+                        val removed = if (opts.isCrate) plugin.keys.consumePhysicalCrate(online, crateId)
+                        else plugin.keys.consumePhysicalKey(online, crateId)
+                        if (removed) taken++
+                    }
+                    taken
+                }
+                sender.runOwned(plugin) {
+                    sendSingleOutcome(sender, name, self, online, crateDisplay, actual, opts, isGive, kindWord)
+                }
+            }
+        }
+    }
+
+    private fun sendSingleOutcome(
+        sender: CommandSender,
+        targetName: String,
+        self: Boolean,
+        online: Player?,
+        crateDisplay: String,
+        actual: Int,
+        opts: HoldingOptions,
+        isGive: Boolean,
+        kindWord: String,
+    ) {
+        if (!isGive && actual <= 0) {
+            sender fail if (self) msg.admin.nothingToTakeSelf(crateDisplay, kindWord, opts.isCrate)
+            else msg.admin.nothingToTake(targetName, crateDisplay, kindWord, opts.isCrate)
+            return
+        }
+
+        if (self) {
+            if (!opts.silent) {
+                sender send when {
+                    isGive && opts.isCrate -> msg.admin.gaveCrateSelf(actual, crateDisplay, kindWord)
+                    isGive -> msg.admin.gaveKeySelf(actual, crateDisplay, kindWord)
+                    opts.isCrate -> msg.admin.tookCrateSelf(actual, crateDisplay, kindWord)
+                    else -> msg.admin.tookKeySelf(actual, crateDisplay, kindWord)
+                }
+            }
+            return
+        }
+
+        sender send when {
+            isGive && opts.isCrate -> msg.admin.gaveCrate(targetName, actual, crateDisplay, kindWord, opts.silent)
+            isGive -> msg.admin.gaveKey(targetName, actual, crateDisplay, kindWord, opts.silent)
+            opts.isCrate -> msg.admin.tookCrate(targetName, actual, crateDisplay, kindWord, opts.silent)
+            else -> msg.admin.tookKey(targetName, actual, crateDisplay, kindWord, opts.silent)
+        }
+
+        if (!opts.silent && online != null && online.isOnline) {
+            online.runTask(plugin) {
+                online send when {
+                    isGive && opts.isCrate -> msg.admin.receivedCrate(actual, crateDisplay, kindWord)
+                    isGive -> msg.admin.receivedKey(actual, crateDisplay, kindWord)
+                    opts.isCrate -> msg.admin.takenCrate(actual, crateDisplay, kindWord)
+                    else -> msg.admin.takenKey(actual, crateDisplay, kindWord)
                 }
             }
         }

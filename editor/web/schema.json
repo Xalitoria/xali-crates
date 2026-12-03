@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "crateRoot": "CrateConfig",
   "animationRoot": "AnimationConfig",
   "builtinAnimations": [
@@ -723,7 +723,7 @@
             "type": "CrateItem"
           },
           "required": false,
-          "doc": "Physical crate item given by `/xcrates givecrate` and shown in virtual crate menus."
+          "doc": "Physical crate item given by `/xcrates give <player> <crate> crate` and shown in virtual crate menus."
         },
         {
           "key": "key",

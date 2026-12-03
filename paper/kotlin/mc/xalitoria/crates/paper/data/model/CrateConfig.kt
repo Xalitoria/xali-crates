@@ -581,7 +581,7 @@ data class CrateConfig(
     val obtain: ObtainMethod = ObtainMethod.STATIC,
     /** How placed instances appear in the world (block or entity). */
     val display: CrateDisplayConfig = CrateDisplayConfig(),
-    /** Physical crate item given by `/xcrates givecrate` and shown in virtual crate menus. */
+    /** Physical crate item given by `/xcrates give <player> <crate> crate` and shown in virtual crate menus. */
     @SerialName("crate-item")
     val crateItem: CrateItem = CrateItem(material = "chest", name = "&dCrate", glow = true),
     /** Key requirement, physical key item, and key click commands. */

@@ -8,15 +8,13 @@ import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 
 /**
- * The command map of XaliCrates, in the way LuckPerms lays out `/lp`: what a player does for themselves is a verb at the top
- * (`preview`, `keys`, `claim`...), and staff commands put the verb first and then what it is about (`enable <crate>`), or
- * name their subject first when it has verbs of its own (`player <player> key give <crate>`).
+ * The command map of XaliCrates: every command starts with its verb and reads naturally from left to right.
  *
  * ```
- * /xalicrates [help | preview <crate> | keys [list | send <player> <crate> <amount>] | claim | deposit | history | luckychest]
- * /xalicrates list | info <crate> | enable <crate> | disable <crate> | open <crate> [<player|all> [force]] | set <crate> [<world> <x> <y> <z>] | unset [all <crate>]
- * /xalicrates player <player|all> keys | key give|take <crate> [amount] [virtual] | crate give <crate> [amount] [virtual]
- * /xalicrates editor | web | share | edits | errors | reload | debug | particles | migrate
+ * /xalicrates [help | preview <crate> | keys [list | send <player> <crate> [amount] | <player>] | claim [crate [amount|all]] | deposit [crate [amount|all]] | history [limit | view <player> [limit]] | luckychest [on|off]]
+ * /xalicrates give|take <player|all> <crate> [amount] [key|crate] [physical|virtual] [-s|-silent]
+ * /xalicrates list | info <crate> | enable <crate> | disable <crate> | open <crate> [player|all] [force] [-s|-silent] | set <crate> [<world> <x> <y> <z>] | unset [all <crate>]
+ * /xalicrates editor | web | share | edits | errors | menus reset [menu] | reload | debug [on|off] | particles [on|off] | migrate
  * ```
  *
  * Aliases: `/xalicrates` is `crates`, `xcrates`, `crate`, `xcrate`; `/xkeys` is `keys`, `cratekeys`, `xcratekeys`, `cratekey`,
@@ -25,7 +23,7 @@ import mc.xalitoria.crates.paper.data.constants.Permissions
 class CratesCommand(private val plugin: XaliCrates) {
     private val player = PlayerCommands(plugin)
     private val crate = CrateCommands(plugin)
-    private val holdings = PlayerAdminCommands(plugin, player)
+    private val holdings = PlayerAdminCommands(plugin)
     private val editors = EditorCommands(plugin)
     private val admin = AdminCommands(plugin)
     private val migrate = MigrateCommand(plugin)
@@ -42,8 +40,8 @@ class CratesCommand(private val plugin: XaliCrates) {
             .permission(Permissions.USE)
             .executes { ctx -> player.hub(ctx.source.sender); 1 }
         player.nodes().forEach { root.then(it) }
+        holdings.nodes().forEach { root.then(it) }
         crate.nodes().forEach { root.then(it) }
-        root.then(holdings.node())
         editors.nodes().forEach { root.then(it) }
         admin.nodes().forEach { root.then(it) }
         root.then(migrate.node())
