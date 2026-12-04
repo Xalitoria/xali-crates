@@ -114,7 +114,7 @@ async function load(wrapper, urls, slotPx) {
   const image = new Image()
   image.className = 'pixel'
   image.style.cssText = `left:0;top:0;width:${slotPx}px;height:${slotPx}px`
-  image.onload = () => wrapper.append(image)
+  image.onload = () => wrapper.replaceChildren(image)
   image.onerror = () => load(wrapper, urls, slotPx)
   image.src = next
 }

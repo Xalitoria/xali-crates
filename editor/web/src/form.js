@@ -169,8 +169,12 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
         disabled: readOnly,
         onChange: (e) => {
           const raw = e.target.value.trim()
-          if (raw === '' && field.nullable) setField(null)
-          else setField(field.type.kind === 'int' ? parseInt(raw || '0', 10) : parseFloat(raw || '0'))
+          if (raw === '' && field.nullable) {
+            setField(null)
+            return
+          }
+          const parsed = field.type.kind === 'int' ? parseInt(raw || '0', 10) : parseFloat(raw || '0')
+          setField(Number.isFinite(parsed) ? parsed : (field.default ?? 0))
         },
       }))
     } else if (field.type.kind === 'string') {
@@ -303,7 +307,10 @@ function renderMapEditor({ schema, valueType, map, readOnly, onChange }) {
       disabled: readOnly,
       onChange: (e) => {
         const nk = e.target.value.trim()
-        if (!nk || nk === k) return
+        if (!nk || nk === k || Object.prototype.hasOwnProperty.call(map, nk)) {
+          e.target.value = k
+          return
+        }
         const next = {}
         for (const [ek, ev] of Object.entries(map)) next[ek === k ? nk : ek] = ev
         onChange(next)

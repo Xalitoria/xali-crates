@@ -101,6 +101,15 @@ export function validateCrate(id, crate, { builtinAnimations = [], knownAnimatio
       if (reward?.rarity && reward.rarity !== 'default' && crate.tiers && !crate.tiers[reward.rarity]) {
         warn(`${base}.rarity`, `Rarity '${reward.rarity}' is not defined in tiers`)
       }
+      const grantsAnything = Boolean(reward?.['give-item']?.enabled)
+        || (reward?.items?.length ?? 0) > 0
+        || (reward?.commands?.length ?? 0) > 0
+        || (reward?.['player-commands']?.length ?? 0) > 0
+        || (reward?.['linked-rewards']?.length ?? 0) > 0
+        || Boolean(reward?.redeem?.voucher)
+      if (!grantsAnything) {
+        warn(base, 'Reward grants no item, command, linked reward, or voucher (enable give-item or add items/commands)')
+      }
     }
     if (totalWeight <= 0 && !Object.values(rewards).some((r) => r?.guaranteed)) {
       err('rewards', 'Total weight of rollable rewards must be > 0 (or define at least one guaranteed reward)')

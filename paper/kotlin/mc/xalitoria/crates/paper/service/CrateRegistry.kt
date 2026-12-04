@@ -133,19 +133,35 @@ object CrateRegistry {
         atomicWrite(target, text)
     }
 
-    fun deleteCrateFile(cratesDir: Path, id: String): Boolean =
-        Files.deleteIfExists(cratesDir.resolve("${id.lowercase()}.yml"))
+    fun deleteCrateFile(cratesDir: Path, id: String): Boolean {
+        val clean = id.lowercase()
+        val yml = Files.deleteIfExists(cratesDir.resolve("$clean.yml"))
+        val yaml = Files.deleteIfExists(cratesDir.resolve("$clean.yaml"))
+        return yml || yaml
+    }
 
-    fun deleteAnimationFile(animsDir: Path, id: String): Boolean =
-        Files.deleteIfExists(animsDir.resolve("${id.lowercase()}.yml"))
+    fun deleteAnimationFile(animsDir: Path, id: String): Boolean {
+        val clean = id.lowercase()
+        val yml = Files.deleteIfExists(animsDir.resolve("$clean.yml"))
+        val yaml = Files.deleteIfExists(animsDir.resolve("$clean.yaml"))
+        return yml || yaml
+    }
 
     private fun atomicWrite(target: Path, content: String) {
         if (target.exists()) {
             Files.copy(target, target.resolveSibling("${target.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
         }
         val tmp = target.resolveSibling("${target.fileName}.tmp")
-        tmp.writeText(content)
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        try {
+            tmp.writeText(content)
+            try {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
     }
 
     private fun listYamlFiles(dir: Path): List<Path> =

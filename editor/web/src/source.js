@@ -36,12 +36,19 @@ export function parseLinkInput(raw) {
   const text = String(raw ?? '').trim()
   if (!text) return { mode: 'local' }
   if (CODE_RE.test(text)) return parseHash(`#${text}`)
+  let fallbackRelay = null
+  if (/^https?:\/\//i.test(text)) {
+    try {
+      const uri = new URL(text)
+      if (isSafeEndpoint(uri.origin)) fallbackRelay = `${uri.origin}/relay`
+    } catch { /* fall back to defaultRelay() */ }
+  }
   const hashIdx = text.indexOf('#')
-  if (hashIdx >= 0) return parseHash(text.slice(hashIdx))
-  return parseHash(text)
+  if (hashIdx >= 0) return parseHash(text.slice(hashIdx), fallbackRelay)
+  return parseHash(text, fallbackRelay)
 }
 
-export function parseHash(hashStr) {
+export function parseHash(hashStr, fallbackRelay = null) {
   const raw = String(hashStr ?? '').replace(/^#/, '').trim()
   if (!raw) return { mode: 'local' }
   const firstPart = raw.split('&')[0]
@@ -54,7 +61,7 @@ export function parseHash(hashStr) {
     return {
       mode: 'relay',
       code: firstPart,
-      relay: (rawRelay || defaultRelay()).replace(/\/+$/, ''),
+      relay: (rawRelay || fallbackRelay || defaultRelay()).replace(/\/+$/, ''),
       crate: params.get('crate') || null,
     }
   }

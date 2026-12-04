@@ -4,12 +4,15 @@ export class EditorStore {
   constructor() {
     this.crates = {}
     this.animations = {}
-    this.dirtyCrates = new Set()
-    this.dirtyAnimations = new Set()
+    this.dirty = new Set()
     this.active = { kind: 'crate', id: null }
     this.undoStack = []
     this.redoStack = []
     this.listeners = new Set()
+  }
+
+  static dirtyKey(kind, id) {
+    return `${kind}:${id}`
   }
 
   subscribe(fn) {
@@ -64,30 +67,31 @@ export class EditorStore {
 
   markActiveDirty() {
     if (!this.active.id) return
-    if (this.active.kind === 'crate') this.dirtyCrates.add(this.active.id)
-    else this.dirtyAnimations.add(this.active.id)
+    this.dirty.add(EditorStore.dirtyKey(this.active.kind, this.active.id))
   }
 
   setCrate(id, data, { markDirty = true, recordUndo = true } = {}) {
     if (recordUndo) this.pushUndo()
     this.crates[id] = structuredClone(data)
-    if (markDirty) this.dirtyCrates.add(id)
-    else this.dirtyCrates.delete(id)
+    const key = EditorStore.dirtyKey('crate', id)
+    if (markDirty) this.dirty.add(key)
+    else this.dirty.delete(key)
     this.emit()
   }
 
   setAnimation(id, data, { markDirty = true, recordUndo = true } = {}) {
     if (recordUndo) this.pushUndo()
     this.animations[id] = structuredClone(data)
-    if (markDirty) this.dirtyAnimations.add(id)
-    else this.dirtyAnimations.delete(id)
+    const key = EditorStore.dirtyKey('animation', id)
+    if (markDirty) this.dirty.add(key)
+    else this.dirty.delete(key)
     this.emit()
   }
 
   deleteCrate(id) {
     this.pushUndo()
     delete this.crates[id]
-    this.dirtyCrates.delete(id)
+    this.dirty.delete(EditorStore.dirtyKey('crate', id))
     if (this.active.kind === 'crate' && this.active.id === id) {
       this.active.id = Object.keys(this.crates)[0] ?? null
     }
@@ -97,7 +101,7 @@ export class EditorStore {
   deleteAnimation(id) {
     this.pushUndo()
     delete this.animations[id]
-    this.dirtyAnimations.delete(id)
+    this.dirty.delete(EditorStore.dirtyKey('animation', id))
     if (this.active.kind === 'animation' && this.active.id === id) {
       this.active.id = Object.keys(this.animations)[0] ?? null
     }
@@ -126,21 +130,19 @@ export class EditorStore {
     mutator(copy)
     if (kind === 'crate') {
       this.crates[id] = copy
-      this.dirtyCrates.add(id)
     } else {
       this.animations[id] = copy
-      this.dirtyAnimations.add(id)
     }
+    this.dirty.add(EditorStore.dirtyKey(kind, id))
     this.emit()
   }
 
   isDirty(kind, id) {
-    return kind === 'crate' ? this.dirtyCrates.has(id) : this.dirtyAnimations.has(id)
+    return this.dirty.has(EditorStore.dirtyKey(kind, id))
   }
 
   clearDirty(kind, id) {
-    if (kind === 'crate') this.dirtyCrates.delete(id)
-    else this.dirtyAnimations.delete(id)
+    this.dirty.delete(EditorStore.dirtyKey(kind, id))
     this.emit()
   }
 }

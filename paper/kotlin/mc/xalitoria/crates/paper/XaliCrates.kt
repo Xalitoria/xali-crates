@@ -11,8 +11,11 @@ import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import mc.xalitoria.crates.paper.animation.AnimationManager
 import mc.xalitoria.crates.paper.api.CratesApiImpl
 import mc.xalitoria.crates.paper.command.CratesCommand
@@ -189,7 +192,7 @@ class XaliCrates : JavaPlugin() {
             redeemHook = runCatching { RedeemHook(this) }.getOrNull()
         }
         if (pm.isPluginEnabled("Vault") || pm.isPluginEnabled("VaultUnlocked")) {
-            economyHook = runCatching { EconomyHook.create() }.getOrNull()
+            economyHook = runCatching { EconomyHook.create(this) }.getOrNull()
         }
 
         menuHook = MenuHook(this)
@@ -257,18 +260,27 @@ class XaliCrates : JavaPlugin() {
     override fun onDisable() {
         server.servicesManager.unregisterAll(this)
         expansion?.unregister()
-        if (::editorRelay.isInitialized) editorRelay.stop()
+        if (::editorRelay.isInitialized) editorRelay.close()
         if (::editorServer.isInitialized) editorServer.stop()
         if (::animations.isInitialized) animations.shutdown()
         if (::proximity.isInitialized) proximity.shutdown()
         if (::placed.isInitialized) placed.shutdown()
         if (::holograms.isInitialized) holograms.close()
-        if (::scope.isInitialized) scope.cancel("XaliCrates disabling")
+        if (::scope.isInitialized) {
+            runBlocking {
+                withTimeoutOrNull(3_000L) {
+                    val children = scope.coroutineContext[Job]?.children?.toList().orEmpty()
+                    for (child in children) runCatching { child.join() }
+                }
+            }
+            scope.cancel("XaliCrates disabling")
+        }
         DatabaseManager.close()
         if (instance === this) instance = null
     }
 
     fun reload(): Pair<Int, Int> {
+        val prevEditor = config.data.editor
         val nextConfig = loadMainConfig()
         val nextMessages = loadMessages(nextConfig.data)
         config = nextConfig
@@ -279,12 +291,26 @@ class XaliCrates : JavaPlugin() {
         placed.removeVisuals()
         holograms.open()
         placed.rebuildVisuals()
-        if (config.data.editor.enabled && !editorServer.running) {
-            editorServer.start()?.let { err -> logger.warning("Could not start web editor HTTP endpoint: $err") }
-        } else if (!config.data.editor.enabled && editorServer.running) {
+        placed.startTicker()
+        val nextEditor = config.data.editor
+        val bindChanged = prevEditor.host != nextEditor.host || prevEditor.port != nextEditor.port
+        if (nextEditor.enabled) {
+            if (!editorServer.running || bindChanged) {
+                if (editorServer.running) editorServer.stop()
+                editorServer.start()?.let { err -> logger.warning("Could not start web editor HTTP endpoint: $err") }
+            }
+        } else if (editorServer.running) {
             editorServer.stop()
         }
         return crates.size to animationConfigs.size
+    }
+
+    /** Updates a single crate in memory after an in-game editor save without restarting all visuals or the web server. */
+    fun updateCrateInMemory(id: String, updated: CrateConfig) {
+        val cleanId = id.lowercase()
+        crates = crates + (cleanId to updated)
+        val crateProblems = mc.xalitoria.crates.paper.data.model.Validation.validateCrate(cleanId, updated, animationConfigs.keys)
+        problems = if (crateProblems.isEmpty()) problems - cleanId else problems + (cleanId to crateProblems)
     }
 
     fun toggleDebug(): Boolean = setDebug(!debugEnabled)

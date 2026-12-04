@@ -46,8 +46,8 @@ export function tooltipLines(item, lang, known = {}) {
  * @param {import('./assets.js').Assets} assets
  */
 export async function drawTooltip(lines, text, assets, SCALE = 3, ratio = 1) {
-  const widths = await Promise.all(lines.map((l) => text.measure(l.text)))
-  const textWidth = Math.max(...widths)
+  const layouts = await Promise.all(lines.map((l) => text.layout(l.text)))
+  const textWidth = Math.max(0, ...layouts.map((l) => l.width))
   // Ten pixels a line, and two more after the name when there is more than the name.
   const textHeight = lines.length * 10 - (lines.length === 1 ? 2 : 0) + (lines.length > 1 ? 2 : 0)
   const pad = 3 + 9
@@ -70,7 +70,7 @@ export async function drawTooltip(lines, text, assets, SCALE = 3, ratio = 1) {
   }
   let y = pad
   for (const [i, line] of lines.entries()) {
-    await text.draw(ctx, line.text, pad * SCALE, y * SCALE, { scale: SCALE, color: line.color, shadow: true })
+    text.drawPlaced(ctx, layouts[i].placed, pad * SCALE, y * SCALE, { scale: SCALE, color: line.color, shadow: true })
     y += i === 0 && lines.length > 1 ? 12 : 10
   }
   return canvas

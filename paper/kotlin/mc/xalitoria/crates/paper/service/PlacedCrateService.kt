@@ -41,6 +41,7 @@ class PlacedCrateService(private val plugin: XaliCrates) {
     private val holograms = ConcurrentHashMap<BlockPos, Hologram>()
     private val displayEntities = ConcurrentHashMap<BlockPos, UUID>()
     private val rewardHoloUntil = ConcurrentHashMap<BlockPos, Long>()
+    private val claimedSingleUse = ConcurrentHashMap.newKeySet<BlockPos>()
     private val tickCounter = AtomicLong(0L)
     private var tickTask: ScheduledTask? = null
 
@@ -48,6 +49,14 @@ class PlacedCrateService(private val plugin: XaliCrates) {
 
     @Volatile
     var particlesEnabled: Boolean = true
+
+    /** Atomically claims a single-use (`DYNAMIC` / `LUCKY_CHEST`) placed crate so concurrent clicks cannot duplicate it. */
+    fun claimSingleUse(pos: BlockPos): Boolean = placed.containsKey(pos) && claimedSingleUse.add(pos)
+
+    /** Releases a single-use claim if opening failed or was cancelled before consumption. */
+    fun releaseSingleUse(pos: BlockPos) {
+        claimedSingleUse.remove(pos)
+    }
 
     fun count(): Int = placed.size
 
@@ -83,15 +92,19 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         val now = System.currentTimeMillis()
         val effectiveExpires = if (expiresAt > 0L) expiresAt else computeExpiry(crate, now)
         val provisional = PlacedCrateRecord(0L, world.name, pos.x, pos.y, pos.z, id, now, effectiveExpires)
+        if (placed.containsKey(pos)) {
+            cleanupVisuals(pos, location, clearBlock = false)
+        }
+        claimedSingleUse.remove(pos)
         placed[pos] = provisional
-        if (setBlock) {
+        if (setBlock || crate.display.kind == CrateDisplayKind.ENTITY) {
             applyWorldDisplay(location, crate, pos)
         } else {
             spawnHologram(location, crate, pos)
         }
         plugin.scope.launch {
             val saved = PlacedCrateRepository.put(world.name, pos.x, pos.y, pos.z, id, now, effectiveExpires)
-            placed[pos] = saved
+            placed.replace(pos, provisional, saved)
         }
         return provisional
     }
@@ -99,6 +112,7 @@ class PlacedCrateService(private val plugin: XaliCrates) {
     fun removeAt(location: Location, clearBlock: Boolean = false): PlacedCrateRecord? {
         val world = location.world ?: return null
         val pos = BlockPos(world.name, location.blockX, location.blockY, location.blockZ)
+        claimedSingleUse.remove(pos)
         val removed = placed.remove(pos) ?: return null
         cleanupVisuals(pos, location, clearBlock)
         plugin.scope.launch {
@@ -111,6 +125,7 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         val id = crateId.lowercase()
         val targets = placed.values.filter { it.crateId == id }
         for (rec in targets) {
+            claimedSingleUse.remove(rec.blockKey)
             placed.remove(rec.blockKey)
             val world = Bukkit.getWorld(rec.world)
             val loc = world?.let { Location(it, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble()) }
@@ -128,13 +143,14 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         val durationMs = runCatching { parseDuration("reward-duration", crate.hologram.rewardDuration).inWholeMilliseconds }.getOrDefault(3000L)
         if (durationMs <= 0L) return
         val pos = record.blockKey
-        rewardHoloUntil[pos] = System.currentTimeMillis() + durationMs
+        val deadline = System.currentTimeMillis() + durationMs
+        rewardHoloUntil[pos] = deadline
         loc.runTask(plugin) {
             holograms[pos]?.lines(listOf(rewardText.toComponent()))
         }
         val ticks = (durationMs / 50L).coerceAtLeast(1L)
         loc.runTaskLater(plugin, ticks) {
-            rewardHoloUntil.remove(pos)
+            if (!rewardHoloUntil.remove(pos, deadline)) return@runTaskLater
             val current = placed[pos] ?: return@runTaskLater
             val c = plugin.crates[current.crateId] ?: return@runTaskLater
             holograms[pos]?.lines(renderHologramLines(c, 0L))
@@ -149,10 +165,11 @@ class PlacedCrateService(private val plugin: XaliCrates) {
     fun shutdown() {
         tickTask?.cancel()
         tickTask = null
+        claimedSingleUse.clear()
         removeAllVisuals()
     }
 
-    private fun startTicker() {
+    internal fun startTicker() {
         tickTask?.cancel()
         val interval = plugin.config.data.particles.tickInterval.coerceAtLeast(1).toLong()
         particlesEnabled = plugin.config.data.particles.enabled
@@ -326,7 +343,11 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         }
         for ([pos, id] in displayEntities.entries.toList()) {
             displayEntities.remove(pos)
-            Bukkit.getEntity(id)?.let { entity -> entity.runTask(plugin) { entity.remove() } }
+            runCatching {
+                Bukkit.getEntity(id)?.let { entity ->
+                    if (plugin.isEnabled) entity.runTask(plugin) { entity.remove() }
+                }
+            }
         }
     }
 

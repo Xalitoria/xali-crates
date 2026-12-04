@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
+import mc.xalitoria.crates.paper.gui.Clients
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.GameMode
@@ -21,20 +22,33 @@ import org.bukkit.event.Listener
 import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.block.BlockExplodeEvent
+import org.bukkit.event.block.BlockPistonExtendEvent
+import org.bukkit.event.block.BlockPistonRetractEvent
 import org.bukkit.event.block.BlockPlaceEvent
+import org.bukkit.event.enchantment.EnchantItemEvent
+import org.bukkit.event.enchantment.PrepareItemEnchantEvent
 import org.bukkit.event.entity.EntityDamageByEntityEvent
 import org.bukkit.event.entity.EntityExplodeEvent
 import org.bukkit.event.entity.EntityPickupItemEvent
+import org.bukkit.event.entity.ItemMergeEvent
+import org.bukkit.event.entity.PlayerDeathEvent
+import org.bukkit.event.inventory.CraftItemEvent
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryCreativeEvent
 import org.bukkit.event.inventory.InventoryDragEvent
+import org.bukkit.event.inventory.InventoryMoveItemEvent
+import org.bukkit.event.inventory.InventoryPickupItemEvent
+import org.bukkit.event.inventory.SmithItemEvent
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent
 import org.bukkit.event.player.PlayerDropItemEvent
 import org.bukkit.event.player.PlayerInteractEntityEvent
-import org.bukkit.event.world.ChunkLoadEvent
 import org.bukkit.event.player.PlayerInteractEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
+import org.bukkit.event.player.PlayerSwapHandItemsEvent
+import org.bukkit.event.player.PlayerTakeLecternBookEvent
+import org.bukkit.event.world.ChunkLoadEvent
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
 import java.util.UUID
@@ -113,22 +127,32 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onInventoryClick(event: InventoryClickEvent) {
         val player = event.whoClicked as? Player
+        if (player != null && (!player.isOnline || player.isDead)) {
+            if (plugin.animations.isAnimationInventory(event.inventory) ||
+                plugin.editorGui.isEditorInventory(event.inventory) ||
+                GuiGuard.hasMarkedInClick(event)
+            ) {
+                event.isCancelled = true
+            }
+            return
+        }
+        val preHashed = player != null && Clients.isPreHashedClickClient(player)
         if (plugin.animations.isAnimationInventory(event.inventory)) {
             plugin.animations.handleClick(event)
-            if (player != null && GuiGuard.needsResync(event.click, player.gameMode == GameMode.CREATIVE)) {
+            if (player != null && GuiGuard.needsResync(event.click, player.gameMode == GameMode.CREATIVE, preHashed)) {
                 scheduleResync(player, sweep = player.gameMode == GameMode.CREATIVE)
             }
             return
         }
         if (plugin.editorGui.isEditorInventory(event.inventory)) {
             plugin.editorGui.handleClick(event)
-            if (event.isCancelled && player != null && GuiGuard.needsResync(event.click, player.gameMode == GameMode.CREATIVE)) {
+            if (event.isCancelled && player != null && GuiGuard.needsResync(event.click, player.gameMode == GameMode.CREATIVE, preHashed)) {
                 scheduleResync(player, sweep = player.gameMode == GameMode.CREATIVE)
             }
             return
         }
-        // Outside our GUIs, never allow a leaked crate animation or editor display stack to be moved.
-        if (GuiGuard.isGuiItem(event.currentItem) || GuiGuard.isGuiItem(event.cursor)) {
+        // Outside our GUIs, never allow a leaked crate animation or editor display stack to be moved or swapped.
+        if (GuiGuard.hasMarkedInClick(event)) {
             event.isCancelled = true
             player?.let { scheduleResync(it, sweep = true) }
         }
@@ -137,7 +161,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onInventoryCreative(event: InventoryCreativeEvent) {
         val inGui = plugin.animations.isAnimationInventory(event.inventory) || plugin.editorGui.isEditorInventory(event.inventory)
-        val marked = GuiGuard.isGuiItem(event.cursor) || GuiGuard.isGuiItem(event.currentItem)
+        val marked = GuiGuard.hasMarkedInClick(event)
         if (!inGui && !marked) return
         event.isCancelled = true
         if (GuiGuard.isGuiItem(event.cursor)) event.cursor = ItemStack.empty()
@@ -152,9 +176,8 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         if (!anim && !editor) return
         val player = event.whoClicked as? Player ?: return
         if (editor && event.clickedInventory === player.inventory &&
-            GuiGuard.allowBottomPassThrough(plugin.editorGui.isRewardsListInventory(event.inventory), event.click) &&
-            !GuiGuard.isGuiItem(event.currentItem) &&
-            !GuiGuard.isGuiItem(event.cursor)
+            GuiGuard.allowBottomPassThrough(plugin.editorGui.isRewardsListInventory(event.inventory), event.click, event.action) &&
+            !GuiGuard.hasMarkedInClick(event)
         ) {
             return
         }
@@ -167,7 +190,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         if (plugin.animations.isAnimationInventory(event.inventory) || plugin.editorGui.isEditorInventory(event.inventory)) {
             event.isCancelled = true
             (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = it.gameMode == GameMode.CREATIVE) }
-        } else if (GuiGuard.isGuiItem(event.oldCursor)) {
+        } else if (GuiGuard.isGuiItem(event.oldCursor) || GuiGuard.isGuiItem(event.cursor)) {
             event.isCancelled = true
             (event.whoClicked as? Player)?.let { scheduleResync(it, sweep = true) }
         }
@@ -189,7 +212,81 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         scheduleResync(event.player)
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onSwapHandItems(event: PlayerSwapHandItemsEvent) {
+        val player = event.player
+        val marked = GuiGuard.isGuiItem(event.mainHandItem) || GuiGuard.isGuiItem(event.offHandItem)
+        if (!marked && !hasCratesGuiOpen(player)) return
+        event.isCancelled = true
+        scheduleResync(player, sweep = marked)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onDeath(event: PlayerDeathEvent) {
+        val player = event.player
+        event.drops.removeIf { GuiGuard.isGuiItem(it) }
+        GuiGuard.sweep(player)
+        if (hasCratesGuiOpen(player) || plugin.animations.isInAnimation(player.uniqueId)) {
+            plugin.animations.handleDeath(player)
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onCraft(event: CraftItemEvent) {
+        val player = event.whoClicked as? Player
+        if ((player != null && hasCratesGuiOpen(player)) ||
+            event.inventory.matrix.any { GuiGuard.isGuiItem(it) } ||
+            GuiGuard.isGuiItem(event.currentItem)
+        ) {
+            event.isCancelled = true
+            player?.let { scheduleResync(it, sweep = true) }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onSmith(event: SmithItemEvent) {
+        val player = event.whoClicked as? Player
+        if ((player != null && hasCratesGuiOpen(player)) ||
+            event.inventory.contents.any { GuiGuard.isGuiItem(it) }
+        ) {
+            event.isCancelled = true
+            player?.let { scheduleResync(it, sweep = true) }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onPrepareEnchant(event: PrepareItemEnchantEvent) {
+        if (hasCratesGuiOpen(event.enchanter) || GuiGuard.isGuiItem(event.item)) {
+            event.isCancelled = true
+            scheduleResync(event.enchanter, sweep = true)
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onEnchant(event: EnchantItemEvent) {
+        if (hasCratesGuiOpen(event.enchanter) || GuiGuard.isGuiItem(event.item)) {
+            event.isCancelled = true
+            scheduleResync(event.enchanter, sweep = true)
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onTakeLecternBook(event: PlayerTakeLecternBookEvent) {
+        if (hasCratesGuiOpen(event.player) || GuiGuard.isGuiItem(event.book)) {
+            event.isCancelled = true
+            scheduleResync(event.player, sweep = true)
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onArmorStandManipulate(event: PlayerArmorStandManipulateEvent) {
+        if (GuiGuard.isGuiItem(event.playerItem) || GuiGuard.isGuiItem(event.armorStandItem) || hasCratesGuiOpen(event.player)) {
+            event.isCancelled = true
+            scheduleResync(event.player, sweep = true)
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
     fun onDrop(event: PlayerDropItemEvent) {
         if (GuiGuard.isGuiItem(event.itemDrop.itemStack)) {
             event.itemDrop.remove()
@@ -197,11 +294,35 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         }
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.HIGHEST)
     fun onPickup(event: EntityPickupItemEvent) {
-        if (GuiGuard.isGuiItem(event.item.itemStack)) {
+        if (plugin.animations.isFloatingItem(event.item.uniqueId) || GuiGuard.isGuiItem(event.item.itemStack)) {
             event.isCancelled = true
-            event.item.remove()
+            if (!plugin.animations.isFloatingItem(event.item.uniqueId)) event.item.remove()
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onInventoryPickupItem(event: InventoryPickupItemEvent) {
+        if (plugin.animations.isFloatingItem(event.item.uniqueId) || GuiGuard.isGuiItem(event.item.itemStack)) {
+            event.isCancelled = true
+            if (!plugin.animations.isFloatingItem(event.item.uniqueId)) event.item.remove()
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onItemMerge(event: ItemMergeEvent) {
+        val srcFloating = plugin.animations.isFloatingItem(event.entity.uniqueId)
+        val dstFloating = plugin.animations.isFloatingItem(event.target.uniqueId)
+        if (srcFloating || dstFloating || GuiGuard.isGuiItem(event.entity.itemStack) || GuiGuard.isGuiItem(event.target.itemStack)) {
+            event.isCancelled = true
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onInventoryMoveItem(event: InventoryMoveItemEvent) {
+        if (GuiGuard.isGuiItem(event.item)) {
+            event.isCancelled = true
         }
     }
 
@@ -218,10 +339,21 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onInteract(event: PlayerInteractEvent) {
-        if (event.hand == EquipmentSlot.OFF_HAND) return
         val player = event.player
-        val action = event.action
         val item = event.item
+        if (GuiGuard.isGuiItem(item)) {
+            event.isCancelled = true
+            scheduleResync(player, sweep = true)
+            return
+        }
+        if (event.hand == EquipmentSlot.OFF_HAND) {
+            // Prevent placing/using a physical crate key from the off-hand.
+            if (item != null && event.action == Action.RIGHT_CLICK_BLOCK && plugin.items.keyCrateIdOf(item) != null) {
+                event.isCancelled = true
+            }
+            return
+        }
+        val action = event.action
 
         // Clicked a placed crate block
         if ((action == Action.RIGHT_CLICK_BLOCK || action == Action.LEFT_CLICK_BLOCK) && event.clickedBlock != null) {
@@ -258,8 +390,16 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
                     val crate = plugin.crates[crateId] ?: return
                     if (crate.isMultiCrate) {
                         plugin.menuHook.openCratesHub(player, crateId)
-                    } else if (plugin.openService.open(player, crateId, placed = null, force = false, skipAnimation = false, virtual = false)) {
-                        if (item.amount <= 1) player.inventory.setItemInMainHand(null) else item.amount -= 1
+                    } else {
+                        plugin.openService.open(
+                            player = player,
+                            crateId = crateId,
+                            placed = null,
+                            force = false,
+                            skipAnimation = false,
+                            virtual = false,
+                            onConfirmedStart = { plugin.keys.consumePhysicalCrate(player, crateId) },
+                        )
                     }
                     return
                 }
@@ -290,6 +430,12 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onInteractEntity(event: PlayerInteractEntityEvent) {
+        val held = if (event.hand == EquipmentSlot.OFF_HAND) event.player.inventory.itemInOffHand else event.player.inventory.itemInMainHand
+        if (GuiGuard.isGuiItem(held)) {
+            event.isCancelled = true
+            scheduleResync(event.player, sweep = true)
+            return
+        }
         if (event.hand == EquipmentSlot.OFF_HAND) return
         val placed = plugin.placed.byEntity(event.rightClicked) ?: return
         event.isCancelled = true
@@ -316,6 +462,15 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onBlockPlace(event: BlockPlaceEvent) {
         val player = event.player
+        if (GuiGuard.isGuiItem(event.itemInHand)) {
+            event.isCancelled = true
+            scheduleResync(player, sweep = true)
+            return
+        }
+        if (plugin.items.keyCrateIdOf(event.itemInHand) != null) {
+            event.isCancelled = true
+            return
+        }
         val crateId = plugin.items.crateIdOf(event.itemInHand)
         if (crateId == null) {
             plugin.luckyChests.recordPlacedBlock(event.block)
@@ -396,6 +551,20 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             } else {
                 iter.remove()
             }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onPistonExtend(event: BlockPistonExtendEvent) {
+        if (event.blocks.any { plugin.placed.at(it.location) != null }) {
+            event.isCancelled = true
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onPistonRetract(event: BlockPistonRetractEvent) {
+        if (event.blocks.any { plugin.placed.at(it.location) != null }) {
+            event.isCancelled = true
         }
     }
 

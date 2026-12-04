@@ -6,6 +6,7 @@ import mc.xalitoria.crates.paper.XaliCrates
 import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Files
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.io.path.fileSize
 
@@ -20,6 +21,7 @@ internal class EditorServer(
     val files = EditorFiles(plugin)
     val api = EditorApi(plugin, files, pending)
     private var server: HttpServer? = null
+    private var executor: ExecutorService? = null
 
     val running: Boolean get() = server != null
 
@@ -28,8 +30,10 @@ internal class EditorServer(
         return try {
             val http = HttpServer.create(InetSocketAddress(settings.host, settings.port), 0)
             http.createContext("/v1") { exchange -> handle(exchange) }
-            http.executor = Executors.newFixedThreadPool(2) { task -> Thread(task, "XaliCrates-editor").also { it.isDaemon = true } }
+            val pool = Executors.newFixedThreadPool(4) { task -> Thread(task, "XaliCrates-editor").also { it.isDaemon = true } }
+            http.executor = pool
             http.start()
+            executor = pool
             server = http
             null
         } catch (e: Exception) {
@@ -40,6 +44,8 @@ internal class EditorServer(
     fun stop() {
         server?.stop(0)
         server = null
+        executor?.shutdownNow()
+        executor = null
         sessions.clear()
     }
 

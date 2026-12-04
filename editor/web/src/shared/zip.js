@@ -21,7 +21,7 @@ export class Zip {
     const count = tail.getUint16(at + 10, true)
     const size = tail.getUint32(at + 12, true)
     const offset = tail.getUint32(at + 16, true)
-    if (offset === 0xffffffff) throw new Error('Zip files over 4 GB are not supported')
+    if (count === 0xffff || size === 0xffffffff || offset === 0xffffffff) throw new Error('ZIP64 archives are not supported')
     const directory = new DataView(await blob.slice(offset, offset + size).arrayBuffer())
     const decoder = new TextDecoder()
     const entries = new Map()
@@ -62,5 +62,8 @@ export class Zip {
 
   async text(path) { return new TextDecoder().decode(await this.bytes(path)) }
 
-  async json(path) { return JSON.parse(await this.text(path)) }
+  async json(path) {
+    const raw = await this.text(path)
+    try { return JSON.parse(raw) } catch { return JSON.parse(raw.replace(/,\s*([}\]])/g, '$1')) }
+  }
 }

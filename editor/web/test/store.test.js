@@ -12,6 +12,8 @@ test('store tracks dirty state and supports undo/redo', () => {
   store.mutateActive((c) => { c['display-name'] = '&bUpdated' })
   assert.equal(store.crates.starter['display-name'], '&bUpdated')
   assert.equal(store.isDirty('crate', 'starter'), true)
+  assert.equal(store.dirty.size, 1)
+  assert.deepEqual([...store.dirty], ['crate:starter'])
   assert.equal(store.canUndo(), true)
 
   store.undo()
@@ -20,4 +22,8 @@ test('store tracks dirty state and supports undo/redo', () => {
 
   store.redo()
   assert.equal(store.crates.starter['display-name'], '&bUpdated')
+
+  store.clearDirty('crate', 'starter')
+  assert.equal(store.dirty.size, 0)
+  assert.equal(store.isDirty('crate', 'starter'), false)
 })

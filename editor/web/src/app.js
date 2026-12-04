@@ -181,11 +181,11 @@ export async function boot() {
     }
   }
 
-  // Initial boot from URL hash, then strip secret session credentials from browser URL/history immediately!
+  // Initial boot from URL hash. Only strip secret session credentials after a successful connection so F5 retries transient failures.
   const initialHash = window.location.hash
   const initial = createSource(initialHash)
-  if (initialHash && typeof history?.replaceState === 'function') {
-    history.replaceState(null, '', window.location.pathname + window.location.search)
+  if (initial.source.mode !== 'local' && root) {
+    root.replaceChildren(el('p', { class: 'loading' }, 'Connecting to server…'))
   }
 
   try {
@@ -193,6 +193,8 @@ export async function boot() {
     if (initial.error) {
       statusText = initial.error
       statusKind = 'err'
+    } else if (initialHash && initial.source.mode !== 'local' && typeof history?.replaceState === 'function') {
+      history.replaceState(null, '', window.location.pathname + window.location.search)
     }
   } catch (err) {
     // Fall back gracefully to standalone mode while surfacing the connection error

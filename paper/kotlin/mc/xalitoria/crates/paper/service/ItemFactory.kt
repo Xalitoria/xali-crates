@@ -279,10 +279,17 @@ class ItemFactory(private val plugin: XaliCrates) {
         CustomItemHook.resolve(spec)?.let { return it }
         val lower = spec.lowercase()
         if (lower.startsWith("head:")) {
-            val owner = spec.substringAfter(':')
+            val owner = spec.substringAfter(':').trim()
             return ItemStack(Material.PLAYER_HEAD).apply {
                 editMeta(SkullMeta::class.java) { meta ->
-                    meta.owningPlayer = Bukkit.getOfflinePlayer(owner)
+                    val online = Bukkit.getPlayerExact(owner)
+                    if (online != null) {
+                        meta.playerProfile = online.playerProfile
+                    } else {
+                        val cached = Bukkit.getOfflinePlayerIfCached(owner)
+                        if (cached != null) meta.owningPlayer = cached
+                        else meta.playerProfile = Bukkit.createProfile(owner)
+                    }
                 }
             }
         }
@@ -290,7 +297,7 @@ class ItemFactory(private val plugin: XaliCrates) {
             val base64 = spec.substringAfter(':')
             return ItemStack(Material.PLAYER_HEAD).apply {
                 editMeta(SkullMeta::class.java) { meta ->
-                    val profile = Bukkit.createProfile(UUID.randomUUID())
+                    val profile = Bukkit.createProfile(UUID.nameUUIDFromBytes(base64.toByteArray()), "")
                     profile.setProperty(ProfileProperty("textures", base64))
                     meta.playerProfile = profile
                 }

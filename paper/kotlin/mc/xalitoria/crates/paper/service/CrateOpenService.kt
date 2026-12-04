@@ -4,7 +4,9 @@ import com.xalitoria.util.bukkit.runConsoleCommand
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.kotlin.parseDuration
 import com.xalitoria.util.message.send
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.db.repository.CooldownRepository
@@ -38,6 +40,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
     private val historyCache = ConcurrentHashMap<UUID, MutableList<HistoryRecord>>()
     private val confirmUntil = ConcurrentHashMap<Pair<UUID, String>, Long>()
     private val lastClickMs = ConcurrentHashMap<UUID, Long>()
+    private val openingInFlight = ConcurrentHashMap.newKeySet<UUID>()
     private val lastPlayerByCrate = ConcurrentHashMap<String, String>()
     private val lastRewardIdByCrate = ConcurrentHashMap<String, String>()
     private val lastRewardNameByCrate = ConcurrentHashMap<String, String>()
@@ -48,7 +51,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val recentHistory = HistoryRepository.recent(player, 50)
         if (plugin.server.getPlayer(player) != null) {
             cooldowns[player] = ConcurrentHashMap(activeCooldowns)
-            historyCache[player] = recentHistory.toMutableList()
+            historyCache[player] = java.util.Collections.synchronizedList(recentHistory.toMutableList())
         }
     }
 
@@ -56,10 +59,14 @@ class CrateOpenService(private val plugin: XaliCrates) {
         cooldowns.remove(player)
         historyCache.remove(player)
         lastClickMs.remove(player)
+        openingInFlight.remove(player)
         confirmUntil.keys.removeIf { it.first == player }
     }
 
-    fun cachedHistory(player: UUID): List<HistoryRecord> = historyCache[player].orEmpty()
+    fun cachedHistory(player: UUID): List<HistoryRecord> {
+        val list = historyCache[player] ?: return emptyList()
+        return synchronized(list) { list.toList() }
+    }
 
     fun lastOpenedBy(crateId: String): String? = lastPlayerByCrate[crateId.lowercase()]
     fun lastRewardId(crateId: String): String? = lastRewardIdByCrate[crateId.lowercase()]
@@ -103,9 +110,11 @@ class CrateOpenService(private val plugin: XaliCrates) {
         virtual: Boolean = false,
         openAllShiftClick: Boolean = false,
         silent: Boolean = false,
+        onConfirmedStart: (() -> Boolean)? = null,
     ): Boolean {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return false
+        if (!player.isOnline || player.isDead) return false
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(id, crate)
 
@@ -125,7 +134,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return plugin.menuHook.openCratesHub(player, id)
         }
 
-        if (plugin.animations.isInAnimation(player.uniqueId)) {
+        if (plugin.animations.isInAnimation(player.uniqueId) || player.uniqueId in openingInFlight) {
             player send msg.crate.alreadyOpening
             return false
         }
@@ -134,6 +143,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
             player send msg.crate.maxOpening
             return false
         }
+
+        val isBatchMode = !force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll && crate.obtain == ObtainMethod.STATIC && crate.key.required
+        val effectiveSkipAnimation = skipAnimation || (!force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll && crate.obtain == ObtainMethod.STATIC && !crate.key.required)
 
         if (!force) {
             if (player.gameMode == GameMode.CREATIVE && !plugin.config.data.crates.openCreative) {
@@ -165,33 +177,61 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 player send msg.crate.missingVirtualCrate(plugin.filler, crateDisplay)
                 return false
             }
+            // Verify basic key/economy eligibility before asking for confirmation so players without a key fail immediately.
+            val hasKeyNow = !crate.key.required || plugin.keys.hasAnyKey(player, id)
+            val costNow = crate.cost.amount.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+            val ecoNow = plugin.economyHook
+            val keyOrEcoNow = crate.key.required && costNow > 0.0 && crate.cost.keyOrEconomy
+            val needKeyNow = crate.key.required && (!keyOrEcoNow || hasKeyNow)
+            val needEcoNow = costNow > 0.0 && (!keyOrEcoNow || !hasKeyNow)
+            if (needKeyNow && !hasKeyNow) {
+                player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+                pushBack(player, placed != null)
+                return false
+            }
+            if (needEcoNow && (ecoNow == null || !ecoNow.has(player, costNow, crate.cost.currency))) {
+                player send msg.crate.insufficientFunds(plugin.filler, ecoNow?.format(costNow, crate.cost.currency) ?: costNow.toString(), crateDisplay)
+                pushBack(player, placed != null)
+                return false
+            }
             // Confirmation flow for normal open or shift-click open-all
-            val needsConfirm = if (openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll && crate.obtain == ObtainMethod.STATIC) {
+            val needsConfirm = if (isBatchMode) {
                 plugin.config.data.keys.shiftClickConfirm
             } else {
                 plugin.config.data.crates.confirmOpen
             }
             if (needsConfirm) {
-                val key = player.uniqueId to "$id:${openAllShiftClick}"
+                val key = player.uniqueId to "$id:${isBatchMode}"
                 val now = System.currentTimeMillis()
                 val existing = confirmUntil[key]
                 if (existing == null || existing < now) {
                     val timeoutMs = runCatching { parseDuration("confirm-timeout", plugin.config.data.crates.confirmTimeout).inWholeMilliseconds }.getOrDefault(3000L)
                     confirmUntil[key] = now + timeoutMs
                     val seconds = (timeoutMs + 999L) / 1000L
-                    player send if (openAllShiftClick) msg.crate.confirmOpenAll(plugin.filler, seconds, crateDisplay) else msg.crate.confirmOpen(plugin.filler, seconds, crateDisplay)
+                    player send if (isBatchMode) msg.crate.confirmOpenAll(plugin.filler, seconds, crateDisplay) else msg.crate.confirmOpen(plugin.filler, seconds, crateDisplay)
                     return false
                 }
                 confirmUntil.remove(key)
             }
         }
 
-        val preEvent = CratePreOpenEvent(player, id, virtual, skipAnimation || openAllShiftClick)
+        val singleUseClaimed = placed != null && crate.obtain != ObtainMethod.STATIC
+        if (singleUseClaimed && !plugin.placed.claimSingleUse(placed!!.blockKey)) {
+            return false
+        }
+        val releaseClaim = {
+            if (singleUseClaimed) plugin.placed.releaseSingleUse(placed!!.blockKey)
+        }
+
+        val preEvent = CratePreOpenEvent(player, id, virtual, effectiveSkipAnimation || isBatchMode)
         plugin.server.pluginManager.callEvent(preEvent)
-        if (preEvent.isCancelled) return false
+        if (preEvent.isCancelled) {
+            releaseClaim()
+            return false
+        }
 
         // Shift-click open-all batch mode on static crates
-        if (!force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll && crate.obtain == ObtainMethod.STATIC) {
+        if (isBatchMode) {
             return openBatch(player, id, crate, placed, virtual)
         }
 
@@ -200,12 +240,18 @@ class CrateOpenService(private val plugin: XaliCrates) {
         } ?: player.location
 
         if (force) {
-            startOpening(player, id, crate, placed, openLoc, skipAnimation, virtual, silent)
+            if (onConfirmedStart != null && !onConfirmedStart()) {
+                releaseClaim()
+                return false
+            }
+            startOpening(player, id, crate, placed, openLoc, effectiveSkipAnimation, virtual, silent)
             return true
         }
 
         // Consume payment (key and/or economy) cleanly
-        return consumePaymentAndStart(player, id, crate, placed, openLoc, skipAnimation, virtual, silent)
+        val ok = consumePaymentAndStart(player, id, crate, placed, openLoc, effectiveSkipAnimation, virtual, silent, onConfirmedStart, releaseClaim)
+        if (!ok) releaseClaim()
+        return ok
     }
 
     private fun consumePaymentAndStart(
@@ -217,13 +263,15 @@ class CrateOpenService(private val plugin: XaliCrates) {
         skipAnimation: Boolean,
         virtual: Boolean,
         silent: Boolean = false,
+        onConfirmedStart: (() -> Boolean)? = null,
+        onAbortClaim: () -> Unit = {},
     ): Boolean {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
         val hasPhysical = plugin.keys.countPhysicalKeys(player, crateId) > 0
         val hasVirtual = plugin.keys.cachedBalance(player.uniqueId, crateId).keys > 0
         val hasKey = hasPhysical || hasVirtual
-        val cost = crate.cost.amount
+        val cost = crate.cost.amount.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val eco = plugin.economyHook
 
         val keyRequired = crate.key.required
@@ -266,34 +314,99 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
                 return false
             }
+            if (onConfirmedStart != null && !onConfirmedStart()) {
+                if (useEco) eco?.deposit(player, cost, crate.cost.currency)
+                if (useKey) plugin.keys.givePhysicalKeys(player, crateId, 1)
+                return false
+            }
             applyCooldown(player, crateId, crate, placed)
             startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
             return true
         }
 
+        if (!openingInFlight.add(player.uniqueId)) {
+            if (useEco) eco?.deposit(player, cost, crate.cost.currency)
+            player send msg.crate.alreadyOpening
+            return false
+        }
+
+        val playerId = player.uniqueId
         // Atomic async DB consumption for virtual key / virtual crate
         plugin.scope.launch {
-            val keyOk = if (takeVirtualKey) VirtualBalanceRepository.consumeKeys(player.uniqueId, crateId, 1) else true
-            val crateOk = if (keyOk && consumeVirtualCrate) VirtualBalanceRepository.consumeCrates(player.uniqueId, crateId, 1) else keyOk
-            if (keyOk && !crateOk && takeVirtualKey) VirtualBalanceRepository.giveKeys(player.uniqueId, crateId, 1)
-            plugin.keys.refresh(player.uniqueId)
-
-            player.runTask(plugin) {
-                if (!keyOk || !crateOk) {
-                    if (useEco) eco?.deposit(player, cost, crate.cost.currency)
-                    if (!keyOk) player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
-                    else player send msg.crate.missingVirtualCrate(plugin.filler, crateDisplay)
-                    return@runTask
+            var keyOk = false
+            var crateOk = false
+            try {
+                withContext(NonCancellable) {
+                    keyOk = if (takeVirtualKey) VirtualBalanceRepository.consumeKeys(playerId, crateId, 1) else true
+                    crateOk = if (keyOk && consumeVirtualCrate) VirtualBalanceRepository.consumeCrates(playerId, crateId, 1) else keyOk
+                    if (keyOk && !crateOk && takeVirtualKey) VirtualBalanceRepository.giveKeys(playerId, crateId, 1)
+                    runCatching { plugin.keys.load(playerId) }
                 }
-                if (useKey && !takeVirtualKey && !plugin.keys.consumePhysicalKey(player, crateId)) {
-                    if (useEco) eco?.deposit(player, cost, crate.cost.currency)
-                    if (consumeVirtualCrate) plugin.scope.launch { VirtualBalanceRepository.giveCrates(player.uniqueId, crateId, 1); plugin.keys.refresh(player.uniqueId) }
-                    player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
-                    return@runTask
-                }
-                applyCooldown(player, crateId, crate, placed)
-                startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
+            } catch (e: Throwable) {
+                openingInFlight.remove(playerId)
+                onAbortClaim()
+                if (useEco) eco?.deposit(player, cost, crate.cost.currency)
+                plugin.logger.warning("Failed to consume virtual crate balance for ${player.name}: ${e.message}")
+                return@launch
             }
+
+            val refundOnRetire: () -> Unit = {
+                openingInFlight.remove(playerId)
+                onAbortClaim()
+                if (useEco) runCatching { eco?.deposit(player, cost, crate.cost.currency) }
+                if (keyOk && crateOk && (takeVirtualKey || consumeVirtualCrate)) {
+                    plugin.scope.launch(NonCancellable) {
+                        if (takeVirtualKey) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, 1) }
+                        if (consumeVirtualCrate) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, 1) }
+                    }
+                }
+            }
+
+            if (!plugin.isEnabled) {
+                refundOnRetire()
+                return@launch
+            }
+
+            val scheduled = runCatching {
+                player.scheduler.run(plugin, {
+                    openingInFlight.remove(playerId)
+                    if (!player.isOnline || player.isDead) {
+                        refundOnRetire()
+                        return@run
+                    }
+                    if (!keyOk || !crateOk) {
+                        onAbortClaim()
+                        if (useEco) eco?.deposit(player, cost, crate.cost.currency)
+                        if (!keyOk) player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+                        else player send msg.crate.missingVirtualCrate(plugin.filler, crateDisplay)
+                        return@run
+                    }
+                    if (useKey && !takeVirtualKey && !plugin.keys.consumePhysicalKey(player, crateId)) {
+                        onAbortClaim()
+                        if (useEco) eco?.deposit(player, cost, crate.cost.currency)
+                        if (consumeVirtualCrate) plugin.scope.launch(NonCancellable) {
+                            VirtualBalanceRepository.giveCrates(playerId, crateId, 1)
+                            runCatching { plugin.keys.load(playerId) }
+                        }
+                        player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+                        return@run
+                    }
+                    if (onConfirmedStart != null && !onConfirmedStart()) {
+                        onAbortClaim()
+                        if (useEco) eco?.deposit(player, cost, crate.cost.currency)
+                        if (useKey && !takeVirtualKey) plugin.keys.givePhysicalKeys(player, crateId, 1)
+                        if (takeVirtualKey || consumeVirtualCrate) plugin.scope.launch(NonCancellable) {
+                            if (takeVirtualKey) VirtualBalanceRepository.giveKeys(playerId, crateId, 1)
+                            if (consumeVirtualCrate) VirtualBalanceRepository.giveCrates(playerId, crateId, 1)
+                            runCatching { plugin.keys.load(playerId) }
+                        }
+                        return@run
+                    }
+                    applyCooldown(player, crateId, crate, placed)
+                    startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
+                }, { refundOnRetire() })
+            }.getOrNull()
+            if (scheduled == null) refundOnRetire()
         }
         return true
     }
@@ -309,7 +422,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val crateDisplay = plugin.displayNameOf(crateId, crate)
         val maxBatch = plugin.config.data.keys.maxShiftClickOpening
         val physicalAvail = plugin.keys.countPhysicalKeys(player, crateId)
-        val virtualAvail = plugin.keys.cachedBalance(player.uniqueId, crateId).keys
+        val cachedBal = plugin.keys.cachedBalance(player.uniqueId, crateId)
+        val virtualAvail = cachedBal.keys
         val openLoc = placed?.let { rec ->
             Bukkit.getWorld(rec.world)?.let { Location(it, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble()) }
         } ?: player.location
@@ -317,12 +431,49 @@ class CrateOpenService(private val plugin: XaliCrates) {
         if (!crate.key.required) {
             return open(player, crateId, placed, force = false, skipAnimation = true, virtual = virtual, openAllShiftClick = false)
         }
-        val want = minOf(maxBatch, physicalAvail + virtualAvail)
-        if (want <= 0) {
-            player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+        val needEco = crate.cost.amount.isFinite() && crate.cost.amount > 0.0 && !crate.cost.keyOrEconomy
+        val eco = plugin.economyHook
+        if (needEco && eco == null) {
+            player send msg.crate.insufficientFunds(plugin.filler, crate.cost.amount.toString(), crateDisplay)
             pushBack(player, placed != null)
             return false
         }
+        val consumeVirtualCrates = virtual && plugin.config.data.virtual.requireVirtualCrateAndKey
+        var want = minOf(maxBatch, physicalAvail + virtualAvail)
+        if (consumeVirtualCrates) want = minOf(want, cachedBal.crates)
+        if (want <= 0) {
+            if (consumeVirtualCrates && cachedBal.crates <= 0) player send msg.crate.missingVirtualCrate(plugin.filler, crateDisplay)
+            else player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+            pushBack(player, placed != null)
+            return false
+        }
+
+        val keyEvent = KeyUseEvent(player, crateId, physicalAvail <= 0)
+        plugin.server.pluginManager.callEvent(keyEvent)
+        if (keyEvent.isCancelled) return false
+
+        if (needEco) {
+            var affordable = 0
+            for (n in want downTo 1) {
+                val totalCost = crate.cost.amount * n
+                if (totalCost.isFinite() && eco!!.has(player, totalCost, crate.cost.currency)) {
+                    affordable = n
+                    break
+                }
+            }
+            if (affordable <= 0) {
+                player send msg.crate.insufficientFunds(plugin.filler, eco!!.format(crate.cost.amount, crate.cost.currency), crateDisplay)
+                pushBack(player, placed != null)
+                return false
+            }
+            want = affordable
+        }
+
+        if (!openingInFlight.add(player.uniqueId)) {
+            player send msg.crate.alreadyOpening
+            return false
+        }
+
         val takePhysical = minOf(want, physicalAvail)
         val takeVirtual = want - takePhysical
 
@@ -331,25 +482,97 @@ class CrateOpenService(private val plugin: XaliCrates) {
             if (plugin.keys.consumePhysicalKey(player, crateId)) actuallyPhysical++
         }
         val physTaken = actuallyPhysical
+        val playerId = player.uniqueId
 
         plugin.scope.launch {
-            val virtTaken = if (takeVirtual > 0) VirtualBalanceRepository.takeKeys(player.uniqueId, crateId, takeVirtual) else 0
-            plugin.keys.refresh(player.uniqueId)
-            val totalOpened = physTaken + virtTaken
-            player.runTask(plugin) {
-                if (totalOpened <= 0) {
-                    player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
-                    return@runTask
+            var virtTaken = 0
+            var cratesTaken = 0
+            try {
+                withContext(NonCancellable) {
+                    virtTaken = if (takeVirtual > 0) VirtualBalanceRepository.takeKeys(playerId, crateId, takeVirtual) else 0
+                    val keysTotal = physTaken + virtTaken
+                    if (consumeVirtualCrates && keysTotal > 0) {
+                        cratesTaken = VirtualBalanceRepository.takeCrates(playerId, crateId, keysTotal)
+                        val excessKeys = keysTotal - cratesTaken
+                        if (excessKeys > 0) {
+                            val refundVirt = minOf(excessKeys, virtTaken)
+                            if (refundVirt > 0) {
+                                VirtualBalanceRepository.giveKeys(playerId, crateId, refundVirt)
+                                virtTaken -= refundVirt
+                            }
+                        }
+                    }
+                    runCatching { plugin.keys.load(playerId) }
                 }
-                applyCooldown(player, crateId, crate, placed)
-                val allWon = mutableListOf<NamedReward>()
-                repeat(totalOpened) {
-                    RewardRoller.roll(crate)?.let { allWon.add(it) }
-                    allWon.addAll(RewardRoller.guaranteed(crate))
+            } catch (e: Throwable) {
+                openingInFlight.remove(playerId)
+                if (physTaken > 0) runCatching {
+                    plugin.scope.launch(NonCancellable) { VirtualBalanceRepository.giveKeys(playerId, crateId, physTaken) }
                 }
-                completeOpening(player, crateId, crate, placed, openLoc, allWon, totalOpened, virtual)
-                player send msg.crate.batchOpened(plugin.filler, totalOpened, crateDisplay)
+                plugin.logger.warning("Failed to consume batch crate balance for ${player.name}: ${e.message}")
+                return@launch
             }
+
+            val totalOpened = if (consumeVirtualCrates) cratesTaken else (physTaken + virtTaken)
+            val refundPhys = if (consumeVirtualCrates) (physTaken - cratesTaken).coerceAtLeast(0) else 0
+
+            val refundOnRetire: () -> Unit = {
+                openingInFlight.remove(playerId)
+                val refundKeys = physTaken + virtTaken
+                if (refundKeys > 0 || cratesTaken > 0) {
+                    plugin.scope.launch(NonCancellable) {
+                        if (refundKeys > 0) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, refundKeys) }
+                        if (cratesTaken > 0) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken) }
+                    }
+                }
+            }
+
+            if (!plugin.isEnabled) {
+                refundOnRetire()
+                return@launch
+            }
+
+            val scheduled = runCatching {
+                player.scheduler.run(plugin, {
+                    openingInFlight.remove(playerId)
+                    if (!player.isOnline || player.isDead) {
+                        refundOnRetire()
+                        return@run
+                    }
+                    if (refundPhys > 0) plugin.keys.givePhysicalKeys(player, crateId, refundPhys)
+                    if (totalOpened <= 0) {
+                        player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+                        return@run
+                    }
+                    var paidCount = totalOpened
+                    if (needEco) {
+                        val totalCost = crate.cost.amount * paidCount
+                        if (!eco!!.withdraw(player, totalCost, crate.cost.currency)) {
+                            // Refund consumed keys/crates since economy withdrawal failed
+                            if (physTaken - refundPhys > 0) plugin.keys.givePhysicalKeys(player, crateId, physTaken - refundPhys)
+                            if (virtTaken > 0 || cratesTaken > 0) {
+                                plugin.scope.launch(NonCancellable) {
+                                    if (virtTaken > 0) VirtualBalanceRepository.giveKeys(playerId, crateId, virtTaken)
+                                    if (cratesTaken > 0) VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken)
+                                    runCatching { plugin.keys.load(playerId) }
+                                }
+                            }
+                            player send msg.crate.insufficientFunds(plugin.filler, eco.format(totalCost, crate.cost.currency), crateDisplay)
+                            return@run
+                        }
+                    }
+                    applyCooldown(player, crateId, crate, placed)
+                    val allWon = mutableListOf<NamedReward>()
+                    repeat(paidCount) {
+                        RewardRoller.roll(crate)?.let { allWon.add(it) }
+                        allWon.addAll(RewardRoller.guaranteed(crate))
+                    }
+                    activeOpenings.incrementAndGet()
+                    completeOpening(player, crateId, crate, placed, openLoc, allWon, paidCount, virtual)
+                    player send msg.crate.batchOpened(plugin.filler, paidCount, crateDisplay)
+                }, { refundOnRetire() })
+            }.getOrNull()
+            if (scheduled == null) refundOnRetire()
         }
         return true
     }
@@ -421,17 +644,24 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 val rewardIds = delivered.map { it.id }
                 val now = System.currentTimeMillis()
                 val rec = HistoryRecord(0L, player.uniqueId, player.name, crateId, rewardIds, now, virtual)
-                historyCache.computeIfAbsent(player.uniqueId) { mutableListOf() }.add(0, rec)
-                plugin.scope.launch {
-                    HistoryRepository.record(
-                        player = player.uniqueId,
-                        playerName = player.name,
-                        crateId = crateId,
-                        rewards = rewardIds,
-                        openedAt = now,
-                        virtual = virtual,
-                        maxPerPlayer = plugin.config.data.history.maxPerPlayer,
-                    )
+                val maxCached = plugin.config.data.history.maxPerPlayer.coerceIn(1, 200)
+                val list = historyCache.computeIfAbsent(player.uniqueId) { java.util.Collections.synchronizedList(mutableListOf()) }
+                synchronized(list) {
+                    list.add(0, rec)
+                    while (list.size > maxCached) list.removeAt(list.lastIndex)
+                }
+                plugin.scope.launch(NonCancellable) {
+                    runCatching {
+                        HistoryRepository.record(
+                            player = player.uniqueId,
+                            playerName = player.name,
+                            crateId = crateId,
+                            rewards = rewardIds,
+                            openedAt = now,
+                            virtual = virtual,
+                            maxPerPlayer = plugin.config.data.history.maxPerPlayer,
+                        )
+                    }
                 }
             }
 
@@ -480,20 +710,24 @@ class CrateOpenService(private val plugin: XaliCrates) {
             redeemHook.giveVoucher(player.uniqueId, cfg.redeem.voucher, cfg.redeem.voucherAmount)
         }
 
-        // Build all ItemStacks to give for this reward
+        // Build all ItemStacks to give for this reward, splitting overstacked items into legal stack sizes so
+        // non-stackable items (swords, tools, shulkers) never create illegal stacks on vanilla or ViaBackwards clients.
         val itemsToGive = mutableListOf<ItemStack>()
         if (cfg.giveItem.enabled) {
-            plugin.items.buildRewardGrantItem(crateId, resolved.id)?.let { itemsToGive.add(it) }
+            plugin.items.buildRewardGrantItem(crateId, resolved.id)?.let { addSplitStacks(itemsToGive, it) }
         }
         for (extra in cfg.items) {
-            itemsToGive.add(plugin.items.build(extra))
+            addSplitStacks(itemsToGive, plugin.items.build(extra))
         }
 
         val expandedConsoleCmds = cfg.commands.map { expandRewardCommand(player, crateId, crate, resolved, it) }
         val expandedPlayerCmds = cfg.playerCommands.map { expandRewardCommand(player, crateId, crate, resolved, it) }
 
-        // Route entire ad-hoc reward into XaliRedeem when redeem.mode == ALWAYS
-        if (cfg.redeem.mode == RedeemDeliveryMode.ALWAYS && redeemHook != null && plugin.config.data.redeem.enabled) {
+        val forceRedeemForDead = player.isDead && cfg.redeem.mode != RedeemDeliveryMode.NEVER &&
+            redeemHook != null && plugin.config.data.redeem.enabled
+
+        // Route entire ad-hoc reward into XaliRedeem when redeem.mode == ALWAYS (or when player died mid-animation)
+        if ((cfg.redeem.mode == RedeemDeliveryMode.ALWAYS || forceRedeemForDead) && redeemHook != null && plugin.config.data.redeem.enabled) {
             val icon = plugin.items.buildRewardPreviewItem(crateId, resolved.id) ?: itemsToGive.firstOrNull()
             redeemHook.storeReward(
                 player = player.uniqueId,
@@ -506,9 +740,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 playerCommands = expandedPlayerCmds,
             )
         } else {
-            // Give items directly; handle overflow via XaliRedeem or drop
+            // Give items directly; handle overflow via XaliRedeem or drop. Never insert into a dead player's inventory.
             if (itemsToGive.isNotEmpty()) {
-                val overflow = player.inventory.addItem(*itemsToGive.toTypedArray()).values.toList()
+                val overflow = if (player.isDead) itemsToGive else player.inventory.addItem(*itemsToGive.toTypedArray()).values.toList()
                 if (overflow.isNotEmpty()) {
                     val policy = effectiveFullInventoryPolicy(crate)
                     val allowRedeem = cfg.redeem.mode != RedeemDeliveryMode.NEVER &&
@@ -531,7 +765,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 }
             }
             for (cmd in expandedConsoleCmds) plugin.runConsoleCommand(cmd.removePrefix("/"))
-            for (cmd in expandedPlayerCmds) player.performCommand(cmd.removePrefix("/"))
+            if (!player.isDead && player.isOnline) {
+                for (cmd in expandedPlayerCmds) player.performCommand(cmd.removePrefix("/"))
+            }
         }
 
         // Linked rewards
@@ -567,4 +803,18 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
     private fun freeSlots(player: Player): Int =
         player.inventory.storageContents.count { it == null || it.type.isAir }
+
+    private fun addSplitStacks(out: MutableList<ItemStack>, stack: ItemStack) {
+        val maxStack = stack.maxStackSize.coerceAtLeast(1)
+        if (stack.amount <= maxStack) {
+            out.add(stack)
+            return
+        }
+        var remaining = stack.amount
+        while (remaining > 0) {
+            val batch = minOf(remaining, maxStack)
+            out.add(stack.clone().also { it.amount = batch })
+            remaining -= batch
+        }
+    }
 }

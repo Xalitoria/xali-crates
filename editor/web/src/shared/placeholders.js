@@ -8,6 +8,33 @@
 
 import { DEFAULT_FONT } from './fonts.js'
 
+const catalogLookupCache = new WeakMap()
+
+function catalogIndexOf(catalog) {
+  let cached = catalogLookupCache.get(catalog)
+  if (cached && cached.length === catalog.length) return cached.lookup
+  const byExact = new Map()
+  const byLower = new Map()
+  const byShort = new Map()
+  for (const entry of catalog) {
+    if (!entry?.name || !entry?.char) continue
+    byExact.set(entry.name, entry)
+    const lower = entry.name.toLowerCase()
+    if (!byLower.has(lower)) byLower.set(lower, entry)
+    const colon = lower.indexOf(':')
+    if (colon > 0) {
+      const short = lower.slice(colon + 1)
+      byShort.set(short, byShort.has(short) ? null : entry)
+    }
+  }
+  const lookup = (name) => {
+    const lower = name.toLowerCase()
+    return byExact.get(name) ?? byLower.get(lower) ?? byShort.get(lower) ?? null
+  }
+  catalogLookupCache.set(catalog, { length: catalog.length, lookup })
+  return lookup
+}
+
 /**
  * Expands Nexo, Oraxen, and ItemsAdder tags/placeholders in [text] into canonical MiniMessage-like tags
  * understood by `mctext.js` (`<shift:N>`, `<font:key>...</font>`, `<color:...>`, `<shadow:...>`).
@@ -32,26 +59,9 @@ export function expandPlaceholders(text, catalog = [], fontIndex = null) {
     return `%${clean}%`
   })
 
-  // 3. Build fast lookup by glyph name (exact, case-insensitive, and unambiguous ItemsAdder short id)
+  // 3. Fast lookup by glyph name (exact, case-insensitive, and unambiguous ItemsAdder short id)
   if (catalog && catalog.length > 0) {
-    const byExact = new Map()
-    const byLower = new Map()
-    const byShort = new Map()
-    for (const entry of catalog) {
-      if (!entry?.name || !entry?.char) continue
-      byExact.set(entry.name, entry)
-      const lower = entry.name.toLowerCase()
-      if (!byLower.has(lower)) byLower.set(lower, entry)
-      const colon = lower.indexOf(':')
-      if (colon > 0) {
-        const short = lower.slice(colon + 1)
-        byShort.set(short, byShort.has(short) ? null : entry)
-      }
-    }
-    const lookup = (name) => {
-      const lower = name.toLowerCase()
-      return byExact.get(name) ?? byLower.get(lower) ?? byShort.get(lower) ?? null
-    }
+    const lookup = catalogIndexOf(catalog)
     const renderGlyph = (entry, modifiers = []) => {
       const font = entry.font || fontIndex?.get(entry.char) || null
       let colorable = false
@@ -102,8 +112,9 @@ export function expandPlaceholders(text, catalog = [], fontIndex = null) {
       return entry ? renderGlyph(entry) : whole
     })
 
-    // 3c. `:glyph_name:` and namespaced `:namespace:glyph_name:` shorthand (ItemsAdder / Oraxen / Nexo)
-    result = result.replace(/:([a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+)?):/g, (whole, name) => {
+    // 3c. `:glyph_name:` and namespaced `:namespace:glyph_name:` shorthand (skipping `<...>` MiniMessage tags)
+    result = result.replace(/<[^<>]*>|:([a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+)?):/g, (whole, name) => {
+      if (!name) return whole
       const entry = lookup(name)
       return entry ? renderGlyph(entry) : whole
     })

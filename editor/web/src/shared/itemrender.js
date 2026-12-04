@@ -118,8 +118,19 @@ export class ItemRenderer {
   render(item, known = {}, scale = SCALE, smooth = true) {
     const described = stateOf(item, known)
     const key = JSON.stringify([described, scale, smooth])
-    if (!this.cache.has(key)) this.cache.set(key, this.draw(described, scale, smooth).catch(() => null))
-    return this.cache.get(key)
+    if (this.cache.has(key)) {
+      const hit = this.cache.get(key)
+      this.cache.delete(key)
+      this.cache.set(key, hit)
+      return hit
+    }
+    const pending = this.draw(described, scale, smooth).catch(() => null)
+    this.cache.set(key, pending)
+    if (this.cache.size > 512) {
+      const oldest = this.cache.keys().next().value
+      if (oldest !== undefined) this.cache.delete(oldest)
+    }
+    return pending
   }
 
   async draw({ material, itemModel, state, glint, skin, banner, baseColor }, scale, smooth) {

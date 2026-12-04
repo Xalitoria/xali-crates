@@ -15,7 +15,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
@@ -45,7 +47,9 @@ internal class EditorRelay(
     ) {
         @Volatile var running = true
         @Volatile var ws: WebSocket? = null
+        @Volatile var startError: String? = null
         val wsSendLock = Any()
+        val readySignal = CountDownLatch(1)
         val stopSignal = CountDownLatch(1)
         val seen: MutableMap<String, Long> = java.util.Collections.synchronizedMap(LinkedHashMap())
     }
@@ -56,7 +60,23 @@ internal class EditorRelay(
     }
 
     private val shares = ConcurrentHashMap<String, Share>()
-    private val workers = Executors.newCachedThreadPool { task -> Thread(task, "XaliCrates-relay").also { it.isDaemon = true } }
+    // Dedicated pools so long-lived WebSocket/poll loops never starve incoming call handling.
+    private val sessionWorkers = ThreadPoolExecutor(
+        MAX_SHARES,
+        MAX_SHARES,
+        60L,
+        TimeUnit.SECONDS,
+        SynchronousQueue(),
+        { task -> Thread(task, "XaliCrates-relay-session").also { it.isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
+    private val callWorkers = ThreadPoolExecutor(
+        8,
+        32,
+        60L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(256),
+        { task -> Thread(task, "XaliCrates-relay-call").also { it.isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
 
     fun active(): List<Share> = shares.values.filter { it.running }
 
@@ -121,9 +141,12 @@ internal class EditorRelay(
             )
             shares[share.id] = share
             if (created.ws) {
-                workers.execute { runWebSocket(relay, share) }
+                sessionWorkers.execute { runWebSocket(relay, share) }
+                share.readySignal.await(5, TimeUnit.SECONDS)
+                val err = share.startError
+                if (err != null) return Started.Failed(err)
             } else {
-                workers.execute { poll(relay, share) }
+                sessionWorkers.execute { poll(relay, share) }
             }
             return Started.Ok(shortLink(settings.site, relay, code), share)
         }
@@ -136,8 +159,15 @@ internal class EditorRelay(
         return ending.size
     }
 
+    fun close() {
+        stop()
+        sessionWorkers.shutdownNow()
+        callWorkers.shutdownNow()
+    }
+
     private fun end(share: Share, tell: Boolean) {
         share.running = false
+        share.readySignal.countDown()
         share.stopSignal.countDown()
         shares.remove(share.id)
         share.ws?.let { socket ->
@@ -169,6 +199,7 @@ internal class EditorRelay(
 
                 override fun onOpen(webSocket: WebSocket) {
                     failures = 0
+                    share.readySignal.countDown()
                     webSocket.request(1)
                 }
 
@@ -189,7 +220,7 @@ internal class EditorRelay(
                         if (!drop && text != "pong") {
                             Wire.read<RelayCall>(text)?.let { call ->
                                 val id = call.id?.takeIf { CALL_ID.matches(it) }
-                                if (id != null) workers.execute { dispatchWsCall(relay, share, id, call, webSocket) }
+                                if (id != null) callWorkers.execute { dispatchWsCall(relay, share, id, call, webSocket) }
                             }
                         }
                     }
@@ -215,12 +246,25 @@ internal class EditorRelay(
             } catch (e: Exception) {
                 val handshake = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<WebSocketHandshakeException>().firstOrNull()
                 val status = handshake?.response?.statusCode()
-                if (status == 404 || status == 401) break
+                if (status == 404 || status == 401) {
+                    share.startError = "Relay rejected WebSocket connection (HTTP $status)"
+                    share.readySignal.countDown()
+                    break
+                }
                 if (status == 426 || status == 501) {
+                    share.readySignal.countDown()
                     poll(relay, share)
                     return
                 }
-                if (++failures >= 10) break
+                if (++failures == 1) {
+                    val cause = generateSequence<Throwable>(e) { it.cause }.last()
+                    plugin.logger.warning("Web editor relay WebSocket connect failed ($endpoint): ${cause.message ?: cause::class.simpleName}")
+                }
+                if (failures >= 10) {
+                    share.startError = "Could not connect to relay WebSocket"
+                    share.readySignal.countDown()
+                    break
+                }
                 val delayMs = minOf(10_000L, 1_000L shl (failures - 1).coerceAtMost(3))
                 if (share.stopSignal.await(delayMs, TimeUnit.MILLISECONDS)) break
                 continue
@@ -248,7 +292,7 @@ internal class EditorRelay(
 
     private fun dispatchWsCall(relay: String, share: Share, callId: String, call: RelayCall, ws: WebSocket) {
         if (!CALL_ID.matches(callId)) return
-        var clientIp = call.ip
+        var rawIp = call.ip
         val data = if (call.fetch) {
             runCatching {
                 val req = HttpRequest.newBuilder(URI("$relay/s/${share.id}/call/$callId"))
@@ -259,14 +303,14 @@ internal class EditorRelay(
                 val res = Http.send(req, HttpResponse.BodyHandlers.ofInputStream())
                 res.body().use { stream ->
                     if (res.statusCode() != 200) return@runCatching null
-                    if (clientIp.isNullOrBlank()) clientIp = res.headers().firstValue("x-relay-client-ip").orElse(null)
-                    val bytes = stream.readNBytes(MAX_RELAY_BODY + 1)
-                    bytes.takeIf { it.size <= MAX_RELAY_BODY }
+                    if (rawIp.isNullOrBlank()) rawIp = res.headers().firstValue("x-relay-client-ip").orElse(null)
+                    readBounded(stream, MAX_RELAY_BODY)
                 }
             }.getOrNull() ?: return
         } else {
-            call.data?.let { runCatching { Base64.getUrlDecoder().decode(it) }.getOrNull() } ?: return
+            decodeCallData(call.data) ?: return
         }
+        val clientIp = trustedRelayIp(relay, rawIp)
         answer(relay, share, callId, data, ws, clientIp)
     }
 
@@ -279,14 +323,23 @@ internal class EditorRelay(
                     .header("Authorization", "Bearer ${share.secret}")
                     .GET()
                     .build()
-                val res = Http.send(req, HttpResponse.BodyHandlers.ofString())
-                when (res.statusCode()) {
+                val res = Http.send(req, HttpResponse.BodyHandlers.ofInputStream())
+                val status = res.statusCode()
+                val body = res.body().use { stream ->
+                    if (status == 200) readBounded(stream, MAX_POLL_BODY) else null
+                }
+                when (status) {
                     200 -> {
                         failures = 0
-                        for (call in Wire.read<List<RelayCall>>(res.body()).orEmpty()) {
+                        if (body == null) {
+                            plugin.logger.warning("Dropped oversized polling response from relay (exceeded $MAX_POLL_BODY bytes)")
+                            continue
+                        }
+                        for (call in Wire.read<List<RelayCall>>(body.decodeToString()).orEmpty()) {
                             val id = call.id?.takeIf { CALL_ID.matches(it) } ?: continue
-                            val data = call.data?.let { runCatching { Base64.getUrlDecoder().decode(it) }.getOrNull() } ?: continue
-                            workers.execute { answer(relay, share, id, data, null, call.ip) }
+                            val data = decodeCallData(call.data) ?: continue
+                            val clientIp = trustedRelayIp(relay, call.ip)
+                            callWorkers.execute { answer(relay, share, id, data, null, clientIp) }
                         }
                     }
                     204 -> failures = 0
@@ -329,12 +382,16 @@ internal class EditorRelay(
     }
 
     internal fun handle(share: Share, data: ByteArray, clientIp: String? = null): RelayReply? {
+        if (data.size > MAX_RELAY_BODY) return null
         val plain = RelayCrypto.open(share.key, share.id, "q", data) ?: return null
         val request = Wire.read<RelayRequest>(plain.decodeToString()) ?: return null
         val rid = request.rid?.takeIf { it.length in 1..64 } ?: return null
         val time = request.t ?: return null
         val current = now()
-        if (abs(current - time) > FRESH) return null
+        if (abs(current - time) > FRESH) {
+            plugin.logger.warning("Rejected web editor relay request due to clock skew (${abs(current - time) / 1000}s > ${FRESH / 1000}s)")
+            return failure(rid, 400, "Clock skew between browser and server exceeds 2 minutes; check your system clock")
+        }
         synchronized(share.seen) {
             val iter = share.seen.entries.iterator()
             while (iter.hasNext()) {
@@ -389,13 +446,35 @@ internal class EditorRelay(
         private const val MAX_SEEN = 4096
         private const val MAX_SHARES = 20
         private const val MAX_WS_FRAME = 1024 * 1024
-        private const val MAX_RELAY_BODY = EditorApi.MAX_BODY + 256 * 1024
+        internal const val MAX_RELAY_BODY = EditorApi.MAX_BODY + 256 * 1024
+        internal const val MAX_POLL_BODY = 4 * 1024 * 1024
+        private const val MAX_ENCODED_RELAY_BODY = ((MAX_RELAY_BODY + 2) / 3) * 4
         private const val MAX_ANSWER = 5 * 1024 * 1024
         private const val WS_ANSWER_MAX = 512 * 1024
         private const val WS_PING_SECONDS = 55L
         private const val JSON = "application/json; charset=utf-8"
         private val METHODS = setOf("GET", "PUT", "POST", "DELETE")
         val CALL_ID = Regex("[A-Za-z0-9_-]{1,64}")
+
+        internal fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray? {
+            val bytes = stream.readNBytes(maxBytes + 1)
+            return bytes.takeIf { it.size <= maxBytes }
+        }
+
+        internal fun decodeCallData(encoded: String?): ByteArray? {
+            if (encoded == null || encoded.length > MAX_ENCODED_RELAY_BODY) return null
+            val bytes = runCatching { Base64.getUrlDecoder().decode(encoded) }.getOrNull() ?: return null
+            return bytes.takeIf { it.size <= MAX_RELAY_BODY }
+        }
+
+        internal fun trustedRelayIp(relayUrl: String, rawIp: String?): String? {
+            if (rawIp.isNullOrBlank()) return null
+            val uri = runCatching { URI(relayUrl) }.getOrNull() ?: return null
+            val host = uri.host ?: return null
+            val safeTransport = uri.scheme == "https" || (uri.scheme == "http" && (host.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(host)))
+            if (!safeTransport) return null
+            return EditorGuard.normalizeIp(rawIp)
+        }
 
         fun wsUri(relay: String, sessionId: String): URI {
             val base = relay.trimEnd('/')

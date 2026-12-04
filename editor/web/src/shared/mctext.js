@@ -81,7 +81,9 @@ function colorize(text, colorAt, minimessage = false) {
     }
     if (c === '<') { const tag = text.slice(i).match(TAG); if (tag) { chars.push({ raw: tag[0], tag: true }); i += tag[0].length; continue } }
     if (c === '\\' && text[i + 1] === '<') { chars.push({ raw: '\\<', shown: true }); i += 2; continue }
-    chars.push({ raw: c, shown: true }); i++
+    const cp = text.codePointAt(i)
+    const ch = String.fromCodePoint(cp)
+    chars.push({ raw: ch, shown: true }); i += ch.length
   }
   const total = chars.filter((x) => x.shown).length
   const last = Math.max(total - 1, 1)

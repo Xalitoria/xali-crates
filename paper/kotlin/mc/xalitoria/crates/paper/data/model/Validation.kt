@@ -108,6 +108,21 @@ object Validation {
                     if (reward.repeat.max < 0) {
                         add(ConfigProblem("$base.repeat.max", "must not be negative"))
                     }
+                    val grantsAnything = reward.giveItem.enabled ||
+                        reward.items.isNotEmpty() ||
+                        reward.commands.isNotEmpty() ||
+                        reward.playerCommands.isNotEmpty() ||
+                        reward.linkedRewards.isNotEmpty() ||
+                        !reward.redeem.voucher.isNullOrBlank()
+                    if (!grantsAnything) {
+                        add(
+                            ConfigProblem(
+                                base,
+                                "reward grants no item, command, linked reward, or voucher (enable give-item or add items/commands)",
+                                ConfigProblem.Severity.WARNING,
+                            ),
+                        )
+                    }
                 }
                 if (totalWeight <= 0.0 && crate.rewards.values.none { it.guaranteed }) {
                     add(ConfigProblem("rewards", "total rollable reward weight must be greater than 0", ConfigProblem.Severity.WARNING))

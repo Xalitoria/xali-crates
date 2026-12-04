@@ -30,8 +30,10 @@ export function tintColor(tint, state) {
 
 export function colormap(texture, temperature, downfall) {
   if (!texture) return null
-  const x = Math.floor((1 - temperature) * 255)
-  const y = Math.floor((1 - downfall * temperature) * 255)
+  const t = Math.max(0, Math.min(1, temperature))
+  const d = Math.max(0, Math.min(1, downfall)) * t
+  const x = Math.floor((1 - t) * 255)
+  const y = Math.floor((1 - d) * 255)
   const i = (Math.min(texture.height - 1, y * texture.height / 256 | 0) * texture.width + Math.min(texture.width - 1, x * texture.width / 256 | 0)) * 4
   return (texture.data[i] << 16) | (texture.data[i + 1] << 8) | texture.data[i + 2]
 }

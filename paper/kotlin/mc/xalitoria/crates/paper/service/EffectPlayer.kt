@@ -88,11 +88,9 @@ class EffectPlayer(private val plugin: XaliCrates) {
         val world = blockLoc.world ?: return
         val particle = resolveParticle(cfg.type) ?: return
         val maxDist = plugin.config.data.particles.viewDistance
-        val maxDistSq = maxDist * maxDist
         val center = blockLoc.clone().add(0.5 + cfg.offsetX, 0.5 + cfg.offsetY, 0.5 + cfg.offsetZ)
 
-        val nearby = world.players.any { it.location.distanceSquared(center) <= maxDistSq }
-        if (!nearby) return
+        if (world.getNearbyPlayers(center, maxDist).isEmpty()) return
 
         val data: Any? = if (particle == Particle.DUST) {
             val c = cfg.color?.let(ItemFactory::parseColor) ?: Color.RED

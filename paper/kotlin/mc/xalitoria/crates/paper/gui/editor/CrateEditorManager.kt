@@ -1,11 +1,13 @@
 package mc.xalitoria.crates.paper.gui.editor
 
 import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.bukkit.runTaskLater
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
 import mc.xalitoria.crates.paper.data.model.RedeemDeliveryMode
@@ -54,6 +56,10 @@ class CrateEditorManager(private val plugin: XaliCrates) {
     fun handleChat(player: Player, message: String): Boolean {
         val handler = chatPrompts.remove(player.uniqueId) ?: return false
         player.runTask(plugin) {
+            if (!player.hasPermission(Permissions.ADMIN_EDIT)) {
+                player fail plugin.messageConfig.data.commands.noPermission
+                return@runTask
+            }
             if (message.equals("cancel", ignoreCase = true)) {
                 player send plugin.messageConfig.data.editor.promptCancelled
             } else {
@@ -293,13 +299,18 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         val resultBefore = event.result
         event.isCancelled = true
         val player = event.whoClicked as? Player ?: return
+        if (!player.isOnline || player.isDead) return
+        if (!player.hasPermission(Permissions.ADMIN_EDIT)) {
+            player.closeInventory()
+            player fail plugin.messageConfig.data.commands.noPermission
+            return
+        }
 
-        // Allow picking up items in the player's own bottom inventory only on RewardsList (LEFT/RIGHT only, never shift/double-click).
+        // Allow picking up items in the player's own bottom inventory only on RewardsList (LEFT/RIGHT safe bottom actions only).
         if (event.clickedInventory !== event.view.topInventory) {
             if (event.clickedInventory === player.inventory &&
-                GuiGuard.allowBottomPassThrough(screen is Screen.RewardsList, event.click) &&
-                !GuiGuard.isGuiItem(event.currentItem) &&
-                !GuiGuard.isGuiItem(event.cursor)
+                GuiGuard.allowBottomPassThrough(screen is Screen.RewardsList, event.click, event.action) &&
+                !GuiGuard.hasMarkedInClick(event)
             ) {
                 event.result = resultBefore
             }
@@ -315,7 +326,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
 
         // Defer screen transitions and inventory closes out of InventoryClickEvent so Paper finishes cancelling the click first.
         player.runTask(plugin) {
-            if (!player.isOnline || player.openInventory.topInventory.getHolder(false) !== screen) return@runTask
+            if (!player.isOnline || player.isDead || player.openInventory.topInventory.getHolder(false) !== screen) return@runTask
             when (screen) {
                 is Screen.CrateList -> handleCrateListClick(player, screen, slot)
                 is Screen.CrateDetail -> handleCrateDetailClick(player, screen, slot, click)
@@ -389,7 +400,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
                 openCrateDetail(player, id)
             }
             15 -> prompt(player, "the Vault cost number (0 for free)") { input ->
-                val value = input.trim().toDoubleOrNull()?.coerceAtLeast(0.0)
+                val value = input.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
                 if (value == null) player fail "Not a valid number."
                 else saveCrateAndRefresh(player, id, crate.copy(cost = crate.cost.copy(amount = value)))
                 openCrateDetail(player, id)
@@ -485,7 +496,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
             10 -> {
                 if (click.isShiftClick) {
                     prompt(player, "the new numeric weight") { input ->
-                        val w = input.trim().toDoubleOrNull()?.coerceAtLeast(0.0)
+                        val w = input.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
                         if (w == null) player fail "Not a valid number." else updateReward(reward.copy(weight = w))
                     }
                 } else {
@@ -530,14 +541,20 @@ class CrateEditorManager(private val plugin: XaliCrates) {
 
     private fun saveCrateAndRefresh(player: Player, id: String, updated: CrateConfig) {
         CrateRegistry.saveCrate(plugin.dataPath.resolve("crates"), id, updated)
-        plugin.reload()
+        plugin.updateCrateInMemory(id, updated)
         player send plugin.messageConfig.data.editor.ingameSaved(plugin.filler, id)
     }
 
     private fun prompt(player: Player, what: String, onAnswer: (String) -> Unit) {
         player.closeInventory()
-        chatPrompts[player.uniqueId] = onAnswer
+        val id = player.uniqueId
+        chatPrompts[id] = onAnswer
         player send plugin.messageConfig.data.editor.promptChat(plugin.filler, what)
+        player.runTaskLater(plugin, 20L * 60L) {
+            if (chatPrompts.remove(id, onAnswer) && player.isOnline) {
+                player send plugin.messageConfig.data.editor.promptCancelled
+            }
+        }
     }
 
     private fun fillBorder(inv: Inventory) {

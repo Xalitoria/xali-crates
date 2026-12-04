@@ -2,7 +2,11 @@
 // Shared by XaliMenu (`salt: 'xalimenu:session:v2'`, `aadPrefix: 'xm1'`) and
 // XaliCrates (`salt: 'xalicrates:session:v1'`, `aadPrefix: 'xc1'`).
 
-const subtle = globalThis.crypto.subtle
+function requireSubtle() {
+  const s = globalThis.crypto?.subtle
+  if (!s) throw new Error('Web Crypto (crypto.subtle) requires a secure context (HTTPS or localhost).')
+  return s
+}
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
@@ -22,6 +26,7 @@ export function createRelayCrypto({ salt, aadPrefix, iterations = 100_000 }) {
   const saltBytes = encoder.encode(salt)
 
   async function deriveCode(code) {
+    const subtle = requireSubtle()
     const material = await subtle.importKey('raw', encoder.encode(code), 'PBKDF2', false, ['deriveBits'])
     const raw = new Uint8Array(await subtle.deriveBits(
       { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
@@ -34,6 +39,7 @@ export function createRelayCrypto({ salt, aadPrefix, iterations = 100_000 }) {
   }
 
   async function seal(key, session, direction, value) {
+    const subtle = requireSubtle()
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12))
     const data = await subtle.encrypt(
       { name: 'AES-GCM', iv, additionalData: encoder.encode(`${aadPrefix}:${session}:${direction}`) },
@@ -47,6 +53,7 @@ export function createRelayCrypto({ salt, aadPrefix, iterations = 100_000 }) {
   }
 
   async function open(key, session, direction, bytes) {
+    const subtle = requireSubtle()
     if (bytes.length < 28) throw new Error('The message is too short')
     const plain = await subtle.decrypt(
       { name: 'AES-GCM', iv: bytes.subarray(0, 12), additionalData: encoder.encode(`${aadPrefix}:${session}:${direction}`) },
@@ -56,7 +63,7 @@ export function createRelayCrypto({ salt, aadPrefix, iterations = 100_000 }) {
     return JSON.parse(decoder.decode(plain))
   }
 
-  const importKey = (text) => subtle.importKey('raw', bytesOf(text), 'AES-GCM', false, ['encrypt', 'decrypt'])
+  const importKey = (text) => requireSubtle().importKey('raw', bytesOf(text), 'AES-GCM', false, ['encrypt', 'decrypt'])
 
   return { deriveCode, seal, open, importKey }
 }

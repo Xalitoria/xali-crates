@@ -43,10 +43,14 @@ async function vanillaProvidersOf(assets, key, seen = new Set()) {
 
 /** The darker color the game draws the shadow of a text with: a quarter of each channel. */
 export function shadowOf(color) {
-  const n = parseInt(color.slice(1), 16)
+  let hex = color.startsWith('#') ? color.slice(1) : color
+  if (hex.length === 3) hex = `${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`
+  const n = parseInt(hex, 16)
   const quarter = (v) => (v & 255) >> 2
   return `#${[quarter(n >> 16), quarter(n >> 8), quarter(n)].map((v) => v.toString(16).padStart(2, '0')).join('')}`
 }
+
+const NO_PACK = {}
 
 export class Text {
   /**
@@ -56,7 +60,7 @@ export class Text {
   constructor(assets, pack = () => null) {
     this.assets = assets
     this.pack = pack
-    this.cache = new Map()
+    this.cache = new WeakMap()
     /** Transforms text before layout (used for Nexo/Oraxen/ItemsAdder glyph & shift placeholders). */
     this.preprocess = (text) => text
   }
@@ -64,9 +68,15 @@ export class Text {
   /** The fonts to try for [key]: the pack's providers first, then vanilla's providers (with pack textures still overriding vanilla textures!). */
   fonts(key) {
     const pack = this.pack()
-    const id = `${pack?.label ?? ''}|${this.assets.versionBranch ?? ''}|${key}`
-    if (!this.cache.has(id)) {
-      this.cache.set(id, (async () => {
+    const bucketKey = pack ?? NO_PACK
+    let bucket = this.cache.get(bucketKey)
+    if (!bucket) {
+      bucket = new Map()
+      this.cache.set(bucketKey, bucket)
+    }
+    const id = `${this.assets.versionBranch ?? ''}|${key}`
+    if (!bucket.has(id)) {
+      bucket.set(id, (async () => {
         const list = []
         if (pack?.fontProviders.has(key)) list.push(await pack.font(key))
         const providers = await vanillaProvidersOf(this.assets, key)
@@ -87,7 +97,7 @@ export class Text {
         return list
       })())
     }
-    return this.cache.get(id)
+    return bucket.get(id)
   }
 
   /** The width of [text] in pixels of the game. */

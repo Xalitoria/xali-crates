@@ -113,7 +113,7 @@ export class PackTab {
       },
     }, ...PACK_FORMATS.map((entry) => el('option', {
       value: entry.version,
-      selected: assetSettings.version === entry.branch,
+      selected: (renderEnv.assets?.versionBranch ?? assetSettings.version) === entry.branch,
     }, `Minecraft ${entry.version} (pack_format ${entry.packFormat})`)))
 
     wrap.append(el('div', { class: 'card' },

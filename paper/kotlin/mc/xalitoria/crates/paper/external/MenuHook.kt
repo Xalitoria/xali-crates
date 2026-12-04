@@ -1,8 +1,10 @@
 package mc.xalitoria.crates.paper.external
 
 import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.message.toComponent
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.service.RewardRoller
+import net.kyori.adventure.text.format.TextDecoration
 import net.xalitoria.menu.Action
 import net.xalitoria.menu.Catalog
 import net.xalitoria.menu.Condition
@@ -198,14 +200,22 @@ class MenuHook(private val plugin: XaliCrates) {
             } else {
                 plugin.crates.entries.filter { !it.value.isMultiCrate }.map { it.key }
             }
+            val physicalByCrate = plugin.keys.countAllPhysicalKeys(ctx.player)
             return ids.mapNotNull { id ->
                 val crate = plugin.crates[id] ?: return@mapNotNull null
                 if (enabledOnly && !crate.enabled) return@mapNotNull null
                 val balance = plugin.keys.cachedBalance(ctx.player.uniqueId, id)
-                val physical = plugin.keys.countPhysicalKeys(ctx.player, id)
+                val physical = physicalByCrate[id] ?: 0
                 val totalKeys = balance.keys + physical
                 if (ownedOnly && totalKeys <= 0 && balance.crates <= 0) return@mapNotNull null
                 val cooldownSec = plugin.openService.remainingCooldownSeconds(ctx.player, id, null)
+                val canOpen = crate.enabled && !crate.isMultiCrate &&
+                    (crate.permission.isNullOrBlank() || ctx.player.hasPermission(crate.permission)) &&
+                    cooldownSec <= 0L && run {
+                        val hasKey = !crate.key.required || totalKeys > 0
+                        val hasMoney = crate.cost.amount <= 0.0 || (plugin.economyHook?.has(ctx.player, crate.cost.amount, crate.cost.currency) == true)
+                        if (crate.key.required && crate.cost.amount > 0.0 && crate.cost.keyOrEconomy) hasKey || hasMoney else hasKey && hasMoney
+                    }
                 mapOf(
                     "id" to id,
                     "name" to plugin.displayNameOf(id, crate),
@@ -216,7 +226,7 @@ class MenuHook(private val plugin: XaliCrates) {
                     "crates" to balance.crates.toString(),
                     "cost" to crate.cost.amount.toString(),
                     "cooldown" to cooldownSec.toString(),
-                    "can_open" to plugin.openService.canOpenNow(ctx.player, id).toString(),
+                    "can_open" to canOpen.toString(),
                     "reward_count" to crate.rewards.count { !it.value.fallbackOnly }.toString(),
                 )
             }
@@ -296,7 +306,7 @@ class MenuHook(private val plugin: XaliCrates) {
             val player = ctx.player
             // Defer close + open out of XaliMenu's InventoryClickEvent so vanilla never processes the click against a changed window.
             player.runTask(plugin) {
-                if (!player.isOnline) return@runTask
+                if (!player.isOnline || player.isDead) return@runTask
                 player.closeInventory()
                 plugin.openService.open(player, id, placed = null, force = false, skipAnimation = skip, virtual = virtual)
             }
@@ -371,7 +381,15 @@ class MenuHook(private val plugin: XaliCrates) {
         override fun item(id: String): ItemStack? {
             val parts = id.split('/')
             return when {
-                parts.size == 2 && parts[0] == "crate" -> plugin.items.buildCrateItem(parts[1].lowercase(), 1)
+                parts.size == 2 && parts[0] == "crate" -> {
+                    val crateId = parts[1].lowercase()
+                    val crate = plugin.crates[crateId] ?: return null
+                    plugin.items.buildCrateItem(crateId, 1)?.also { stack ->
+                        if (crate.crateItem.name == null) {
+                            stack.editMeta { it.customName(plugin.displayNameOf(crateId, crate).toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
+                        }
+                    }
+                }
                 parts.size == 2 && parts[0] == "key" -> plugin.items.buildKeyItem(parts[1].lowercase(), 1)
                 parts.size == 3 && parts[0] == "reward" -> plugin.items.buildRewardPreviewItem(parts[1].lowercase(), parts[2])
                 else -> null

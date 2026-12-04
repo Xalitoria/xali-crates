@@ -107,34 +107,35 @@ export function renderItem(layers, texture, scale = 3, align = 1, clipToSlot = f
 function fill(out, depth, width, height, [a, b, c], tex, tint, lit, mode) {
   const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
   if (Math.abs(area) < 1e-9) return
+  const invArea = 1 / area
   const minX = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x)))
   const maxX = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x, c.x)))
   const minY = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y)))
   const maxY = Math.min(height - 1, Math.ceil(Math.max(a.y, b.y, c.y)))
   const sign = area > 0 ? 1 : -1
-  const edges = [[a, b], [b, c], [c, a]].map(([p, q]) => {
-    const dx = (q.x - p.x) * sign
-    const dy = (q.y - p.y) * sign
-    return { p, dx, dy, topLeft: dy < 0 || (dy === 0 && dx > 0) }
-  })
+  const dx0 = (b.x - a.x) * sign, dy0 = (b.y - a.y) * sign, tl0 = dy0 < 0 || (dy0 === 0 && dx0 > 0)
+  const dx1 = (c.x - b.x) * sign, dy1 = (c.y - b.y) * sign, tl1 = dy1 < 0 || (dy1 === 0 && dx1 > 0)
+  const dx2 = (a.x - c.x) * sign, dy2 = (a.y - c.y) * sign, tl2 = dy2 < 0 || (dy2 === 0 && dx2 > 0)
+  const signedInvArea = sign * invArea
   const red = tint === null || tint === undefined ? 1 : ((tint >> 16) & 255) / 255
   const green = tint === null || tint === undefined ? 1 : ((tint >> 8) & 255) / 255
   const blue = tint === null || tint === undefined ? 1 : (tint & 255) / 255
   for (let y = minY; y <= maxY; y++) {
+    const py = y + 0.5
+    const rowOff = y * width
     for (let x = minX; x <= maxX; x++) {
       const px = x + 0.5
-      const py = y + 0.5
-      let inside = true
-      for (const e of edges) {
-        const w = e.dx * (py - e.p.y) - e.dy * (px - e.p.x)
-        if (w < 0 || (w === 0 && !e.topLeft)) { inside = false; break }
-      }
-      if (!inside) continue
-      const w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area
-      const w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area
+      const e0 = dx0 * (py - a.y) - dy0 * (px - a.x)
+      if (e0 < 0 || (e0 === 0 && !tl0)) continue
+      const e1 = dx1 * (py - b.y) - dy1 * (px - b.x)
+      if (e1 < 0 || (e1 === 0 && !tl1)) continue
+      const e2 = dx2 * (py - c.y) - dy2 * (px - c.x)
+      if (e2 < 0 || (e2 === 0 && !tl2)) continue
+      const w0 = e1 * signedInvArea
+      const w1 = e2 * signedInvArea
       const w2 = 1 - w0 - w1
       const z = w0 * a.z + w1 * b.z + w2 * c.z
-      const at = y * width + x
+      const at = rowOff + x
       if (z < depth[at]) continue
       let r = 255, g = 0, bl = 255, alpha = 255
       if (tex) {

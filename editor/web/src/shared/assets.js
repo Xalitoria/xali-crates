@@ -310,13 +310,17 @@ export function skin(texture) {
 
 async function decode(blob, meta) {
   const bitmap = await createImageBitmap(blob)
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  ctx.drawImage(bitmap, 0, 0)
-  const animation = meta?.animation
-  const height = animation ? Math.min(bitmap.height, animation.height ?? animation.width ?? bitmap.width) : bitmap.height
-  const width = animation ? Math.min(bitmap.width, animation.width ?? bitmap.width) : bitmap.width
-  return new Texture(width, height, ctx.getImageData(0, 0, width, height).data)
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    ctx.drawImage(bitmap, 0, 0)
+    const animation = meta?.animation
+    const height = animation ? Math.min(bitmap.height, animation.height ?? animation.width ?? bitmap.width) : bitmap.height
+    const width = animation ? Math.min(bitmap.width, animation.width ?? bitmap.width) : bitmap.width
+    return new Texture(width, height, ctx.getImageData(0, 0, width, height).data)
+  } finally {
+    bitmap.close?.()
+  }
 }
 
 export function recolor(texture, keys, colors) {

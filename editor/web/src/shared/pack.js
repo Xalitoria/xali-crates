@@ -57,31 +57,41 @@ export class Font {
     const width = glyph.sw * glyph.scale * scale
     const height = glyph.sh * glyph.scale * scale
     const top = lineTop + (7 - glyph.ascent) * scale
-    const layer = new OffscreenCanvas(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
+    if (!color || color.toLowerCase() === '#ffffff') {
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(glyph.image, glyph.sx, glyph.sy, glyph.sw, glyph.sh, x, top, width, height)
+      return glyph.advance
+    }
+    const cw = Math.max(1, Math.ceil(width))
+    const ch = Math.max(1, Math.ceil(height))
+    if (!this._scratch) this._scratch = new OffscreenCanvas(cw, ch)
+    const layer = this._scratch
+    if (layer.width < cw) layer.width = cw
+    if (layer.height < ch) layer.height = ch
     const l = layer.getContext('2d')
+    l.globalCompositeOperation = 'source-over'
+    l.clearRect(0, 0, cw, ch)
     l.imageSmoothingEnabled = false
     l.drawImage(glyph.image, glyph.sx, glyph.sy, glyph.sw, glyph.sh, 0, 0, width, height)
-    if (color && color !== '#ffffff') {
-      l.globalCompositeOperation = 'multiply'
-      l.fillStyle = color
-      l.fillRect(0, 0, layer.width, layer.height)
-      l.globalCompositeOperation = 'destination-in'
-      l.drawImage(glyph.image, glyph.sx, glyph.sy, glyph.sw, glyph.sh, 0, 0, width, height)
-    }
+    l.globalCompositeOperation = 'multiply'
+    l.fillStyle = color
+    l.fillRect(0, 0, cw, ch)
+    l.globalCompositeOperation = 'destination-in'
+    l.drawImage(glyph.image, glyph.sx, glyph.sy, glyph.sw, glyph.sh, 0, 0, width, height)
     ctx.imageSmoothingEnabled = false
-    ctx.drawImage(layer, x, top)
+    ctx.drawImage(layer, 0, 0, cw, ch, x, top, cw, ch)
     return glyph.advance
   }
 }
 
 export class Pack {
-  /** @param {Zip} zip @param {Map<string, any[]>} fonts @param {string} label @param {object} [meta] */
-  constructor(zip, fonts, label, meta = null) {
+  /** @param {Zip} zip @param {Map<string, any[]>} fonts @param {string} label @param {object} [meta] @param {number|null} [targetPackFormat] */
+  constructor(zip, fonts, label, meta = null, targetPackFormat = null) {
     this.zip = zip
     this.fontProviders = fonts
     this.label = label
     this.meta = meta ?? parsePackMeta(null)
-    this.packFormat = this.meta.packFormat
+    this.packFormat = targetPackFormat ?? this.meta.packFormat
     this.fontCache = new Map()
     this.urlCache = new Map()
     this.namespaces = [...new Set(zip.list().map((p) => p.match(/^(?:[^/]+\/)?assets\/([^/]+)\//)?.[1]).filter(Boolean))].sort()
@@ -96,7 +106,7 @@ export class Pack {
     const effectiveFormat = targetPackFormat ?? meta.packFormat
     const overlays = activeOverlays(meta, effectiveFormat)
     const fonts = await readFontsWithOverlays(zip, overlays)
-    return new Pack(zip, fonts, label, meta)
+    return new Pack(zip, fonts, label, meta, effectiveFormat)
   }
 
   /** Resolves [assetPath] (`assets/...`) through active overlays matching [targetPackFormat], then pack root. */
@@ -188,6 +198,14 @@ export class Pack {
       overlays: this.meta.overlays.length,
     }
   }
+
+  dispose() {
+    for (const pending of this.urlCache.values()) {
+      Promise.resolve(pending).then((url) => { if (url) URL.revokeObjectURL(url) }).catch(() => {})
+    }
+    this.urlCache.clear()
+    this.fontCache.clear()
+  }
 }
 
 /** Reads fonts from the pack root plus any active version overlays (overlay providers take priority). */
@@ -221,8 +239,9 @@ export async function buildFont(providers, load, loadBytes = null) {
     if (provider.type !== 'bitmap' || !provider.file) continue
     const loaded = await load(provider.file)
     if (!loaded) continue
+    if (!Array.isArray(provider.chars) || provider.chars.length === 0) continue
     const rows = provider.chars.map(cells)
-    const columns = Math.max(...rows.map((r) => r.length))
+    const columns = Math.max(0, ...rows.map((r) => r.length))
     if (columns <= 0 || rows.length <= 0) continue
     const sw = Math.floor(loaded.width / columns)
     const sh = Math.floor(loaded.height / rows.length)

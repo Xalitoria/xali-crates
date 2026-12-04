@@ -19,16 +19,29 @@ import kotlin.random.Random
  * cannot place and re-break blocks to farm lucky chests.
  */
 class LuckyChestService(private val plugin: XaliCrates) {
-    private val playerPlacedBlocks = ConcurrentHashMap.newKeySet<BlockPos>()
+    private val playerPlacedBlocks = object : LinkedHashSet<BlockPos>() {}
     private val disabledPlayers = ConcurrentHashMap.newKeySet<UUID>()
 
     fun recordPlacedBlock(block: Block) {
         if (plugin.config.data.luckyChest.allowPlacedBlocks) return
-        playerPlacedBlocks.add(BlockPos(block.world.name, block.x, block.y, block.z))
+        val pos = BlockPos(block.world.name, block.x, block.y, block.z)
+        synchronized(playerPlacedBlocks) {
+            playerPlacedBlocks.remove(pos)
+            playerPlacedBlocks.add(pos)
+            while (playerPlacedBlocks.size > MAX_PLACED_BLOCKS) {
+                val iter = playerPlacedBlocks.iterator()
+                if (iter.hasNext()) {
+                    iter.next()
+                    iter.remove()
+                }
+            }
+        }
     }
 
-    fun clearPlacedBlock(block: Block): Boolean =
-        playerPlacedBlocks.remove(BlockPos(block.world.name, block.x, block.y, block.z))
+    fun clearPlacedBlock(block: Block): Boolean {
+        val pos = BlockPos(block.world.name, block.x, block.y, block.z)
+        return synchronized(playerPlacedBlocks) { playerPlacedBlocks.remove(pos) }
+    }
 
     fun isEnabledFor(player: UUID): Boolean = player !in disabledPlayers
 
@@ -78,5 +91,9 @@ class LuckyChestService(private val plugin: XaliCrates) {
             return !giveItem
         }
         return false
+    }
+
+    private companion object {
+        const val MAX_PLACED_BLOCKS = 50_000
     }
 }

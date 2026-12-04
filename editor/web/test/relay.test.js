@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { deriveCode, open, seal } from '../src/relay.js'
-import { parseHash } from '../src/source.js'
+import { parseHash, parseLinkInput } from '../src/source.js'
 
 test('deriveCode + seal/open round-trips and rejects wrong direction or session', async () => {
   const { session, key } = await deriveCode('AbCdEf0123_-')
@@ -30,4 +30,19 @@ test('parseHash recognizes short relay code, direct API, and local fallback', ()
     crate: 'starter',
   })
   assert.deepEqual(parseHash(''), { mode: 'local' })
+})
+
+test('parseLinkInput derives relay from pasted origin when &relay= is absent', () => {
+  assert.deepEqual(parseLinkInput('https://custom.example/#AbCdEf0123_-'), {
+    mode: 'relay',
+    code: 'AbCdEf0123_-',
+    relay: 'https://custom.example/relay',
+    crate: null,
+  })
+  assert.deepEqual(parseLinkInput('AbCdEf0123_-'), {
+    mode: 'relay',
+    code: 'AbCdEf0123_-',
+    relay: 'https://crate.xali.to/relay',
+    crate: null,
+  })
 })

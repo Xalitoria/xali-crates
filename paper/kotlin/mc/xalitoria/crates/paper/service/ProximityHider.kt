@@ -30,8 +30,12 @@ class ProximityHider(private val plugin: XaliCrates) {
     fun shutdown() {
         task?.cancel()
         task = null
-        for (player in Bukkit.getOnlinePlayers()) {
-            player.runTask(plugin) { release(player) }
+        if (plugin.isEnabled) {
+            for (player in Bukkit.getOnlinePlayers()) {
+                runCatching { player.runTask(plugin) { release(player) } }
+            }
+        } else {
+            hidden.clear()
         }
         near.clear()
     }

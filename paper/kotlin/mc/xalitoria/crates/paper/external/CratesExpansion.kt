@@ -37,12 +37,34 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
             lower == "placed" || lower == "placedcrates" -> plugin.placed.count().toString()
             lower == "virtual_keys_total" || lower == "total_virtual_keys" ->
                 if (offline == null) "0" else plugin.keys.totalVirtualKeys(offline.uniqueId).toString()
+            lower == "lucky_enabled" ->
+                if (offline == null) "false" else plugin.luckyChests.isEnabledFor(offline.uniqueId).toString()
             lower.startsWith("virtual_keys_") -> {
                 val id = lower.removePrefix("virtual_keys_")
                 if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, id).keys.toString()
             }
+            lower.startsWith("keys_") -> {
+                val id = lower.removePrefix("keys_")
+                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, id).keys.toString()
+            }
+            lower.startsWith("physical_keys_") -> {
+                val id = lower.removePrefix("physical_keys_")
+                if (player == null) "0" else plugin.keys.countPhysicalKeys(player, id).toString()
+            }
+            lower.startsWith("total_keys_") -> {
+                val id = lower.removePrefix("total_keys_")
+                if (offline == null) "0" else {
+                    val virt = plugin.keys.cachedBalance(offline.uniqueId, id).keys
+                    val phys = if (player != null) plugin.keys.countPhysicalKeys(player, id) else 0
+                    (virt + phys).toString()
+                }
+            }
             lower.startsWith("virtual_crates_") -> {
                 val id = lower.removePrefix("virtual_crates_")
+                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, id).crates.toString()
+            }
+            lower.startsWith("crates_") -> {
+                val id = lower.removePrefix("crates_")
                 if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, id).crates.toString()
             }
             lower.startsWith("cooldown_") -> {

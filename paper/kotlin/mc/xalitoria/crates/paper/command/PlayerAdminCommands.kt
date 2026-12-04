@@ -273,31 +273,37 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             val remaining = AtomicInteger(online.size)
             val totalTaken = AtomicInteger(0)
             val affected = AtomicInteger(0)
-            for (p in online) {
-                val self = isSelf(sender, p.uniqueId)
-                p.runTask(plugin) {
-                    var taken = 0
-                    repeat(opts.amount) {
-                        val removed = if (opts.isCrate) plugin.keys.consumePhysicalCrate(p, crateId)
-                        else plugin.keys.consumePhysicalKey(p, crateId)
-                        if (removed) taken++
-                    }
-                    if (taken > 0) {
-                        totalTaken.addAndGet(taken)
-                        affected.incrementAndGet()
-                        if (!opts.silent && !self) {
-                            p send if (opts.isCrate) msg.admin.takenCrate(plugin.filler, taken, crateDisplay, kindWord)
-                            else msg.admin.takenKey(plugin.filler, taken, crateDisplay, kindWord)
-                        }
-                    }
-                    if (remaining.decrementAndGet() == 0) {
-                        sender.runOwned(plugin) {
-                            val total = totalTaken.get()
-                            if (total == 0) sender fail msg.admin.nothingToTakeAll(plugin.filler, crateDisplay, kindWord, opts.isCrate)
-                            else sender send msg.admin.tookAll(plugin.filler, total, crateDisplay, kindWord, opts.isCrate, affected.get(), opts.silent)
-                        }
+            val finishOne: () -> Unit = {
+                if (remaining.decrementAndGet() == 0) {
+                    sender.runOwned(plugin) {
+                        val total = totalTaken.get()
+                        if (total == 0) sender fail msg.admin.nothingToTakeAll(plugin.filler, crateDisplay, kindWord, opts.isCrate)
+                        else sender send msg.admin.tookAll(plugin.filler, total, crateDisplay, kindWord, opts.isCrate, affected.get(), opts.silent)
                     }
                 }
+            }
+            for (p in online) {
+                val self = isSelf(sender, p.uniqueId)
+                val scheduled = runCatching {
+                    p.scheduler.run(plugin, {
+                        var taken = 0
+                        repeat(opts.amount) {
+                            val removed = if (opts.isCrate) plugin.keys.consumePhysicalCrate(p, crateId)
+                            else plugin.keys.consumePhysicalKey(p, crateId)
+                            if (removed) taken++
+                        }
+                        if (taken > 0) {
+                            totalTaken.addAndGet(taken)
+                            affected.incrementAndGet()
+                            if (!opts.silent && !self) {
+                                p send if (opts.isCrate) msg.admin.takenCrate(plugin.filler, taken, crateDisplay, kindWord)
+                                else msg.admin.takenKey(plugin.filler, taken, crateDisplay, kindWord)
+                            }
+                        }
+                        finishOne()
+                    }, { finishOne() })
+                }.getOrNull()
+                if (scheduled == null) finishOne()
             }
         }
     }
