@@ -531,13 +531,13 @@ class CrateEditorManager(private val plugin: XaliCrates) {
     private fun saveCrateAndRefresh(player: Player, id: String, updated: CrateConfig) {
         CrateRegistry.saveCrate(plugin.dataPath.resolve("crates"), id, updated)
         plugin.reload()
-        player send plugin.messageConfig.data.editor.ingameSaved(id)
+        player send plugin.messageConfig.data.editor.ingameSaved(plugin.filler, id)
     }
 
     private fun prompt(player: Player, what: String, onAnswer: (String) -> Unit) {
         player.closeInventory()
         chatPrompts[player.uniqueId] = onAnswer
-        player send plugin.messageConfig.data.editor.promptChat(what)
+        player send plugin.messageConfig.data.editor.promptChat(plugin.filler, what)
     }
 
     private fun fillBorder(inv: Inventory) {

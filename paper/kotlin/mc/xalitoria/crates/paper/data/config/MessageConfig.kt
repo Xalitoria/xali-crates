@@ -2,7 +2,7 @@ package mc.xalitoria.crates.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
 import com.xalitoria.util.message.TimeWords
-import com.xalitoria.util.message.formatArgs
+import com.xalitoria.util.message.SafeFiller
 import com.xalitoria.util.serial.message.State
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -10,10 +10,10 @@ import kotlinx.serialization.Serializable
 private const val HEAD = "{#a0a>}&lXALI{#fff<}&f&lCRATES &7>"
 private const val PREFIX = "$HEAD "
 
-private fun plural(count: Int, one: String, many: String = "${one}s"): String =
-    if (count == 1) one else many
-
-/** Every player-facing message for XaliCrates, saved in `language/<language>.yml`. */
+/**
+ * Every player-facing message for XaliCrates, saved in `language/<language>.yml`. A `{name}` is filled in by the plugin, and each message says
+ * which it takes. Text that players typed is made safe on its way in (see `SafeFiller` in util); crate, key and reward names keep their colors.
+ */
 @Serializable
 data class MessageConfig(
     val commands: Commands = Commands(),
@@ -32,90 +32,109 @@ data class MessageConfig(
         val noPermission: String = "You don't have permission to use this command.",
         @SerialName("player-only")
         val playerOnly: String = "You must be a player to use this command.",
+        @YamlComment("Placeholders: {player}")
         @SerialName("player-not-found")
-        private val playerNotFound: String = "No player called {0} has joined.",
+        private val playerNotFound: String = "No player called {player} has joined.",
         @SerialName("no-online-players")
         val noOnlinePlayers: String = "There are no online players.",
+        @YamlComment("Placeholders: {crate}")
         @SerialName("unknown-crate")
-        private val unknownCrate: String = "There is no crate called {0}.",
+        private val unknownCrate: String = "There is no crate called {crate}.",
+        @YamlComment("Placeholders: {world}")
         @SerialName("unknown-world")
-        private val unknownWorld: String = "There is no world called {0}.",
+        private val unknownWorld: String = "There is no world called {world}.",
         @SerialName("preview-menu-missing")
         val previewMenuMissing: String = "Preview menu is not loaded in XaliMenu. Run /xmenu reload.",
+        @YamlComment("Placeholders: {label}")
         private val help: String = """
             $HEAD &dHELP
-            &d/{0} &r- open the virtual crates menu
-            &d/{0} &rpreview <crate> &7- preview a crate's rewards
-            &d/{0} &rkeys [list|send <player> <crate> [amount]] &7- view or send virtual keys
-            &d/{0} &rclaim [crate [amount|all]] &7- withdraw virtual keys as physical keys
-            &d/{0} &rdeposit [crate [amount|all]] &7- deposit physical keys into virtual storage
-            &d/{0} &rhistory [limit] &7- view your recent crate openings
-            &d/{0} &rluckychest [on|off] &7- toggle lucky chest spawns
+            &d/{label} &r- open the virtual crates menu
+            &d/{label} &rpreview <crate> &7- preview a crate's rewards
+            &d/{label} &rkeys [list|send <player> <crate> [amount]] &7- view or send virtual keys
+            &d/{label} &rclaim [crate [amount|all]] &7- withdraw virtual keys as physical keys
+            &d/{label} &rdeposit [crate [amount|all]] &7- deposit physical keys into virtual storage
+            &d/{label} &rhistory [limit] &7- view your recent crate openings
+            &d/{label} &rluckychest [on|off] &7- toggle lucky chest spawns
         """.trimIndent(),
+        @YamlComment("Placeholders: {label}")
         @SerialName("admin-help")
         private val adminHelp: String = """
-            &d/{0} &rlist &7- list the crates
-            &d/{0} &rinfo <crate> &7- show a crate
-            &d/{0} &renable|disable <crate> &7- turn a crate on or off at once
-            &d/{0} &ropen <crate> [player|all] [force] [-s] &7- open a crate for yourself or players
-            &d/{0} &rkeys <player> &7- view a player's virtual keys
-            &d/{0} &rhistory view <player> [limit] &7- view a player's opening history
-            &d/{0} &rerrors|reload|debug|particles &7- config problems, reload, debug log, ambient particles
-            &d/{0} &rmenus reset [menu] &7- put the shipped menus back, keeping yours as .conf.bak
+            &d/{label} &rlist &7- list the crates
+            &d/{label} &rinfo <crate> &7- show a crate
+            &d/{label} &renable|disable <crate> &7- turn a crate on or off at once
+            &d/{label} &ropen <crate> [player|all] [force] [-s] &7- open a crate for yourself or players
+            &d/{label} &rkeys <player> &7- view a player's virtual keys
+            &d/{label} &rhistory view <player> [limit] &7- view a player's opening history
+            &d/{label} &rerrors|reload|debug|particles &7- config problems, reload, debug log, ambient particles
+            &d/{label} &rmenus reset [menu] &7- put the shipped menus back, keeping yours as .conf.bak
         """.trimIndent(),
+        @YamlComment("Placeholders: {label}")
         @SerialName("give-help")
         private val giveHelp: String = """
-            &d/{0} &rgive <player|all> <crate> [amount] [key|crate] [virtual] [-s] &7- give keys or crates
-            &d/{0} &rtake <player|all> <crate> [amount] [key|crate] [virtual] [-s] &7- take keys or crates
+            &d/{label} &rgive <player|all> <crate> [amount] [key|crate] [virtual] [-s] &7- give keys or crates
+            &d/{label} &rtake <player|all> <crate> [amount] [key|crate] [virtual] [-s] &7- take keys or crates
         """.trimIndent(),
+        @YamlComment("Placeholders: {label}")
         @SerialName("edit-help")
         private val editHelp: String = """
-            &d/{0} &rset <crate> [<world> <x> <y> <z>] &7- place a crate where you look, or at a position
-            &d/{0} &runset [all <crate>] &7- remove the crate you look at, or every placed one of a crate
-            &d/{0} &reditor [crate] &7- open the in-game crate editor
-            &d/{0} &rweb [crate] [auto-reload]|stop &7- open the web editor
-            &d/{0} &rshare [readonly] [crate]|stop &7- share a web editor link
-            &d/{0} &redits [inspect|apply|drop <id>] &7- inspect or approve held web edits
+            &d/{label} &rset <crate> [<world> <x> <y> <z>] &7- place a crate where you look, or at a position
+            &d/{label} &runset [all <crate>] &7- remove the crate you look at, or every placed one of a crate
+            &d/{label} &reditor [crate] &7- open the in-game crate editor
+            &d/{label} &rweb [crate] [auto-reload]|stop &7- open the web editor
+            &d/{label} &rshare [readonly] [crate]|stop &7- share a web editor link
+            &d/{label} &redits [inspect|apply|drop <id>] &7- inspect or approve held web edits
         """.trimIndent(),
+        @YamlComment("Placeholders: {label}")
         @SerialName("migrate-help")
         private val migrateHelp: String = """
-            &d/{0} &rmigrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data] &7- migrate from SpecializedCrates
+            &d/{label} &rmigrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data] &7- migrate from SpecializedCrates
         """.trimIndent(),
-        private val reload: String = "Configuration reloaded: {0} {1}, {2} {3}.",
+        @YamlComment("Placeholders: {crates}, {animations}")
+        private val reload: String = "Configuration reloaded: {crates|number} {crates|plural:crate,crates}, {animations|number} {animations|plural:animation,animations}.",
+        @YamlComment("Placeholders: {files}, {label}")
         @SerialName("reload-problems")
-        private val reloadProblems: String = "Found problems in {0} {1}. Run /{2} errors for details.",
+        private val reloadProblems: String = "Found problems in {files|number} {files|plural:file,files}. Run /{label} errors for details.",
+        @YamlComment("Placeholders: {menus}")
         @SerialName("menus-reset")
-        private val menusReset: String = "Reset to the shipped version: {0}. A file that was there is kept beside it as .conf.bak.",
+        private val menusReset: String = "Reset to the shipped version: {menus}. A file that was there is kept beside it as .conf.bak.",
         @SerialName("menus-current")
         val menusCurrent: String = "Nothing to reset: that is already the shipped version.",
+        @YamlComment("Placeholders: {menu}, {available}")
         @SerialName("menus-unknown")
-        private val menusUnknown: String = "There is no menu {0}. The menus: {1}.",
+        private val menusUnknown: String = "There is no menu {menu}. The menus: {available}.",
+        @YamlComment("Placeholders: {reason}")
         @SerialName("reload-failed")
-        private val reloadFailed: String = "Configuration could not be reloaded: {0}",
+        private val reloadFailed: String = "Configuration could not be reloaded: {reason}",
         val debug: State = State("Debug logging is on.", "Debug logging is off."),
         val particles: State = State("Ambient crate particles are on.", "Ambient crate particles are off."),
         @SerialName("unexpected-error")
         val unexpectedError: String = "An unexpected error occurred. Please try again.",
     ) {
-        fun playerNotFound(name: String): String = playerNotFound.formatArgs(name)
-        fun unknownCrate(id: String): String = unknownCrate.formatArgs(id)
-        fun unknownWorld(world: String): String = unknownWorld.formatArgs(world)
+        fun playerNotFound(filler: SafeFiller, name: String): String =
+            filler.fill(playerNotFound, "player" to name)
+        fun unknownCrate(filler: SafeFiller, id: String): String =
+            filler.fill(unknownCrate, "crate" to id)
+        fun unknownWorld(filler: SafeFiller, world: String): String =
+            filler.fill(unknownWorld, "world" to world)
+        fun reload(filler: SafeFiller, crates: Int, animations: Int): String =
+            filler.fill(reload, "crates" to crates, "animations" to animations)
+        fun reloadProblems(filler: SafeFiller, files: Int, label: String): String =
+            filler.fill(reloadProblems, "files" to files, "label" to label)
+        fun reloadFailed(filler: SafeFiller, reason: String): String =
+            filler.fill(reloadFailed, "reason" to reason)
+        fun menusReset(filler: SafeFiller, menus: String): String =
+            filler.fill(menusReset, "menus" to menus)
+        fun menusUnknown(filler: SafeFiller, name: String, menus: String): String =
+            filler.fill(menusUnknown, "menu" to name, "available" to menus)
         /** The help of the sections a sender may run: the player's own, and the staff's by what they hold. */
-        fun help(label: String, admin: Boolean = false, give: Boolean = false, edit: Boolean = false, migrate: Boolean = false): String =
+        fun help(filler: SafeFiller, label: String, admin: Boolean = false, give: Boolean = false, edit: Boolean = false, migrate: Boolean = false): String =
             listOfNotNull(
                 help,
                 adminHelp.takeIf { admin },
                 giveHelp.takeIf { give },
                 editHelp.takeIf { edit },
                 migrateHelp.takeIf { migrate },
-            ).joinToString("\n") { it.formatArgs(label) }
-        fun reload(crates: Int, animations: Int): String =
-            reload.formatArgs(crates, plural(crates, "crate"), animations, plural(animations, "animation"))
-        fun reloadProblems(files: Int, label: String): String =
-            reloadProblems.formatArgs(files, plural(files, "file"), label)
-        fun reloadFailed(reason: String): String = reloadFailed.formatArgs(reason)
-        fun menusReset(menus: String): String = menusReset.formatArgs(menus)
-        fun menusUnknown(name: String, menus: String): String = menusUnknown.formatArgs(name, menus)
+            ).joinToString("\n") { filler.fill(it, "label" to label) }
     }
 
     @Serializable
@@ -125,162 +144,244 @@ data class MessageConfig(
         val disabledAdmin: String = "&7Check &e/xcrates errors &7for details.",
         @SerialName("no-permission")
         val noPermission: String = "&cYou do not have permission to open this crate.",
+        @YamlComment("Placeholders: {slots}")
         @SerialName("inventory-full")
-        private val inventoryFull: String = "&cYou need at least {0} free inventory {1} to open this crate.",
+        private val inventoryFull: String = "&cYou need at least {slots|number} free inventory {slots|plural:slot,slots} to open this crate.",
+        @YamlComment("Placeholders: {reward}")
         @SerialName("overflow-redeem")
-        private val overflowRedeem: String = "$PREFIX&eYour inventory was full; &f{0} &ewas sent to &b/redeem&e.",
+        private val overflowRedeem: String = "$PREFIX&eYour inventory was full; &f{reward} &ewas sent to &b/redeem&e.",
+        @YamlComment("Placeholders: {crate}, {key}")
         @SerialName("missing-key")
-        private val missingKey: String = "&cYou need a {1}&c to open {0}&c.",
+        private val missingKey: String = "&cYou need a {key}&c to open {crate}&c.",
+        @YamlComment("Placeholders: {crate}")
         @SerialName("missing-virtual-crate")
-        private val missingVirtualCrate: String = "&cYou don't have a virtual {0}&c crate.",
+        private val missingVirtualCrate: String = "&cYou don't have a virtual {crate}&c crate.",
+        @YamlComment("Placeholders: {cost}, {crate}")
         @SerialName("insufficient-funds")
-        private val insufficientFunds: String = "&cYou need {0} to open {1}&c.",
+        private val insufficientFunds: String = "&cYou need {cost} to open {crate}&c.",
         @SerialName("already-opening")
         val alreadyOpening: String = "&cYou are already opening a crate.",
         @SerialName("max-opening")
         val maxOpening: String = "&cToo many crates are opening right now. Try again shortly.",
         @SerialName("deny-creative")
         val denyCreative: String = "&cYou cannot do that in creative mode.",
-        private val cooldown: String = "&cYou must wait {0} before opening {1}&c again.",
+        @YamlComment("Placeholders: {time}, {crate}")
+        private val cooldown: String = "&cYou must wait {time|duration} before opening {crate}&c again.",
+        @YamlComment("Placeholders: {time}, {crate}")
         @SerialName("confirm-open")
-        private val confirmOpen: String = "$PREFIX&eClick again within &f{0}&e to confirm opening {1}&e.",
+        private val confirmOpen: String = "$PREFIX&eClick again within &f{time|duration}&e to confirm opening {crate}&e.",
+        @YamlComment("Placeholders: {time}, {crate}")
         @SerialName("confirm-open-all")
-        private val confirmOpenAll: String = "$PREFIX&eShift-click again within &f{0}&e to open all keys for {1}&e.",
+        private val confirmOpenAll: String = "$PREFIX&eShift-click again within &f{time|duration}&e to open all keys for {crate}&e.",
+        @YamlComment("Placeholders: {reward}, {fallback}")
         @SerialName("fallback-awarded")
-        private val fallbackAwarded: String = "$PREFIX&eYou already unlocked {0}&e, so you received {1}&e instead.",
+        private val fallbackAwarded: String = "$PREFIX&eYou already unlocked {reward}&e, so you received {fallback}&e instead.",
         @SerialName("denied-place")
         val deniedPlace: String = "&cYou cannot place this crate here.",
         @SerialName("denied-place-static")
         val deniedPlaceStatic: String = "&cYou don't have permission to place static crates.",
+        @YamlComment("Placeholders: {crate}, {location}")
         @SerialName("placed-success")
-        private val placedSuccess: String = "$PREFIX&aPlaced {0}&a at &f{1}&a.",
+        private val placedSuccess: String = "$PREFIX&aPlaced {crate}&a at &f{location}&a.",
+        @YamlComment("Placeholders: {crate}")
         @SerialName("removed-success")
-        private val removedSuccess: String = "$PREFIX&aRemoved placed {0}&a.",
+        private val removedSuccess: String = "$PREFIX&aRemoved placed {crate}&a.",
+        @YamlComment("Placeholders: {count}, {crate}")
         @SerialName("batch-opened")
-        private val batchOpened: String = "$PREFIX&aOpened &f{0}x &r{1}&a.",
+        private val batchOpened: String = "$PREFIX&aOpened &f{count|number}x &r{crate}&a.",
     ) {
-        fun inventoryFull(slots: Int): String = inventoryFull.formatArgs(slots, plural(slots, "slot"))
-        fun overflowRedeem(reward: String): String = overflowRedeem.formatArgs(reward)
-        fun missingKey(crate: String, key: String): String = missingKey.formatArgs(crate, key)
-        fun missingVirtualCrate(crate: String): String = missingVirtualCrate.formatArgs(crate)
-        fun insufficientFunds(cost: String, crate: String): String = insufficientFunds.formatArgs(cost, crate)
-        fun cooldown(time: String, crate: String): String = cooldown.formatArgs(time, crate)
-        fun confirmOpen(time: String, crate: String): String = confirmOpen.formatArgs(time, crate)
-        fun confirmOpenAll(time: String, crate: String): String = confirmOpenAll.formatArgs(time, crate)
-        fun fallbackAwarded(original: String, fallback: String): String = fallbackAwarded.formatArgs(original, fallback)
-        fun placedSuccess(crate: String, coords: String): String = placedSuccess.formatArgs(crate, coords)
-        fun removedSuccess(crate: String): String = removedSuccess.formatArgs(crate)
-        fun batchOpened(count: Int, crate: String): String = batchOpened.formatArgs(count, crate)
+        fun inventoryFull(filler: SafeFiller, slots: Int): String =
+            filler.fill(inventoryFull, "slots" to slots)
+        fun overflowRedeem(filler: SafeFiller, reward: String): String =
+            filler.fillExcept(overflowRedeem, setOf("reward"), "reward" to reward)
+        fun missingKey(filler: SafeFiller, crate: String, key: String): String =
+            filler.fillExcept(missingKey, setOf("crate", "key"), "crate" to crate, "key" to key)
+        fun missingVirtualCrate(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(missingVirtualCrate, setOf("crate"), "crate" to crate)
+        fun insufficientFunds(filler: SafeFiller, cost: String, crate: String): String =
+            filler.fillExcept(insufficientFunds, setOf("cost", "crate"), "cost" to cost, "crate" to crate)
+        fun cooldown(filler: SafeFiller, seconds: Long, crate: String): String =
+            filler.fillExcept(cooldown, setOf("crate"), "time" to seconds, "crate" to crate)
+        fun confirmOpen(filler: SafeFiller, seconds: Long, crate: String): String =
+            filler.fillExcept(confirmOpen, setOf("crate"), "time" to seconds, "crate" to crate)
+        fun confirmOpenAll(filler: SafeFiller, seconds: Long, crate: String): String =
+            filler.fillExcept(confirmOpenAll, setOf("crate"), "time" to seconds, "crate" to crate)
+        fun fallbackAwarded(filler: SafeFiller, original: String, fallback: String): String =
+            filler.fillExcept(fallbackAwarded, setOf("reward", "fallback"), "reward" to original, "fallback" to fallback)
+        fun placedSuccess(filler: SafeFiller, crate: String, location: String): String =
+            filler.fillExcept(placedSuccess, setOf("crate"), "crate" to crate, "location" to location)
+        fun removedSuccess(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(removedSuccess, setOf("crate"), "crate" to crate)
+        fun batchOpened(filler: SafeFiller, count: Int, crate: String): String =
+            filler.fillExcept(batchOpened, setOf("crate"), "count" to count, "crate" to crate)
     }
 
     @Serializable
     data class KeyMessages(
-        private val header: String = "$PREFIX&dVirtual Keys &7({0})",
-        private val entry: String = "&d{0} &7- &f{1} {3} &7/ &f{2} {4}",
+        @YamlComment("Placeholders: {player}")
+        private val header: String = "$PREFIX&dVirtual Keys &7({player})",
+        @YamlComment("Placeholders: {crate}, {keys}, {crates}")
+        private val entry: String = "&d{crate} &7- &f{keys|number} {keys|plural:key,keys} &7/ &f{crates|number} {crates|plural:crate,crates}",
         val empty: String = "&7No virtual keys or crates.",
         @SerialName("sending-disabled")
         val sendingDisabled: String = "&cSending virtual keys to other players is disabled.",
         @SerialName("cannot-send-self")
         val cannotSendSelf: String = "You cannot send keys to yourself.",
+        @YamlComment("Placeholders: {amount}, {crate}")
         @SerialName("not-enough")
-        private val notEnough: String = "&cYou don't have {0} virtual {2} for {1}&c.",
+        private val notEnough: String = "&cYou don't have {amount|number} virtual {amount|plural:key,keys} for {crate}&c.",
+        @YamlComment("Placeholders: {amount}, {crate}, {player}")
         @SerialName("sent")
-        private val sent: String = "$PREFIX&aSent &f{0}x &r{1}&a virtual {3} to &f{2}&a.",
+        private val sent: String = "$PREFIX&aSent &f{amount|number}x &r{crate}&a virtual {amount|plural:key,keys} to &f{player}&a.",
+        @YamlComment("Placeholders: {amount}, {crate}, {player}")
         @SerialName("received-from")
-        private val receivedFrom: String = "$PREFIX&aYou received &f{0}x &r{1}&a virtual {3} from &f{2}&a.",
+        private val receivedFrom: String = "$PREFIX&aYou received &f{amount|number}x &r{crate}&a virtual {amount|plural:key,keys} from &f{player}&a.",
+        @YamlComment("Placeholders: {amount}, {crate}")
         @SerialName("claimed")
-        private val claimed: String = "$PREFIX&aClaimed &f{0}x &r{1}&a physical {2}.",
+        private val claimed: String = "$PREFIX&aClaimed &f{amount|number}x &r{crate}&a physical {amount|plural:key,keys}.",
+        @YamlComment("Placeholders: {amount}, {crate}")
         @SerialName("deposited")
-        private val deposited: String = "$PREFIX&aDeposited &f{0}x &r{1}&a {2} into virtual storage.",
+        private val deposited: String = "$PREFIX&aDeposited &f{amount|number}x &r{crate}&a {amount|plural:key,keys} into virtual storage.",
         @SerialName("deposit-disabled")
         val depositDisabled: String = "&cDepositing physical keys is disabled.",
+        @YamlComment("Placeholders: {crate}")
         @SerialName("none-to-deposit")
-        private val noneToDeposit: String = "&cYou have no physical {0}&c keys in your inventory.",
+        private val noneToDeposit: String = "&cYou have no physical {crate}&c keys in your inventory.",
         @SerialName("none-to-deposit-any")
         val noneToDepositAny: String = "&cYou have no physical crate keys in your inventory.",
         @SerialName("none-to-claim")
         val noneToClaim: String = "&cYou have no virtual keys to claim.",
+        @YamlComment("Placeholders: {crate}")
         @SerialName("none-to-claim-crate")
-        private val noneToClaimCrate: String = "&cYou have no virtual {0}&c keys to claim.",
+        private val noneToClaimCrate: String = "&cYou have no virtual {crate}&c keys to claim.",
     ) {
-        fun header(player: String): String = header.formatArgs(player)
-        fun entry(crate: String, keys: Int, crates: Int): String =
-            entry.formatArgs(crate, keys, crates, plural(keys, "key"), plural(crates, "crate"))
-        fun notEnough(amount: Int, crate: String): String = notEnough.formatArgs(amount, crate, plural(amount, "key"))
-        fun sent(amount: Int, crate: String, target: String): String =
-            sent.formatArgs(amount, crate, target, plural(amount, "key"))
-        fun receivedFrom(amount: Int, crate: String, sender: String): String =
-            receivedFrom.formatArgs(amount, crate, sender, plural(amount, "key"))
-        fun claimed(amount: Int, crate: String): String = claimed.formatArgs(amount, crate, plural(amount, "key"))
-        fun deposited(amount: Int, crate: String): String = deposited.formatArgs(amount, crate, plural(amount, "key"))
-        fun noneToDeposit(crate: String): String = noneToDeposit.formatArgs(crate)
-        fun noneToClaimCrate(crate: String): String = noneToClaimCrate.formatArgs(crate)
+        fun header(filler: SafeFiller, player: String): String =
+            filler.fill(header, "player" to player)
+        fun entry(filler: SafeFiller, crate: String, keys: Int, crates: Int): String =
+            filler.fillExcept(entry, setOf("crate"), "crate" to crate, "keys" to keys, "crates" to crates)
+        fun notEnough(filler: SafeFiller, amount: Int, crate: String): String =
+            filler.fillExcept(notEnough, setOf("crate"), "amount" to amount, "crate" to crate)
+        fun sent(filler: SafeFiller, amount: Int, crate: String, target: String): String =
+            filler.fillExcept(sent, setOf("crate"), "amount" to amount, "crate" to crate, "player" to target)
+        fun receivedFrom(filler: SafeFiller, amount: Int, crate: String, sender: String): String =
+            filler.fillExcept(receivedFrom, setOf("crate"), "amount" to amount, "crate" to crate, "player" to sender)
+        fun claimed(filler: SafeFiller, amount: Int, crate: String): String =
+            filler.fillExcept(claimed, setOf("crate"), "amount" to amount, "crate" to crate)
+        fun deposited(filler: SafeFiller, amount: Int, crate: String): String =
+            filler.fillExcept(deposited, setOf("crate"), "amount" to amount, "crate" to crate)
+        fun noneToDeposit(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(noneToDeposit, setOf("crate"), "crate" to crate)
+        fun noneToClaimCrate(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(noneToClaimCrate, setOf("crate"), "crate" to crate)
     }
 
     @Serializable
     data class LuckyMessages(
         val toggle: State = State("Lucky chest spawns are on.", "Lucky chest spawns are off."),
-        private val spawned: String = "$PREFIX&aA lucky {0}&a appeared!",
+        @YamlComment("Placeholders: {crate}")
+        private val spawned: String = "$PREFIX&aA lucky {crate}&a appeared!",
     ) {
-        fun spawned(crate: String): String = spawned.formatArgs(crate)
+        fun spawned(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(spawned, setOf("crate"), "crate" to crate)
     }
 
     @Serializable
     data class AdminMessages(
+        @YamlComment("Placeholders: {player}, {amount}, {crate}, {kind}")
         @SerialName("gave-key")
-        private val gaveKey: String = "&aGave &f{0}&a &f{1}x &r{2}&a {3} {4}.",
+        private val gaveKey: String = "&aGave &f{player}&a &f{amount|number}x &r{crate}&a {kind} {amount|plural:key,keys}.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}")
         @SerialName("gave-key-self")
-        private val gaveKeySelf: String = "&aGave yourself &f{0}x &r{1}&a {2} {3}.",
+        private val gaveKeySelf: String = "&aGave yourself &f{amount|number}x &r{crate}&a {kind} {amount|plural:key,keys}.",
+        @YamlComment("Placeholders: {player}, {amount}, {crate}, {kind}")
         @SerialName("took-key")
-        private val tookKey: String = "&aTook &f{1}x &r{2}&a {3} {4} from &f{0}&a.",
+        private val tookKey: String = "&aTook &f{amount|number}x &r{crate}&a {kind} {amount|plural:key,keys} from &f{player}&a.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}")
         @SerialName("took-key-self")
-        private val tookKeySelf: String = "&aTook &f{0}x &r{1}&a {2} {3} from yourself.",
+        private val tookKeySelf: String = "&aTook &f{amount|number}x &r{crate}&a {kind} {amount|plural:key,keys} from yourself.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}")
         @SerialName("received-key")
-        private val receivedKey: String = "$PREFIX&aYou received &f{0}x &r{1}&a {2} {3}.",
+        private val receivedKey: String = "$PREFIX&aYou received &f{amount|number}x &r{crate}&a {kind} {amount|plural:key,keys}.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}")
         @SerialName("taken-key")
-        private val takenKey: String = "$PREFIX&f{0}x &r{1}&e {2} {3} {4} taken from you.",
+        private val takenKey: String = "$PREFIX&f{amount|number}x &r{crate}&e {kind} {amount|plural:key,keys} {amount|plural:was,were} taken from you.",
+        @YamlComment("Placeholders: {player}, {amount}, {crate}, {kind}")
         @SerialName("gave-crate")
-        private val gaveCrate: String = "&aGave &f{0}&a &f{1}x &r{2}&a {3} {4}.",
+        private val gaveCrate: String = "&aGave &f{player}&a &f{amount|number}x &r{crate}&a {kind} {amount|plural:crate,crates}.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}")
         @SerialName("gave-crate-self")
-        private val gaveCrateSelf: String = "&aGave yourself &f{0}x &r{1}&a {2} {3}.",
+        private val gaveCrateSelf: String = "&aGave yourself &f{amount|number}x &r{crate}&a {kind} {amount|plural:crate,crates}.",
+        @YamlComment("Placeholders: {player}, {amount}, {crate}, {kind}")
         @SerialName("took-crate")
-        private val tookCrate: String = "&aTook &f{1}x &r{2}&a {3} {4} from &f{0}&a.",
+        private val tookCrate: String = "&aTook &f{amount|number}x &r{crate}&a {kind} {amount|plural:crate,crates} from &f{player}&a.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}")
         @SerialName("took-crate-self")
-        private val tookCrateSelf: String = "&aTook &f{0}x &r{1}&a {2} {3} from yourself.",
+        private val tookCrateSelf: String = "&aTook &f{amount|number}x &r{crate}&a {kind} {amount|plural:crate,crates} from yourself.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}")
         @SerialName("received-crate")
-        private val receivedCrate: String = "$PREFIX&aYou received &f{0}x &r{1}&a {2} {3}.",
+        private val receivedCrate: String = "$PREFIX&aYou received &f{amount|number}x &r{crate}&a {kind} {amount|plural:crate,crates}.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}")
         @SerialName("taken-crate")
-        private val takenCrate: String = "$PREFIX&f{0}x &r{1}&e {2} {3} {4} taken from you.",
-        @SerialName("gave-all")
-        private val gaveAll: String = "&aGave &f{0}x &r{1}&a {2} {3} to &f{4}&a online {5}.",
-        @SerialName("took-all")
-        private val tookAll: String = "&aTook &f{0}x &r{1}&a {2} {3} from &f{4}&a online {5}.",
-        @SerialName("nothing-to-take")
-        private val nothingToTake: String = "{0} has no {1}&c {2} {3} to take.",
-        @SerialName("nothing-to-take-self")
-        private val nothingToTakeSelf: String = "You have no {0}&c {1} {2} to take.",
-        @SerialName("nothing-to-take-all")
-        private val nothingToTakeAll: String = "No online players had any {0}&c {1} {2} to take.",
+        private val takenCrate: String = "$PREFIX&f{amount|number}x &r{crate}&e {kind} {amount|plural:crate,crates} {amount|plural:was,were} taken from you.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}, {players}")
+        @SerialName("gave-all-keys")
+        private val gaveAllKeys: String = "&aGave &f{amount|number}x &r{crate}&a {kind} {amount|plural:key,keys} to &f{players|number}&a online {players|plural:player,players}.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}, {players}")
+        @SerialName("gave-all-crates")
+        private val gaveAllCrates: String = "&aGave &f{amount|number}x &r{crate}&a {kind} {amount|plural:crate,crates} to &f{players|number}&a online {players|plural:player,players}.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}, {players}")
+        @SerialName("took-all-keys")
+        private val tookAllKeys: String = "&aTook &f{amount|number}x &r{crate}&a {kind} {amount|plural:key,keys} from &f{players|number}&a online {players|plural:player,players}.",
+        @YamlComment("Placeholders: {amount}, {crate}, {kind}, {players}")
+        @SerialName("took-all-crates")
+        private val tookAllCrates: String = "&aTook &f{amount|number}x &r{crate}&a {kind} {amount|plural:crate,crates} from &f{players|number}&a online {players|plural:player,players}.",
+        @YamlComment("Placeholders: {player}, {crate}, {kind}")
+        @SerialName("nothing-to-take-keys")
+        private val nothingToTakeKeys: String = "{player} has no {crate}&c {kind} keys to take.",
+        @YamlComment("Placeholders: {player}, {crate}, {kind}")
+        @SerialName("nothing-to-take-crates")
+        private val nothingToTakeCrates: String = "{player} has no {crate}&c {kind} crates to take.",
+        @YamlComment("Placeholders: {crate}, {kind}")
+        @SerialName("nothing-to-take-self-keys")
+        private val nothingToTakeSelfKeys: String = "You have no {crate}&c {kind} keys to take.",
+        @YamlComment("Placeholders: {crate}, {kind}")
+        @SerialName("nothing-to-take-self-crates")
+        private val nothingToTakeSelfCrates: String = "You have no {crate}&c {kind} crates to take.",
+        @YamlComment("Placeholders: {crate}, {kind}")
+        @SerialName("nothing-to-take-all-keys")
+        private val nothingToTakeAllKeys: String = "No online players had any {crate}&c {kind} keys to take.",
+        @YamlComment("Placeholders: {crate}, {kind}")
+        @SerialName("nothing-to-take-all-crates")
+        private val nothingToTakeAllCrates: String = "No online players had any {crate}&c {kind} crates to take.",
+        @YamlComment("Placeholders: {player}")
         @SerialName("offline-needs-virtual")
-        private val offlineNeedsVirtual: String = "{0} is offline. Add virtual to modify virtual balances offline.",
+        private val offlineNeedsVirtual: String = "{player} is offline. Add virtual to modify virtual balances offline.",
         @SerialName("silent-tag")
         val silentTag: String = " &8(silent)",
+        @YamlComment("Placeholders: {crate}, {player}")
         @SerialName("opened-for")
-        private val openedFor: String = "&aOpened {0}&a for &f{1}&a.",
+        private val openedFor: String = "&aOpened {crate}&a for &f{player}&a.",
+        @YamlComment("Placeholders: {crate}, {players}")
         @SerialName("opened-all")
-        private val openedAll: String = "&aOpened {0}&a for &f{1}&a online {2}.",
+        private val openedAll: String = "&aOpened {crate}&a for &f{players|number}&a online {players|plural:player,players}.",
+        @YamlComment("Placeholders: {crate}, {player}")
         @SerialName("open-failed")
-        private val openFailed: String = "Could not open {0}&c for {1}.",
+        private val openFailed: String = "Could not open {crate}&c for {player}.",
+        @YamlComment("Placeholders: {count}, {crate}")
         @SerialName("deleted-all")
-        private val deletedAll: String = "&aRemoved &f{0}&a placed {2} of {1}&a.",
+        private val deletedAll: String = "&aRemoved &f{count|number}&a placed {count|plural:instance,instances} of {crate}&a.",
+        @YamlComment("Placeholders: {crate}")
         @SerialName("crate-enabled")
-        private val crateEnabled: String = "&a{0}&a is now enabled.",
+        private val crateEnabled: String = "&a{crate}&a is now enabled.",
+        @YamlComment("Placeholders: {crate}")
         @SerialName("crate-disabled")
-        private val crateDisabled: String = "&c{0}&c is now disabled. Nobody can open it until it is enabled again.",
+        private val crateDisabled: String = "&c{crate}&c is now disabled. Nobody can open it until it is enabled again.",
+        @YamlComment("Placeholders: {crate}, {state}")
         @SerialName("crate-already")
-        private val crateAlready: String = "&7{0}&7 is already {1}&7.",
+        private val crateAlready: String = "&7{crate}&7 is already {state}&7.",
+        @YamlComment("Placeholders: {crate}, {reason}")
         @SerialName("crate-not-saved")
-        private val crateNotSaved: String = "The change is on until the next reload or restart, but {0}.yml could not be saved: {1}",
+        private val crateNotSaved: String = "The change is on until the next reload or restart, but {crate}.yml could not be saved: {reason}",
         @SerialName("no-crate-targeted")
         val noCrateTargeted: String = "&cLook at a block within 6 blocks.",
         @SerialName("not-a-placed-crate")
@@ -289,139 +390,186 @@ data class MessageConfig(
         val listHeader: String = "$PREFIX&dLoaded Crates",
         @SerialName("list-empty")
         val listEmpty: String = "&7No crates are loaded.",
+        @YamlComment("Placeholders: {crate}, {state}, {rewards}, {placed}")
         @SerialName("list-entry")
-        private val listEntry: String = "&d{0} &7- {1} &8({2} {4}, {3} placed)",
+        private val listEntry: String = "&d{crate} &7- {state} &8({rewards|number} {rewards|plural:reward,rewards}, {placed|number} placed)",
+        @YamlComment("Placeholders: {crate}, {state}, {placed}")
         @SerialName("list-multi-entry")
-        private val listMultiEntry: String = "&d{0} &7- {1} &8(multi-crate, {2} placed)",
+        private val listMultiEntry: String = "&d{crate} &7- {state} &8(multi-crate, {placed|number} placed)",
         @SerialName("errors-header")
         val errorsHeader: String = "$PREFIX&dConfiguration Problems",
         @SerialName("errors-none")
         val errorsNone: String = "&aNo configuration problems found.",
+        @YamlComment("Placeholders: {player}")
         @SerialName("history-header")
-        private val historyHeader: String = "$PREFIX&dRecent Openings &7({0})",
+        private val historyHeader: String = "$PREFIX&dRecent Openings &7({player})",
+        @YamlComment("Placeholders: {time}, {crate}, {rewards}")
         @SerialName("history-entry")
-        private val historyEntry: String = "&7[{0}] &d{1} &7-> &f{2}",
+        private val historyEntry: String = "&7[{time}] &d{crate} &7-> &f{rewards}",
         @SerialName("history-empty")
         val historyEmpty: String = "&7No crate opening history found.",
     ) {
-        fun gaveKey(player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
-            gaveKey.formatArgs(player, amount, crate, kind, plural(amount, "key")) + if (silent) silentTag else ""
-        fun gaveKeySelf(amount: Int, crate: String, kind: String): String =
-            gaveKeySelf.formatArgs(amount, crate, kind, plural(amount, "key"))
-        fun tookKey(player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
-            tookKey.formatArgs(player, amount, crate, kind, plural(amount, "key")) + if (silent) silentTag else ""
-        fun tookKeySelf(amount: Int, crate: String, kind: String): String =
-            tookKeySelf.formatArgs(amount, crate, kind, plural(amount, "key"))
-        fun receivedKey(amount: Int, crate: String, kind: String): String =
-            receivedKey.formatArgs(amount, crate, kind, plural(amount, "key"))
-        fun takenKey(amount: Int, crate: String, kind: String): String =
-            takenKey.formatArgs(amount, crate, kind, plural(amount, "key"), if (amount == 1) "was" else "were")
-        fun gaveCrate(player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
-            gaveCrate.formatArgs(player, amount, crate, kind, plural(amount, "crate")) + if (silent) silentTag else ""
-        fun gaveCrateSelf(amount: Int, crate: String, kind: String): String =
-            gaveCrateSelf.formatArgs(amount, crate, kind, plural(amount, "crate"))
-        fun tookCrate(player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
-            tookCrate.formatArgs(player, amount, crate, kind, plural(amount, "crate")) + if (silent) silentTag else ""
-        fun tookCrateSelf(amount: Int, crate: String, kind: String): String =
-            tookCrateSelf.formatArgs(amount, crate, kind, plural(amount, "crate"))
-        fun receivedCrate(amount: Int, crate: String, kind: String): String =
-            receivedCrate.formatArgs(amount, crate, kind, plural(amount, "crate"))
-        fun takenCrate(amount: Int, crate: String, kind: String): String =
-            takenCrate.formatArgs(amount, crate, kind, plural(amount, "crate"), if (amount == 1) "was" else "were")
-        fun gaveAll(amount: Int, crate: String, kind: String, isCrate: Boolean, players: Int, silent: Boolean = false): String =
-            gaveAll.formatArgs(amount, crate, kind, plural(amount, if (isCrate) "crate" else "key"), players, plural(players, "player")) +
-                if (silent) silentTag else ""
-        fun tookAll(totalTaken: Int, crate: String, kind: String, isCrate: Boolean, players: Int, silent: Boolean = false): String =
-            tookAll.formatArgs(totalTaken, crate, kind, plural(totalTaken, if (isCrate) "crate" else "key"), players, plural(players, "player")) +
-                if (silent) silentTag else ""
-        fun nothingToTake(player: String, crate: String, kind: String, isCrate: Boolean): String =
-            nothingToTake.formatArgs(player, crate, kind, if (isCrate) "crates" else "keys")
-        fun nothingToTakeSelf(crate: String, kind: String, isCrate: Boolean): String =
-            nothingToTakeSelf.formatArgs(crate, kind, if (isCrate) "crates" else "keys")
-        fun nothingToTakeAll(crate: String, kind: String, isCrate: Boolean): String =
-            nothingToTakeAll.formatArgs(crate, kind, if (isCrate) "crates" else "keys")
-        fun offlineNeedsVirtual(player: String): String = offlineNeedsVirtual.formatArgs(player)
-        fun openedFor(crate: String, player: String, silent: Boolean = false): String =
-            openedFor.formatArgs(crate, player) + if (silent) silentTag else ""
-        fun openedAll(crate: String, players: Int, silent: Boolean = false): String =
-            openedAll.formatArgs(crate, players, plural(players, "player")) + if (silent) silentTag else ""
-        fun openFailed(crate: String, player: String): String = openFailed.formatArgs(crate, player)
-        fun deletedAll(count: Int, crate: String): String = deletedAll.formatArgs(count, crate, plural(count, "instance"))
-        fun crateEnabled(crate: String): String = crateEnabled.formatArgs(crate)
-        fun crateDisabled(crate: String): String = crateDisabled.formatArgs(crate)
-        fun crateAlready(crate: String, state: String): String = crateAlready.formatArgs(crate, state)
-        fun crateNotSaved(id: String, reason: String): String = crateNotSaved.formatArgs(id, reason)
-        fun listEntry(id: String, state: String, rewards: Int, placed: Int): String =
-            listEntry.formatArgs(id, state, rewards, placed, plural(rewards, "reward"))
-        fun listMultiEntry(id: String, state: String, placed: Int): String =
-            listMultiEntry.formatArgs(id, state, placed)
-        fun historyHeader(player: String): String = historyHeader.formatArgs(player)
-        fun historyEntry(time: String, crate: String, rewards: String): String = historyEntry.formatArgs(time, crate, rewards)
+        fun gaveKey(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
+            filler.fillExcept(gaveKey, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
+        fun gaveKeySelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
+            filler.fillExcept(gaveKeySelf, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
+        fun tookKey(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
+            filler.fillExcept(tookKey, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
+        fun tookKeySelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
+            filler.fillExcept(tookKeySelf, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
+        fun receivedKey(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
+            filler.fillExcept(receivedKey, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
+        fun takenKey(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
+            filler.fillExcept(takenKey, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
+        fun gaveCrate(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
+            filler.fillExcept(gaveCrate, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
+        fun gaveCrateSelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
+            filler.fillExcept(gaveCrateSelf, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
+        fun tookCrate(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
+            filler.fillExcept(tookCrate, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
+        fun tookCrateSelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
+            filler.fillExcept(tookCrateSelf, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
+        fun receivedCrate(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
+            filler.fillExcept(receivedCrate, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
+        fun takenCrate(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
+            filler.fillExcept(takenCrate, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
+        fun offlineNeedsVirtual(filler: SafeFiller, player: String): String =
+            filler.fill(offlineNeedsVirtual, "player" to player)
+        fun openedFor(filler: SafeFiller, crate: String, player: String, silent: Boolean = false): String =
+            filler.fillExcept(openedFor, setOf("crate"), "crate" to crate, "player" to player) + if (silent) silentTag else ""
+        fun openedAll(filler: SafeFiller, crate: String, players: Int, silent: Boolean = false): String =
+            filler.fillExcept(openedAll, setOf("crate"), "crate" to crate, "players" to players) + if (silent) silentTag else ""
+        fun openFailed(filler: SafeFiller, crate: String, player: String): String =
+            filler.fillExcept(openFailed, setOf("crate"), "crate" to crate, "player" to player)
+        fun deletedAll(filler: SafeFiller, count: Int, crate: String): String =
+            filler.fillExcept(deletedAll, setOf("crate"), "count" to count, "crate" to crate)
+        fun crateEnabled(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(crateEnabled, setOf("crate"), "crate" to crate)
+        fun crateDisabled(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(crateDisabled, setOf("crate"), "crate" to crate)
+        fun crateAlready(filler: SafeFiller, crate: String, state: String): String =
+            filler.fillExcept(crateAlready, setOf("crate", "state"), "crate" to crate, "state" to state)
+        fun crateNotSaved(filler: SafeFiller, id: String, reason: String): String =
+            filler.fill(crateNotSaved, "crate" to id, "reason" to reason)
+        fun listEntry(filler: SafeFiller, id: String, state: String, rewards: Int, placed: Int): String =
+            filler.fillExcept(listEntry, setOf("state"), "crate" to id, "state" to state, "rewards" to rewards, "placed" to placed)
+        fun listMultiEntry(filler: SafeFiller, id: String, state: String, placed: Int): String =
+            filler.fillExcept(listMultiEntry, setOf("state"), "crate" to id, "state" to state, "placed" to placed)
+        fun historyHeader(filler: SafeFiller, player: String): String =
+            filler.fill(historyHeader, "player" to player)
+        fun historyEntry(filler: SafeFiller, time: String, crate: String, rewards: String): String =
+            filler.fillExcept(historyEntry, setOf("crate", "rewards"), "time" to time, "crate" to crate, "rewards" to rewards)
+        fun gaveAll(filler: SafeFiller, amount: Int, crate: String, kind: String, isCrate: Boolean, players: Int, silent: Boolean = false): String =
+            filler.fillExcept(
+                if (isCrate) gaveAllCrates else gaveAllKeys, setOf("crate"),
+                "amount" to amount, "crate" to crate, "kind" to kind, "players" to players,
+            ) + if (silent) silentTag else ""
+        fun tookAll(filler: SafeFiller, totalTaken: Int, crate: String, kind: String, isCrate: Boolean, players: Int, silent: Boolean = false): String =
+            filler.fillExcept(
+                if (isCrate) tookAllCrates else tookAllKeys, setOf("crate"),
+                "amount" to totalTaken, "crate" to crate, "kind" to kind, "players" to players,
+            ) + if (silent) silentTag else ""
+        fun nothingToTake(filler: SafeFiller, player: String, crate: String, kind: String, isCrate: Boolean): String =
+            filler.fillExcept(if (isCrate) nothingToTakeCrates else nothingToTakeKeys, setOf("crate"), "player" to player, "crate" to crate, "kind" to kind)
+        fun nothingToTakeSelf(filler: SafeFiller, crate: String, kind: String, isCrate: Boolean): String =
+            filler.fillExcept(if (isCrate) nothingToTakeSelfCrates else nothingToTakeSelfKeys, setOf("crate"), "crate" to crate, "kind" to kind)
+        fun nothingToTakeAll(filler: SafeFiller, crate: String, kind: String, isCrate: Boolean): String =
+            filler.fillExcept(if (isCrate) nothingToTakeAllCrates else nothingToTakeAllKeys, setOf("crate"), "crate" to crate, "kind" to kind)
     }
 
     @Serializable
     data class EditorMessages(
+        @YamlComment("Placeholders: {url}")
         @SerialName("web-link")
-        private val webLink: String = "$PREFIX&aWeb editor ready: &b{0}",
+        private val webLink: String = "$PREFIX&aWeb editor ready: &b{url}",
+        @YamlComment("Placeholders: {count}")
         @SerialName("web-stopped")
-        private val webStopped: String = "&aStopped &f{0}&a active web editor {1}.",
+        private val webStopped: String = "&aStopped &f{count|number}&a active web editor {count|plural:session,sessions}.",
         @SerialName("web-stopped-none")
         val webStoppedNone: String = "&7There are no active web editor sessions.",
+        @YamlComment("Placeholders: {reason}")
         @SerialName("web-failed")
-        private val webFailed: String = "&cCould not start web editor session: {0}",
+        private val webFailed: String = "&cCould not start web editor session: {reason}",
+        @YamlComment("Placeholders: {kind}, {name}, {note}")
         @SerialName("web-saved")
-        private val webSaved: String = "$PREFIX&aSaved {0} &f{1}&a from web editor ({2}).",
+        private val webSaved: String = "$PREFIX&aSaved {kind} &f{name}&a from web editor ({note}).",
+        @YamlComment("Placeholders: {id}, {target}, {from}")
         @SerialName("pending-held")
-        private val pendingHeld: String = "$PREFIX&eShared edit &f#{0}&e for &f{1}&e from &f{2}&e. Use &b/xcrates edits apply {0}&e.",
+        private val pendingHeld: String = "$PREFIX&eShared edit &f#{id}&e for &f{target}&e from &f{from}&e. Use &b/xcrates edits apply {id}&e.",
+        @YamlComment("Placeholders: {id}, {target}")
         @SerialName("pending-applied")
-        private val pendingApplied: String = "&aApplied shared edit #{0} ({1}).",
+        private val pendingApplied: String = "&aApplied shared edit #{id} ({target}).",
+        @YamlComment("Placeholders: {id}")
         @SerialName("pending-dropped")
-        private val pendingDropped: String = "&eDropped shared edit #{0}.",
+        private val pendingDropped: String = "&eDropped shared edit #{id}.",
+        @YamlComment("Placeholders: {id}")
         @SerialName("pending-not-found")
-        private val pendingNotFound: String = "There is no pending edit #{0}.",
+        private val pendingNotFound: String = "There is no pending edit #{id}.",
         @SerialName("pending-none")
         val pendingNone: String = "&7There are no pending shared edits.",
+        @YamlComment("Placeholders: {what}")
         @SerialName("prompt-chat")
-        private val promptChat: String = "$PREFIX&eType {0} in chat, or type &ccancel&e.",
+        private val promptChat: String = "$PREFIX&eType {what} in chat, or type &ccancel&e.",
         @SerialName("prompt-cancelled")
         val promptCancelled: String = "&7Edit canceled.",
+        @YamlComment("Placeholders: {crate}")
         @SerialName("ingame-saved")
-        private val ingameSaved: String = "$PREFIX&aSaved crate &f{0}&a.",
+        private val ingameSaved: String = "$PREFIX&aSaved crate &f{crate}&a.",
     ) {
-        fun webLink(url: String): String = webLink.formatArgs(url)
-        fun webStopped(count: Int): String = webStopped.formatArgs(count, plural(count, "session"))
-        fun webFailed(reason: String): String = webFailed.formatArgs(reason)
-        fun webSaved(kind: String, name: String, note: String): String = webSaved.formatArgs(kind, name, note)
-        fun pendingHeld(id: Int, target: String, from: String): String = pendingHeld.formatArgs(id, target, from)
-        fun pendingApplied(id: Int, target: String): String = pendingApplied.formatArgs(id, target)
-        fun pendingDropped(id: Int): String = pendingDropped.formatArgs(id)
-        fun pendingNotFound(id: Int): String = pendingNotFound.formatArgs(id)
-        fun promptChat(what: String): String = promptChat.formatArgs(what)
-        fun ingameSaved(crate: String): String = ingameSaved.formatArgs(crate)
+        fun webLink(filler: SafeFiller, url: String): String =
+            filler.fill(webLink, "url" to url)
+        fun webStopped(filler: SafeFiller, count: Int): String =
+            filler.fill(webStopped, "count" to count)
+        fun webFailed(filler: SafeFiller, reason: String): String =
+            filler.fill(webFailed, "reason" to reason)
+        fun webSaved(filler: SafeFiller, kind: String, name: String, note: String): String =
+            filler.fill(webSaved, "kind" to kind, "name" to name, "note" to note)
+        fun pendingHeld(filler: SafeFiller, id: Int, target: String, from: String): String =
+            filler.fill(pendingHeld, "id" to id, "target" to target, "from" to from)
+        fun pendingApplied(filler: SafeFiller, id: Int, target: String): String =
+            filler.fill(pendingApplied, "id" to id, "target" to target)
+        fun pendingDropped(filler: SafeFiller, id: Int): String =
+            filler.fill(pendingDropped, "id" to id)
+        fun pendingNotFound(filler: SafeFiller, id: Int): String =
+            filler.fill(pendingNotFound, "id" to id)
+        fun promptChat(filler: SafeFiller, what: String): String =
+            filler.fill(promptChat, "what" to what)
+        fun ingameSaved(filler: SafeFiller, crate: String): String =
+            filler.fill(ingameSaved, "crate" to crate)
     }
 
     @Serializable
     data class MigrateMessages(
+        @YamlComment("Placeholders: {path}")
         @SerialName("started")
-        private val started: String = "$PREFIX&eMigrating from SpecializedCrates at &f{0}&e...",
+        private val started: String = "$PREFIX&eMigrating from SpecializedCrates at &f{path}&e...",
+        @YamlComment("Placeholders: {mode}, {crates}, {animations}, {menus}, {placed}, {players}")
         @SerialName("finished")
-        private val finished: String = "$PREFIX&aMigration complete ({0}): &f{1}&a crates, &f{2}&a animations, &f{3}&a menus, &f{4}&a placed crates, &f{5}&a player records.",
+        private val finished: String = "$PREFIX&aMigration complete ({mode}): &f{crates|number}&a crates, &f{animations|number}&a animations, &f{menus|number}&a menus, &f{placed|number}&a placed crates, &f{players|number}&a player records.",
+        @YamlComment("Placeholders: {count}")
         @SerialName("warning-count")
-        private val warningCount: String = "&e{0} {1} logged (see console for full details).",
+        private val warningCount: String = "&e{count|number} {count|plural:warning was,warnings were} logged (see console for full details).",
+        @YamlComment("Placeholders: {path}")
         @SerialName("source-missing")
-        private val sourceMissing: String = "&cMigration source folder not found: {0}",
+        private val sourceMissing: String = "&cMigration source folder not found: {path}",
+        @YamlComment("Placeholders: {count}")
         @SerialName("menus-reload-hint")
-        private val menusReloadHint: String = "Run /xmenu reload to load the {0} generated XaliMenu {1}.",
+        private val menusReloadHint: String = "Run /xmenu reload to load the {count|number} generated XaliMenu {count|plural:menu,menus}.",
+        @YamlComment("Placeholders: {reason}")
         @SerialName("failed")
-        private val failed: String = "Migration failed: {0}",
+        private val failed: String = "Migration failed: {reason}",
     ) {
-        fun started(path: String): String = started.formatArgs(path)
-        fun finished(mode: String, crates: Int, anims: Int, menus: Int, placed: Int, players: Int): String =
-            finished.formatArgs(mode, crates, anims, menus, placed, players)
-        fun warningCount(count: Int): String =
-            warningCount.formatArgs(count, if (count == 1) "warning was" else "warnings were")
-        fun sourceMissing(path: String): String = sourceMissing.formatArgs(path)
-        fun menusReloadHint(count: Int): String = menusReloadHint.formatArgs(count, plural(count, "menu"))
-        fun failed(reason: String): String = failed.formatArgs(reason)
+        fun started(filler: SafeFiller, path: String): String =
+            filler.fill(started, "path" to path)
+        fun finished(filler: SafeFiller, mode: String, crates: Int, anims: Int, menus: Int, placed: Int, players: Int): String =
+            filler.fill(finished, "mode" to mode, "crates" to crates, "animations" to anims, "menus" to menus, "placed" to placed, "players" to players)
+        fun warningCount(filler: SafeFiller, count: Int): String =
+            filler.fill(warningCount, "count" to count)
+        fun sourceMissing(filler: SafeFiller, path: String): String =
+            filler.fill(sourceMissing, "path" to path)
+        fun menusReloadHint(filler: SafeFiller, count: Int): String =
+            filler.fill(menusReloadHint, "count" to count)
+        fun failed(filler: SafeFiller, reason: String): String =
+            filler.fill(failed, "reason" to reason)
     }
 }

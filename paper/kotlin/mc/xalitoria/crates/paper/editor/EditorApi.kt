@@ -412,7 +412,7 @@ internal class EditorApi(
     private fun notifyPending(edit: PendingEdits.Edit) {
         val label = "${edit.kind.name.lowercase()}/${edit.name}"
         val privSuffix = if (edit.privileged.isNotEmpty()) " &c[${edit.privileged.size} console cmd(s) — run /xcrates edits inspect ${edit.id}]" else ""
-        val msg = plugin.messageConfig.data.editor.pendingHeld(edit.id, label, edit.from) + privSuffix
+        val msg = plugin.messageConfig.data.editor.pendingHeld(plugin.filler, edit.id, label, edit.from) + privSuffix
         plugin.runTask {
             Bukkit.getOnlinePlayers().filter { it.hasPermission(Permissions.ADMIN_EDIT) }.forEach { it.send(msg) }
             Bukkit.getConsoleSender().info(msg)
@@ -420,7 +420,7 @@ internal class EditorApi(
     }
 
     private fun notifySaved(kind: String, id: String, note: String) {
-        val msg = plugin.messageConfig.data.editor.webSaved(kind, id, note)
+        val msg = plugin.messageConfig.data.editor.webSaved(plugin.filler, kind, id, note)
         Bukkit.getOnlinePlayers().filter { it.hasPermission(Permissions.ADMIN_EDIT) }.forEach { it.send(msg) }
     }
 

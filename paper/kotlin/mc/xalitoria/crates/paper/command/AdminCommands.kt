@@ -67,12 +67,12 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private fun doReload(sender: CommandSender) {
         try {
             val [cratesCount, animsCount] = plugin.reload()
-            sender pass msg.commands.reload(cratesCount, animsCount)
+            sender pass msg.commands.reload(plugin.filler, cratesCount, animsCount)
             if (plugin.problems.isNotEmpty()) {
-                sender warn msg.commands.reloadProblems(plugin.problems.size, label)
+                sender warn msg.commands.reloadProblems(plugin.filler, plugin.problems.size, label)
             }
         } catch (e: Exception) {
-            sender fail msg.commands.reloadFailed(e.message ?: e::class.simpleName.orEmpty())
+            sender fail msg.commands.reloadFailed(plugin.filler, e.message ?: e::class.simpleName.orEmpty())
         }
     }
 
@@ -80,7 +80,7 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private fun resetMenus(sender: CommandSender, name: String?) {
         val menu = name?.let { ShippedMenus.current(it.lowercase()) }
         if (menu != null && menu !in ShippedMenus.NAMES) {
-            sender fail msg.commands.menusUnknown(name, ShippedMenus.NAMES.joinToString())
+            sender fail msg.commands.menusUnknown(plugin.filler, name, ShippedMenus.NAMES.joinToString())
             return
         }
         val written = plugin.menuHook.resetMenus(menu)
@@ -90,7 +90,7 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             plugin.menuHook.registerMenus()
             sender.runOwned(plugin) {
                 if (written.isEmpty()) sender info msg.commands.menusCurrent
-                else sender pass msg.commands.menusReset(written.joinToString())
+                else sender pass msg.commands.menusReset(plugin.filler, written.joinToString())
             }
         }
     }

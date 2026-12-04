@@ -347,7 +347,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             return
         }
         val placed = plugin.placed.place(event.block.location, crateId, setBlock = false) ?: return
-        player send msg.crate.placedSuccess(plugin.displayNameOf(crateId, crate), "${event.block.x}, ${event.block.y}, ${event.block.z}")
+        player send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(crateId, crate), "${event.block.x}, ${event.block.y}, ${event.block.z}")
         if (crate.obtain == ObtainMethod.DYNAMIC && !crate.key.required) {
             player.runTaskLater(plugin, 1L) {
                 plugin.openService.open(player, crateId, placed, force = false, skipAnimation = false, virtual = false)

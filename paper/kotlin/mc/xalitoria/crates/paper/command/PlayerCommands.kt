@@ -76,7 +76,7 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     fun hub(sender: CommandSender) = openHub(sender)
 
     /** The help a sender gets: the sections of the commands they may run. */
-    fun helpFor(sender: CommandSender): String = msg.commands.help(
+    fun helpFor(sender: CommandSender): String = msg.commands.help(plugin.filler,
         label,
         admin = sender.hasPermission(Permissions.ADMIN),
         give = sender.hasPermission(Permissions.ADMIN_GIVE) || sender.hasPermission(Permissions.ADMIN_TAKE),
@@ -125,7 +125,7 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun openPreview(player: Player, crateId: String) {
         if (crateId.lowercase() !in plugin.crates) {
-            player fail msg.commands.unknownCrate(crateId)
+            player fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
         if (!plugin.menuHook.openPreview(player, crateId)) {
@@ -141,7 +141,7 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun showOtherKeys(sender: CommandSender, playerName: String) {
         val target = resolveOffline(playerName) ?: run {
-            sender fail msg.commands.playerNotFound(playerName)
+            sender fail msg.commands.playerNotFound(plugin.filler, playerName)
             return
         }
         showKeysText(sender, target.first, target.second)
@@ -149,7 +149,7 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun showOtherHistory(sender: CommandSender, playerName: String, limit: Int) {
         val target = resolveOffline(playerName) ?: run {
-            sender fail msg.commands.playerNotFound(playerName)
+            sender fail msg.commands.playerNotFound(plugin.filler, playerName)
             return
         }
         showHistoryText(sender, target.first, target.second, limit)
@@ -164,13 +164,13 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         plugin.scope.launch {
             val balances = VirtualBalanceRepository.of(target).filterValues { it.keys > 0 || it.crates > 0 }
             plugin.runTask {
-                sender send msg.keys.header(name)
+                sender send msg.keys.header(plugin.filler, name)
                 if (balances.isEmpty()) {
                     sender send msg.keys.empty
                 } else {
                     for ([id, bal] in balances.toSortedMap()) {
                         val display = plugin.crates[id]?.let { plugin.displayNameOf(id, it) } ?: id
-                        sender send msg.keys.entry(display, bal.keys, bal.crates)
+                        sender send msg.keys.entry(plugin.filler, display, bal.keys, bal.crates)
                     }
                 }
             }
@@ -184,11 +184,11 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         }
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            sender fail msg.commands.unknownCrate(crateId)
+            sender fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
         val target = resolveOffline(targetName) ?: run {
-            sender fail msg.commands.playerNotFound(targetName)
+            sender fail msg.commands.playerNotFound(plugin.filler, targetName)
             return
         }
         if (target.first == sender.uniqueId) {
@@ -202,11 +202,11 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             plugin.keys.refresh(target.first)
             sender.runTask(plugin) {
                 if (!ok) {
-                    sender send msg.keys.notEnough(amount, crateDisplay)
+                    sender send msg.keys.notEnough(plugin.filler, amount, crateDisplay)
                 } else {
-                    sender send msg.keys.sent(amount, crateDisplay, target.second)
+                    sender send msg.keys.sent(plugin.filler, amount, crateDisplay, target.second)
                     Bukkit.getPlayer(target.first)?.let { online ->
-                        online.runTask(plugin) { online send msg.keys.receivedFrom(amount, crateDisplay, sender.name) }
+                        online.runTask(plugin) { online send msg.keys.receivedFrom(plugin.filler, amount, crateDisplay, sender.name) }
                     }
                 }
             }
@@ -217,7 +217,7 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         plugin.scope.launch {
             val rows = HistoryRepository.recent(target, limit.coerceIn(1, 50))
             plugin.runTask {
-                sender send msg.admin.historyHeader(name)
+                sender send msg.admin.historyHeader(plugin.filler, name)
                 if (rows.isEmpty()) {
                     sender send msg.admin.historyEmpty
                 } else {
@@ -228,7 +228,7 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                         val rewards = row.rewards.joinToString("&7, &f") { rid ->
                             crate?.rewards?.get(rid)?.displayItem?.name ?: rid
                         }
-                        sender send msg.admin.historyEntry(time, crateDisplay, rewards)
+                        sender send msg.admin.historyEntry(plugin.filler, time, crateDisplay, rewards)
                     }
                 }
             }

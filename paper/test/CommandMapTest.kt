@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper
 
+import com.xalitoria.util.message.SafeFiller
 import com.mojang.brigadier.CommandDispatcher
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import mc.xalitoria.crates.paper.command.CratesCommand
@@ -18,6 +19,8 @@ import java.lang.reflect.Proxy
 
 /** The command map, walked with Brigadier's own dispatcher: no server, a sender that is only a set of permissions. */
 class CommandMapTest {
+    private val filler = SafeFiller(java.util.Locale.US)
+
     /** Every node the plugin registers: a sender who holds them all must see the whole map. */
     private val everything: Set<String> = Permissions.DEFAULTS.keys
     private val players = setOf(
@@ -309,17 +312,17 @@ class CommandMapTest {
     @Test
     fun helpListsOnlyTheSectionsAPermissionOpens() {
         val commands = MessageConfig().commands
-        val player = commands.help("xalicrates")
+        val player = commands.help(filler, "xalicrates")
         assertTrue("/xalicrates preview <crate>" in player.replace("&d", "").replace("&r", ""))
         assertFalse(listOf("give <player", "take <player", "editor", "reload", "migrate").any { it in player })
 
-        assertTrue("migrate" !in commands.help("xalicrates", admin = true, give = true, edit = true))
-        assertTrue("migrate specializedcrates" in commands.help("xalicrates", migrate = true))
-        assertTrue("give <player|all> <crate>" in commands.help("xalicrates", give = true))
-        assertTrue("take <player|all> <crate>" in commands.help("xalicrates", give = true))
-        assertTrue("unset [all <crate>]" in commands.help("xalicrates", edit = true))
+        assertTrue("migrate" !in commands.help(filler, "xalicrates", admin = true, give = true, edit = true))
+        assertTrue("migrate specializedcrates" in commands.help(filler, "xalicrates", migrate = true))
+        assertTrue("give <player|all> <crate>" in commands.help(filler, "xalicrates", give = true))
+        assertTrue("take <player|all> <crate>" in commands.help(filler, "xalicrates", give = true))
+        assertTrue("unset [all <crate>]" in commands.help(filler, "xalicrates", edit = true))
         // Every command a help line names is one the map has.
-        val everyone = commands.help("xalicrates", admin = true, give = true, edit = true, migrate = true)
+        val everyone = commands.help(filler, "xalicrates", admin = true, give = true, edit = true, migrate = true)
         for (word in listOf("list", "enable|disable <crate>", "keys <player>", "history view <player>", "open <crate>", "particles", "auto-reload", "edits")) {
             assertTrue(word in everyone, "help does not mention $word")
         }
@@ -330,17 +333,17 @@ class CommandMapTest {
     fun messagePluralizationAndSelfPhrasing() {
         val cfg = MessageConfig()
         fun plain(s: String) = s.replace(Regex("""&[0-9a-fk-or]"""), "")
-        assertEquals("Gave Notch 1x Starter virtual key.", plain(cfg.admin.gaveKey("Notch", 1, "Starter", "virtual")))
-        assertEquals("Gave Notch 5x Starter virtual keys.", plain(cfg.admin.gaveKey("Notch", 5, "Starter", "virtual")))
-        assertEquals("Gave Notch 1x Starter virtual key. (silent)", plain(cfg.admin.gaveKey("Notch", 1, "Starter", "virtual", silent = true)))
-        assertEquals("Gave yourself 1x Starter virtual key.", plain(cfg.admin.gaveKeySelf(1, "Starter", "virtual")))
-        assertEquals("Took 1x Starter virtual key from yourself.", plain(cfg.admin.tookKeySelf(1, "Starter", "virtual")))
-        assertTrue(plain(cfg.admin.takenKey(1, "Starter", "virtual")).endsWith("1x Starter virtual key was taken from you."))
-        assertTrue(plain(cfg.admin.takenKey(3, "Starter", "virtual")).endsWith("3x Starter virtual keys were taken from you."))
-        assertEquals("Gave 1x Starter virtual key to 1 online player.", plain(cfg.admin.gaveAll(1, "Starter", "virtual", isCrate = false, players = 1)))
-        assertEquals("Gave 2x Starter virtual crates to 4 online players.", plain(cfg.admin.gaveAll(2, "Starter", "virtual", isCrate = true, players = 4)))
-        assertEquals("Configuration reloaded: 1 crate, 1 animation.", cfg.commands.reload(1, 1))
-        assertEquals("Configuration reloaded: 3 crates, 2 animations.", cfg.commands.reload(3, 2))
+        assertEquals("Gave Notch 1x Starter virtual key.", plain(cfg.admin.gaveKey(filler, "Notch", 1, "Starter", "virtual")))
+        assertEquals("Gave Notch 5x Starter virtual keys.", plain(cfg.admin.gaveKey(filler, "Notch", 5, "Starter", "virtual")))
+        assertEquals("Gave Notch 1x Starter virtual key. (silent)", plain(cfg.admin.gaveKey(filler, "Notch", 1, "Starter", "virtual", silent = true)))
+        assertEquals("Gave yourself 1x Starter virtual key.", plain(cfg.admin.gaveKeySelf(filler, 1, "Starter", "virtual")))
+        assertEquals("Took 1x Starter virtual key from yourself.", plain(cfg.admin.tookKeySelf(filler, 1, "Starter", "virtual")))
+        assertTrue(plain(cfg.admin.takenKey(filler, 1, "Starter", "virtual")).endsWith("1x Starter virtual key was taken from you."))
+        assertTrue(plain(cfg.admin.takenKey(filler, 3, "Starter", "virtual")).endsWith("3x Starter virtual keys were taken from you."))
+        assertEquals("Gave 1x Starter virtual key to 1 online player.", plain(cfg.admin.gaveAll(filler, 1, "Starter", "virtual", isCrate = false, players = 1)))
+        assertEquals("Gave 2x Starter virtual crates to 4 online players.", plain(cfg.admin.gaveAll(filler, 2, "Starter", "virtual", isCrate = true, players = 4)))
+        assertEquals("Configuration reloaded: 1 crate, 1 animation.", cfg.commands.reload(filler, 1, 1))
+        assertEquals("Configuration reloaded: 3 crates, 2 animations.", cfg.commands.reload(filler, 3, 2))
     }
 
     @Test

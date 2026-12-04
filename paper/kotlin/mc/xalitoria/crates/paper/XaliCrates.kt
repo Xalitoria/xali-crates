@@ -1,5 +1,7 @@
 package mc.xalitoria.crates.paper
 
+import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.message.localeOf
 import com.xalitoria.util.bukkit.coroutineScope
 import com.xalitoria.util.bukkit.register
 import com.xalitoria.util.bukkit.runTask
@@ -64,6 +66,9 @@ class XaliCrates : JavaPlugin() {
 
     lateinit var messageConfig: YamlFile<MessageConfig>
         private set
+
+    /** Fills the `{name}`s of the language file's messages, writing numbers and times the way its language does. */
+    val filler: SafeFiller get() = SafeFiller(localeOf(config.data.language), messageConfig.data.words)
 
     lateinit var scope: CoroutineScope
         private set
@@ -316,7 +321,7 @@ class XaliCrates : JavaPlugin() {
         val settings = config.data.editor
         val cleanCrate = initialCrate?.lowercase()?.also { id ->
             if (id !in crates) {
-                sender fail messageConfig.data.commands.unknownCrate(initialCrate)
+                sender fail messageConfig.data.commands.unknownCrate(filler, initialCrate)
                 return
             }
         }
@@ -359,14 +364,14 @@ class XaliCrates : JavaPlugin() {
             runTask {
                 when (result) {
                     is EditorRelay.Started.Ok -> sendClickableLink(sender, result.link)
-                    is EditorRelay.Started.Failed -> sender send messageConfig.data.editor.webFailed(result.reason)
+                    is EditorRelay.Started.Failed -> sender send messageConfig.data.editor.webFailed(filler, result.reason)
                 }
             }
         }
     }
 
     private fun sendClickableLink(sender: CommandSender, url: String) {
-        val text = messageConfig.data.editor.webLink(url)
+        val text = messageConfig.data.editor.webLink(filler, url)
         val component = text.toComponent()
             .clickEvent(ClickEvent.openUrl(url))
             .hoverEvent(HoverEvent.showText("&aClick to open the XaliCrates web editor".toComponent()))

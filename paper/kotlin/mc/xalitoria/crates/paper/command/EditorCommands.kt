@@ -71,7 +71,7 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private fun openInGameEditor(player: Player, crateId: String) {
         val id = crateId.lowercase()
         if (id !in plugin.crates) {
-            player fail msg.commands.unknownCrate(crateId)
+            player fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
         plugin.editorGui.openCrateDetail(player, id)
@@ -80,7 +80,7 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private fun stopWebSessions(sender: CommandSender, shared: Boolean) {
         val owner = if (sender is Player && !sender.hasPermission(Permissions.ADMIN)) sender.name else null
         val stopped = plugin.stopWebSessions(owner, shared)
-        sender send if (stopped == 0) msg.editor.webStoppedNone else msg.editor.webStopped(stopped)
+        sender send if (stopped == 0) msg.editor.webStoppedNone else msg.editor.webStopped(plugin.filler, stopped)
     }
 
     private fun listPendingEdits(sender: CommandSender) {
@@ -119,7 +119,7 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun inspectPendingEdit(sender: CommandSender, id: Int) {
         val edit = plugin.pendingEdits.peek(id) ?: run {
-            sender fail msg.editor.pendingNotFound(id)
+            sender fail msg.editor.pendingNotFound(plugin.filler, id)
             return
         }
         val target = "${edit.kind.name.lowercase()}/${edit.name}"
@@ -141,7 +141,7 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun applyPendingEdit(sender: CommandSender, id: Int) {
         val edit = plugin.pendingEdits.take(id) ?: run {
-            sender fail msg.editor.pendingNotFound(id)
+            sender fail msg.editor.pendingNotFound(plugin.filler, id)
             return
         }
         val target = "${edit.kind.name.lowercase()}/${edit.name}"
@@ -150,14 +150,14 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             PendingEdits.Kind.ANIMATION -> edit.animation?.let { plugin.editorFiles.saveAnimation(edit.name, it) }
         }
         plugin.reload()
-        sender send msg.editor.pendingApplied(edit.id, target)
+        sender send msg.editor.pendingApplied(plugin.filler, edit.id, target)
     }
 
     private fun dropPendingEdit(sender: CommandSender, id: Int) {
         val edit = plugin.pendingEdits.take(id) ?: run {
-            sender fail msg.editor.pendingNotFound(id)
+            sender fail msg.editor.pendingNotFound(plugin.filler, id)
             return
         }
-        sender send msg.editor.pendingDropped(edit.id)
+        sender send msg.editor.pendingDropped(plugin.filler, edit.id)
     }
 }

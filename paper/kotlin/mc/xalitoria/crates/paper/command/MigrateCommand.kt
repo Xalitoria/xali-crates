@@ -64,13 +64,13 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
         val pluginsDir = plugin.dataPath.parent
         val source = if (options.path != null) Path.of(options.path) else pluginsDir.resolve("SpecializedCrates")
         if (!source.toFile().isDirectory) {
-            sender send msg.migrate.sourceMissing(source.toAbsolutePath().toString())
+            sender send msg.migrate.sourceMissing(plugin.filler, source.toAbsolutePath().toString())
             return
         }
         val menuDir = plugin.server.pluginManager.getPlugin("XaliMenu")?.dataPath?.resolve("menus")
             ?: pluginsDir.resolve("XaliMenu/menus")
 
-        sender send msg.migrate.started(source.toAbsolutePath().toString())
+        sender send msg.migrate.started(plugin.filler, source.toAbsolutePath().toString())
         plugin.scope.launch {
             try {
                 val report = SpecializedCratesMigrator.migrate(
@@ -87,7 +87,7 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                         plugin.scope.launch { runCatching { plugin.placed.loadAllFromDb() } }
                     }
                     val mode = if (options.dryRun) "dry-run" else "applied"
-                    sender send msg.migrate.finished(
+                    sender send msg.migrate.finished(plugin.filler,
                         mode,
                         report.cratesMigrated,
                         report.animationsMigrated,
@@ -96,7 +96,7 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                         report.playersMigrated,
                     )
                     if (report.warnings.isNotEmpty()) {
-                        sender send msg.migrate.warningCount(report.warnings.size)
+                        sender send msg.migrate.warningCount(plugin.filler, report.warnings.size)
                         report.warnings.take(10).forEach { w ->
                             plugin.logger.warning("[Migrate] $w")
                             sender warn w
@@ -106,12 +106,12 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                         }
                     }
                     if (!options.dryRun && report.menusGenerated > 0) {
-                        sender info msg.migrate.menusReloadHint(report.menusGenerated)
+                        sender info msg.migrate.menusReloadHint(plugin.filler, report.menusGenerated)
                     }
                 }
             } catch (e: Exception) {
                 plugin.logger.warning("SpecializedCrates migration failed: ${e.message}")
-                plugin.runTask { sender fail msg.migrate.failed(e.message ?: e::class.simpleName.orEmpty()) }
+                plugin.runTask { sender fail msg.migrate.failed(plugin.filler, e.message ?: e::class.simpleName.orEmpty()) }
             }
         }
     }

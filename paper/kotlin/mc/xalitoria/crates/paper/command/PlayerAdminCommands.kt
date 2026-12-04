@@ -176,7 +176,7 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         }
         val id = opts.crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            sender fail msg.commands.unknownCrate(opts.crateId)
+            sender fail msg.commands.unknownCrate(plugin.filler, opts.crateId)
             return
         }
         val crateDisplay = plugin.displayNameOf(id, crate)
@@ -188,12 +188,12 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         }
 
         val resolved = resolveOffline(targetArg) ?: run {
-            sender fail msg.commands.playerNotFound(targetArg)
+            sender fail msg.commands.playerNotFound(plugin.filler, targetArg)
             return
         }
         val online = Bukkit.getPlayer(resolved.first)
         if (!opts.virtual && online == null) {
-            sender fail msg.admin.offlineNeedsVirtual(resolved.second)
+            sender fail msg.admin.offlineNeedsVirtual(plugin.filler, resolved.second)
             return
         }
         applyOne(resolved.first, resolved.second, online, id, crateDisplay, opts, isGive, kindWord, sender)
@@ -224,8 +224,8 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                         else plugin.keys.giveVirtualKeys(p.uniqueId, crateId, opts.amount)
                         if (!opts.silent && !self && p.isOnline) {
                             p.runTask(plugin) {
-                                p send if (opts.isCrate) msg.admin.receivedCrate(opts.amount, crateDisplay, kindWord)
-                                else msg.admin.receivedKey(opts.amount, crateDisplay, kindWord)
+                                p send if (opts.isCrate) msg.admin.receivedCrate(plugin.filler, opts.amount, crateDisplay, kindWord)
+                                else msg.admin.receivedKey(plugin.filler, opts.amount, crateDisplay, kindWord)
                             }
                         }
                     } else {
@@ -236,8 +236,8 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                             affected++
                             if (!opts.silent && !self && p.isOnline) {
                                 p.runTask(plugin) {
-                                    p send if (opts.isCrate) msg.admin.takenCrate(taken, crateDisplay, kindWord)
-                                    else msg.admin.takenKey(taken, crateDisplay, kindWord)
+                                    p send if (opts.isCrate) msg.admin.takenCrate(plugin.filler, taken, crateDisplay, kindWord)
+                                    else msg.admin.takenKey(plugin.filler, taken, crateDisplay, kindWord)
                                 }
                             }
                         }
@@ -245,11 +245,11 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                 }
                 sender.runOwned(plugin) {
                     if (isGive) {
-                        sender send msg.admin.gaveAll(opts.amount, crateDisplay, kindWord, opts.isCrate, online.size, opts.silent)
+                        sender send msg.admin.gaveAll(plugin.filler, opts.amount, crateDisplay, kindWord, opts.isCrate, online.size, opts.silent)
                     } else if (totalTaken == 0) {
-                        sender fail msg.admin.nothingToTakeAll(crateDisplay, kindWord, opts.isCrate)
+                        sender fail msg.admin.nothingToTakeAll(plugin.filler, crateDisplay, kindWord, opts.isCrate)
                     } else {
-                        sender send msg.admin.tookAll(totalTaken, crateDisplay, kindWord, opts.isCrate, affected, opts.silent)
+                        sender send msg.admin.tookAll(plugin.filler, totalTaken, crateDisplay, kindWord, opts.isCrate, affected, opts.silent)
                     }
                 }
             }
@@ -263,12 +263,12 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                     if (opts.isCrate) plugin.keys.givePhysicalCrates(p, crateId, opts.amount)
                     else plugin.keys.givePhysicalKeys(p, crateId, opts.amount)
                     if (!opts.silent && !self) {
-                        p send if (opts.isCrate) msg.admin.receivedCrate(opts.amount, crateDisplay, kindWord)
-                        else msg.admin.receivedKey(opts.amount, crateDisplay, kindWord)
+                        p send if (opts.isCrate) msg.admin.receivedCrate(plugin.filler, opts.amount, crateDisplay, kindWord)
+                        else msg.admin.receivedKey(plugin.filler, opts.amount, crateDisplay, kindWord)
                     }
                 }
             }
-            sender send msg.admin.gaveAll(opts.amount, crateDisplay, kindWord, opts.isCrate, online.size, opts.silent)
+            sender send msg.admin.gaveAll(plugin.filler, opts.amount, crateDisplay, kindWord, opts.isCrate, online.size, opts.silent)
         } else {
             val remaining = AtomicInteger(online.size)
             val totalTaken = AtomicInteger(0)
@@ -286,15 +286,15 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                         totalTaken.addAndGet(taken)
                         affected.incrementAndGet()
                         if (!opts.silent && !self) {
-                            p send if (opts.isCrate) msg.admin.takenCrate(taken, crateDisplay, kindWord)
-                            else msg.admin.takenKey(taken, crateDisplay, kindWord)
+                            p send if (opts.isCrate) msg.admin.takenCrate(plugin.filler, taken, crateDisplay, kindWord)
+                            else msg.admin.takenKey(plugin.filler, taken, crateDisplay, kindWord)
                         }
                     }
                     if (remaining.decrementAndGet() == 0) {
                         sender.runOwned(plugin) {
                             val total = totalTaken.get()
-                            if (total == 0) sender fail msg.admin.nothingToTakeAll(crateDisplay, kindWord, opts.isCrate)
-                            else sender send msg.admin.tookAll(total, crateDisplay, kindWord, opts.isCrate, affected.get(), opts.silent)
+                            if (total == 0) sender fail msg.admin.nothingToTakeAll(plugin.filler, crateDisplay, kindWord, opts.isCrate)
+                            else sender send msg.admin.tookAll(plugin.filler, total, crateDisplay, kindWord, opts.isCrate, affected.get(), opts.silent)
                         }
                     }
                 }
@@ -362,37 +362,37 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         kindWord: String,
     ) {
         if (!isGive && actual <= 0) {
-            sender fail if (self) msg.admin.nothingToTakeSelf(crateDisplay, kindWord, opts.isCrate)
-            else msg.admin.nothingToTake(targetName, crateDisplay, kindWord, opts.isCrate)
+            sender fail if (self) msg.admin.nothingToTakeSelf(plugin.filler, crateDisplay, kindWord, opts.isCrate)
+            else msg.admin.nothingToTake(plugin.filler, targetName, crateDisplay, kindWord, opts.isCrate)
             return
         }
 
         if (self) {
             if (!opts.silent) {
                 sender send when {
-                    isGive && opts.isCrate -> msg.admin.gaveCrateSelf(actual, crateDisplay, kindWord)
-                    isGive -> msg.admin.gaveKeySelf(actual, crateDisplay, kindWord)
-                    opts.isCrate -> msg.admin.tookCrateSelf(actual, crateDisplay, kindWord)
-                    else -> msg.admin.tookKeySelf(actual, crateDisplay, kindWord)
+                    isGive && opts.isCrate -> msg.admin.gaveCrateSelf(plugin.filler, actual, crateDisplay, kindWord)
+                    isGive -> msg.admin.gaveKeySelf(plugin.filler, actual, crateDisplay, kindWord)
+                    opts.isCrate -> msg.admin.tookCrateSelf(plugin.filler, actual, crateDisplay, kindWord)
+                    else -> msg.admin.tookKeySelf(plugin.filler, actual, crateDisplay, kindWord)
                 }
             }
             return
         }
 
         sender send when {
-            isGive && opts.isCrate -> msg.admin.gaveCrate(targetName, actual, crateDisplay, kindWord, opts.silent)
-            isGive -> msg.admin.gaveKey(targetName, actual, crateDisplay, kindWord, opts.silent)
-            opts.isCrate -> msg.admin.tookCrate(targetName, actual, crateDisplay, kindWord, opts.silent)
-            else -> msg.admin.tookKey(targetName, actual, crateDisplay, kindWord, opts.silent)
+            isGive && opts.isCrate -> msg.admin.gaveCrate(plugin.filler, targetName, actual, crateDisplay, kindWord, opts.silent)
+            isGive -> msg.admin.gaveKey(plugin.filler, targetName, actual, crateDisplay, kindWord, opts.silent)
+            opts.isCrate -> msg.admin.tookCrate(plugin.filler, targetName, actual, crateDisplay, kindWord, opts.silent)
+            else -> msg.admin.tookKey(plugin.filler, targetName, actual, crateDisplay, kindWord, opts.silent)
         }
 
         if (!opts.silent && online != null && online.isOnline) {
             online.runTask(plugin) {
                 online send when {
-                    isGive && opts.isCrate -> msg.admin.receivedCrate(actual, crateDisplay, kindWord)
-                    isGive -> msg.admin.receivedKey(actual, crateDisplay, kindWord)
-                    opts.isCrate -> msg.admin.takenCrate(actual, crateDisplay, kindWord)
-                    else -> msg.admin.takenKey(actual, crateDisplay, kindWord)
+                    isGive && opts.isCrate -> msg.admin.receivedCrate(plugin.filler, actual, crateDisplay, kindWord)
+                    isGive -> msg.admin.receivedKey(plugin.filler, actual, crateDisplay, kindWord)
+                    opts.isCrate -> msg.admin.takenCrate(plugin.filler, actual, crateDisplay, kindWord)
+                    else -> msg.admin.takenKey(plugin.filler, actual, crateDisplay, kindWord)
                 }
             }
         }

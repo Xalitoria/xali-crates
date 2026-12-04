@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper
 
+import com.xalitoria.util.message.SafeFiller
 import mc.xalitoria.crates.paper.data.config.ConfigFiles
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -8,6 +9,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ConfigFilesTest {
+    private val filler = SafeFiller(java.util.Locale.US)
+
 
     @Test
     fun firstStartWritesConfigAndLanguageFile(@TempDir dir: Path) {
@@ -29,6 +32,6 @@ class ConfigFilesTest {
         val reloaded = ConfigFiles.messages(dir, "en-us")
 
         assertTrue("VAULTS" in Files.readString(file))
-        assertTrue("VAULTS" in reloaded.data.commands.help("xalicrates", false), "edited prefix was not read back")
+        assertTrue("VAULTS" in reloaded.data.commands.help(filler, "xalicrates", false), "edited prefix was not read back")
     }
 }

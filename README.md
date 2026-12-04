@@ -105,6 +105,19 @@ Every command puts its verb first and reads from left to right (`give <player> <
 - `plugins/XaliCrates/crates/<id>.yml` — one typed YAML file per crate or multi-crate.
 - `plugins/XaliCrates/animations/<id>.yml` — custom stage-based inventory animations (9-column grids per stage).
 
+### Messages
+
+A message names its values: `There is no crate called {crate}.` The comment above a message in the language file lists the names it takes,
+and a translation can use them in any order, more than once, or not at all. `{amount|number}` writes a number in the language's digits,
+`{time|duration}` a length of time in the words of `words`, and `{amount|plural:key,keys}` picks a form, see "Filling a message" in the
+[util README](../util/README.md). Names and text that players typed cannot add formatting or click actions of their own; the names of
+crates, keys and rewards keep their colors.
+
+> [!IMPORTANT]
+> Up to 0.7 messages were filled by position (`{0}`, `{1}`), and `gave-all`, `took-all` and the `nothing-to-take` texts covered keys and
+> crates alike; each now has a `-keys` and a `-crates` text (`gave-all-keys`, `nothing-to-take-self-crates`). A `{0}` now shows as written
+> and the old keys are ignored. Edit the language file, or rename it and reload to get a fresh one.
+
 ## XaliMenu integration
 
 XaliCrates keeps its menus in its own folder, `plugins/XaliCrates/menus/`, and has XaliMenu read it as the [namespace](../menu/README.md#namespaces) `xalicrates`: `crates.conf`, `multi.conf`, `preview.conf`, `keys.conf` and `history.conf` are the menus `xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys` and `xalicrates:history` (the namespace says whose they are, so no name repeats it). A menu is written only when its file is missing (`menus.write-defaults`): **a file that is there is yours and is never changed**, so edit it and run `/xmenu reload`. An update of the plugin therefore does not change a menu you already have; `/xalicrates menus reset [menu]` puts the shipped version back, keeping your file beside it as `<name>.conf.bak` (one backup per menu, replaced by the next reset or by a save in the web editor), and has XaliMenu read it. XaliMenu's web editor (0.10.0 or newer) edits and saves them too, keeping the comment at the head of each file. This needs XaliMenu 0.8.0 or newer.
@@ -184,6 +197,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/CrateToggleTest.kt` | A crate saved with `enabled: false` (what `admin disable` writes) loads back disabled and is switched on again by saving it enabled. |
 | `crates/paper/test/DefaultMenusTest.kt` | The `/crates` menu declares no `args` and uses no `{multi}`, the multi-crate menu declares `args = ["multi"]`, and the preview menu takes the crate. |
 | `crates/paper/test/ConfigFilesTest.kt` | `config.yml` and `language/en-us.yml` are written on the first start and an edited language file is read back. |
+| `crates/paper/test/Messages.kt` | The language file: values filled by name, plurals and durations, player text made harmless. |
 | `crates/paper/test/CratesDatabaseTest.kt` | Guarded virtual key/crate updates, concurrent consumption, transfers, cooldowns, history pruning. |
 | `crates/paper/test/SpecializedCratesMigratorTest.kt` | Full migration of crates, multi-crates, animations, menus, and flatfile data. |
 | `crates/paper/test/HologramTest.kt` | Provider choice (`AUTO` order, PacketEvents over ProtocolLib, fallback), tick period, host-safe names, the plugin's own colors per line, text-display metadata, and the packet hologram's viewers (range, edge margin, offline and forgotten players, text updates, removal). |

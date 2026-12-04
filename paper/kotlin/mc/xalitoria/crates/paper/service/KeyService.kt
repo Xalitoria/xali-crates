@@ -197,7 +197,7 @@ class KeyService(private val plugin: XaliCrates) {
     fun claimKey(player: Player, crateId: String, amount: Int, claimAll: Boolean = false, after: Runnable? = null) {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            player fail plugin.messageConfig.data.commands.unknownCrate(crateId)
+            player fail plugin.messageConfig.data.commands.unknownCrate(plugin.filler, crateId)
             after?.run()
             return
         }
@@ -209,10 +209,10 @@ class KeyService(private val plugin: XaliCrates) {
             player.runTask(plugin) {
                 val display = plugin.displayNameOf(id, crate)
                 if (taken <= 0) {
-                    player send if (claimAll) msg.keys.noneToClaimCrate(display) else msg.keys.notEnough(want, display)
+                    player send if (claimAll) msg.keys.noneToClaimCrate(plugin.filler, display) else msg.keys.notEnough(plugin.filler, want, display)
                 } else {
                     givePhysicalKeys(player, id, taken)
-                    player send msg.keys.claimed(taken, display)
+                    player send msg.keys.claimed(plugin.filler, taken, display)
                 }
                 after?.run()
             }
@@ -244,7 +244,7 @@ class KeyService(private val plugin: XaliCrates) {
                     for ([id, taken] in claimed) {
                         val display = plugin.crates[id]?.let { plugin.displayNameOf(id, it) } ?: id
                         givePhysicalKeys(player, id, taken)
-                        player send msg.keys.claimed(taken, display)
+                        player send msg.keys.claimed(plugin.filler, taken, display)
                     }
                 }
                 after?.run()
@@ -262,7 +262,7 @@ class KeyService(private val plugin: XaliCrates) {
         }
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            player fail msg.commands.unknownCrate(crateId)
+            player fail msg.commands.unknownCrate(plugin.filler, crateId)
             after?.run()
             return
         }
@@ -278,7 +278,7 @@ class KeyService(private val plugin: XaliCrates) {
             removed += take
         }
         if (removed == 0) {
-            player send msg.keys.noneToDeposit(plugin.displayNameOf(id, crate))
+            player send msg.keys.noneToDeposit(plugin.filler, plugin.displayNameOf(id, crate))
             after?.run()
             return
         }
@@ -287,7 +287,7 @@ class KeyService(private val plugin: XaliCrates) {
             VirtualBalanceRepository.giveKeys(player.uniqueId, id, deposited)
             refresh(player.uniqueId)
             player.runTask(plugin) {
-                player send msg.keys.deposited(deposited, plugin.displayNameOf(id, crate))
+                player send msg.keys.deposited(plugin.filler, deposited, plugin.displayNameOf(id, crate))
                 after?.run()
             }
         }
@@ -323,7 +323,7 @@ class KeyService(private val plugin: XaliCrates) {
             player.runTask(plugin) {
                 for ([id, count] in removedByCrate.toSortedMap()) {
                     val display = plugin.crates[id]?.let { plugin.displayNameOf(id, it) } ?: id
-                    player send msg.keys.deposited(count, display)
+                    player send msg.keys.deposited(plugin.filler, count, display)
                 }
                 after?.run()
             }

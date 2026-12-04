@@ -140,15 +140,15 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         for ([id, crate] in plugin.crates.toSortedMap()) {
             val state = if (crate.enabled) "&aenabled" else "&cdisabled"
             val placed = plugin.placed.countOf(id)
-            sender send if (crate.isMultiCrate) msg.admin.listMultiEntry(id, state, placed)
-            else msg.admin.listEntry(id, state, crate.rewards.size, placed)
+            sender send if (crate.isMultiCrate) msg.admin.listMultiEntry(plugin.filler, id, state, placed)
+            else msg.admin.listEntry(plugin.filler, id, state, crate.rewards.size, placed)
         }
     }
 
     private fun crateInfo(sender: CommandSender, crateId: String) {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            sender fail msg.commands.unknownCrate(crateId)
+            sender fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
         val costText = if (crate.cost.amount <= 0.0) "none" else crate.cost.amount.toString()
@@ -165,12 +165,12 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         val id = crateId.lowercase()
         val crate = plugin.crates[id]
         if (crate == null) {
-            sender fail msg.commands.unknownCrate(id)
+            sender fail msg.commands.unknownCrate(plugin.filler, id)
             return
         }
         val display = plugin.displayNameOf(id, crate)
         if (crate.enabled == enabled) {
-            sender send msg.admin.crateAlready(display, if (enabled) "&aenabled" else "&cdisabled")
+            sender send msg.admin.crateAlready(plugin.filler, display, if (enabled) "&aenabled" else "&cdisabled")
             return
         }
         val updated = crate.copy(enabled = enabled)
@@ -178,10 +178,10 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         try {
             CrateRegistry.saveCrate(plugin.dataPath.resolve("crates"), id, updated)
         } catch (e: Exception) {
-            sender fail msg.admin.crateNotSaved(id, e.message ?: e::class.simpleName.orEmpty())
+            sender fail msg.admin.crateNotSaved(plugin.filler, id, e.message ?: e::class.simpleName.orEmpty())
         }
         plugin.logger.info("${sender.name} ${if (enabled) "enabled" else "disabled"} crate $id")
-        sender send if (enabled) msg.admin.crateEnabled(display) else msg.admin.crateDisabled(display)
+        sender send if (enabled) msg.admin.crateEnabled(plugin.filler, display) else msg.admin.crateDisabled(plugin.filler, display)
     }
 
     private fun handleOpen(sender: CommandSender, crateId: String, rawOptions: String) {
@@ -194,7 +194,7 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         }
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            sender fail msg.commands.unknownCrate(crateId)
+            sender fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
         if (!crate.enabled) {
@@ -219,12 +219,12 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             for (p in targets) {
                 p.runTask(plugin) { plugin.openService.open(p, id, null, force = opts.force, virtual = true, silent = opts.silent) }
             }
-            sender send msg.admin.openedAll(crateDisplay, targets.size, opts.silent)
+            sender send msg.admin.openedAll(plugin.filler, crateDisplay, targets.size, opts.silent)
             return
         }
 
         val target = Bukkit.getPlayerExact(opts.target) ?: run {
-            sender fail msg.commands.playerNotFound(opts.target)
+            sender fail msg.commands.playerNotFound(plugin.filler, opts.target)
             return
         }
         val self = isSelf(sender, target.uniqueId)
@@ -232,8 +232,8 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             val opened = plugin.openService.open(target, id, null, force = opts.force, virtual = true, silent = opts.silent)
             if (!self) {
                 sender.runOwned(plugin) {
-                    if (opened) sender send msg.admin.openedFor(crateDisplay, target.name, opts.silent)
-                    else sender fail msg.admin.openFailed(crateDisplay, target.name)
+                    if (opened) sender send msg.admin.openedFor(plugin.filler, crateDisplay, target.name, opts.silent)
+                    else sender fail msg.admin.openFailed(plugin.filler, crateDisplay, target.name)
                 }
             }
         }
@@ -242,7 +242,7 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private fun setCrateHere(player: Player, crateId: String) {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            player fail msg.commands.unknownCrate(crateId)
+            player fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
         val block = player.getTargetBlockExact(6) ?: run {
@@ -250,22 +250,22 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             return
         }
         plugin.placed.place(block.location, id, setBlock = false)
-        player send msg.crate.placedSuccess(plugin.displayNameOf(id, crate), "${block.x}, ${block.y}, ${block.z}")
+        player send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(id, crate), "${block.x}, ${block.y}, ${block.z}")
     }
 
     private fun spawnCrateAt(sender: CommandSender, crateId: String, worldName: String, x: Int, y: Int, z: Int) {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
-            sender fail msg.commands.unknownCrate(crateId)
+            sender fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
         val world = Bukkit.getWorld(worldName) ?: run {
-            sender fail msg.commands.unknownWorld(worldName)
+            sender fail msg.commands.unknownWorld(plugin.filler, worldName)
             return
         }
         val loc = Location(world, x.toDouble(), y.toDouble(), z.toDouble())
         plugin.placed.place(loc, id, setBlock = true)
-        sender send msg.crate.placedSuccess(plugin.displayNameOf(id, crate), "$worldName $x, $y, $z")
+        sender send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(id, crate), "$worldName $x, $y, $z")
     }
 
     private fun deleteTargetCrate(player: Player) {
@@ -278,17 +278,17 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             return
         }
         val display = plugin.crates[removed.crateId]?.let { plugin.displayNameOf(removed.crateId, it) } ?: removed.crateId
-        player send msg.crate.removedSuccess(display)
+        player send msg.crate.removedSuccess(plugin.filler, display)
     }
 
     private fun deleteAllPlaced(sender: CommandSender, crateId: String) {
         val id = crateId.lowercase()
         val count = plugin.placed.removeAllOf(id, clearBlock = false)
         if (count == 0 && id !in plugin.crates) {
-            sender fail msg.commands.unknownCrate(crateId)
+            sender fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
         val display = plugin.crates[id]?.let { plugin.displayNameOf(id, it) } ?: id
-        sender send msg.admin.deletedAll(count, display)
+        sender send msg.admin.deletedAll(plugin.filler, count, display)
     }
 }
