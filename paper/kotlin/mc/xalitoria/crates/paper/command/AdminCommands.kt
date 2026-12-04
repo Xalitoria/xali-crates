@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper.command
 
+import com.xalitoria.util.message.verbatim
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.xalitoria.util.bukkit.runOwned
@@ -59,7 +60,7 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         for ([source, list] in problems) {
             for (p in list) {
                 val color = if (p.severity == ConfigProblem.Severity.ERROR) "&cERROR" else "&eWARN"
-                sender send "$color &f$source &7(${p.path}): &r${p.message}"
+                sender send "$color &f${source.toString().verbatim()} &7(${p.path.verbatim()}): &r${p.message.verbatim()}"
             }
         }
     }

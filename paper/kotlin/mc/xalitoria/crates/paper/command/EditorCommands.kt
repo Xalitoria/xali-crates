@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper.command
 
+import com.xalitoria.util.message.verbatim
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
@@ -123,19 +124,19 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             return
         }
         val target = "${edit.kind.name.lowercase()}/${edit.name}"
-        sender send "{#a0a>}&lXALI{#fff<}&f&lCRATES &7> &dPending Edit #${edit.id} &7($target)"
-        sender send "&7From: &f${edit.from} &8| &7IP: &f${edit.clientIp ?: "unknown"} &8| &7Reason: &e${edit.reason}"
+        sender send "{#a0a>}&lXALI{#fff<}&f&lCRATES &7> &dPending Edit #${edit.id} &7(${target.verbatim()})"
+        sender send "&7From: &f${edit.from.verbatim()} &8| &7IP: &f${(edit.clientIp ?: "unknown").verbatim()} &8| &7Reason: &e${edit.reason.verbatim()}"
         if (edit.privileged.isEmpty()) {
             sender send "&aNo console commands in this edit."
         } else {
             sender send "&cPrivileged console commands (${edit.privileged.size}):"
             for (cmd in edit.privileged) {
-                sender send "  &c- &f$cmd"
+                sender send "  &c- &f${cmd.verbatim()}"
             }
         }
         if (edit.problems.isNotEmpty()) {
             sender send "&eWarnings (${edit.problems.size}):"
-            for (p in edit.problems.take(10)) sender send "  &e- &7$p"
+            for (p in edit.problems.take(10)) sender send "  &e- &7${p.toString().verbatim()}"
         }
     }
 
