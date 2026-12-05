@@ -149,9 +149,17 @@ object VirtualBalanceRepository {
     suspend fun giveKeys(player: UUID, crateId: String, amount: Int): Int {
         require(amount >= 1) { "amount must be >= 1" }
         return dbTransaction {
+            val id = player.toKotlinUuid()
             ensure(player, crateId)
-            VirtualBalanceTable.update({ (VirtualBalanceTable.player eq player.toKotlinUuid()) and (VirtualBalanceTable.crateId eq crateId) }) {
+            val updated = VirtualBalanceTable.update({
+                (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) and (VirtualBalanceTable.keys lessEq Int.MAX_VALUE - amount)
+            }) {
                 it[keys] = keys + amount
+            }
+            if (updated == 0) {
+                VirtualBalanceTable.update({ (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) }) {
+                    it[keys] = Int.MAX_VALUE
+                }
             }
             read(player, crateId)!!.keys
         }
@@ -206,10 +214,21 @@ object VirtualBalanceRepository {
                 it[keys] = keys - amount
             }
             if (deducted == 0) return@dbTransaction false
-            VirtualBalanceTable.update({
-                (VirtualBalanceTable.player eq to.toKotlinUuid()) and (VirtualBalanceTable.crateId eq crateId)
+            val credited = VirtualBalanceTable.update({
+                (VirtualBalanceTable.player eq to.toKotlinUuid()) and
+                    (VirtualBalanceTable.crateId eq crateId) and
+                    (VirtualBalanceTable.keys lessEq Int.MAX_VALUE - amount)
             }) {
                 it[keys] = keys + amount
+            }
+            if (credited == 0) {
+                // Recipient would overflow Int.MAX_VALUE; roll back deduction in the same transaction.
+                VirtualBalanceTable.update({
+                    (VirtualBalanceTable.player eq from.toKotlinUuid()) and (VirtualBalanceTable.crateId eq crateId)
+                }) {
+                    it[keys] = keys + amount
+                }
+                return@dbTransaction false
             }
             true
         }
@@ -218,9 +237,17 @@ object VirtualBalanceRepository {
     suspend fun giveCrates(player: UUID, crateId: String, amount: Int): Int {
         require(amount >= 1) { "amount must be >= 1" }
         return dbTransaction {
+            val id = player.toKotlinUuid()
             ensure(player, crateId)
-            VirtualBalanceTable.update({ (VirtualBalanceTable.player eq player.toKotlinUuid()) and (VirtualBalanceTable.crateId eq crateId) }) {
+            val updated = VirtualBalanceTable.update({
+                (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) and (VirtualBalanceTable.crates lessEq Int.MAX_VALUE - amount)
+            }) {
                 it[crates] = crates + amount
+            }
+            if (updated == 0) {
+                VirtualBalanceTable.update({ (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) }) {
+                    it[crates] = Int.MAX_VALUE
+                }
             }
             read(player, crateId)!!.crates
         }

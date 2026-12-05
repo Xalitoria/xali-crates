@@ -74,6 +74,23 @@ class CratesDatabaseTest {
     }
 
     @Test
+    fun virtualBalancesPreventIntOverflowOnGiveAndTransfer() = runBlocking<Unit> {
+        val alice = UUID.randomUUID()
+        val bob = UUID.randomUUID()
+
+        assertEquals(Int.MAX_VALUE - 5, VirtualBalanceRepository.giveKeys(bob, "starter", Int.MAX_VALUE - 5))
+        assertEquals(Int.MAX_VALUE, VirtualBalanceRepository.giveKeys(bob, "starter", 100))
+        assertEquals(Int.MAX_VALUE, VirtualBalanceRepository.giveCrates(bob, "starter", Int.MAX_VALUE))
+        assertEquals(Int.MAX_VALUE, VirtualBalanceRepository.giveCrates(bob, "starter", 50))
+
+        // Transferring to a recipient at Int.MAX_VALUE must fail cleanly and leave sender's balance intact.
+        VirtualBalanceRepository.giveKeys(alice, "starter", 10)
+        assertFalse(VirtualBalanceRepository.transferKeys(alice, bob, "starter", 5))
+        assertEquals(10, VirtualBalanceRepository.get(alice, "starter").keys)
+        assertEquals(Int.MAX_VALUE, VirtualBalanceRepository.get(bob, "starter").keys)
+    }
+
+    @Test
     fun cooldownsAndHistoryPruning() = runBlocking<Unit> {
         val player = UUID.randomUUID()
         val future = System.currentTimeMillis() + 60_000L

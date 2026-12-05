@@ -381,16 +381,21 @@ class MenuHook(private val plugin: XaliCrates) {
         override fun item(id: String): ItemStack? {
             val parts = id.split('/')
             return when {
+                // Build display-only stacks WITHOUT live crate/key PDC tags so an escaped menu icon can never act as a real key or crate.
                 parts.size == 2 && parts[0] == "crate" -> {
                     val crateId = parts[1].lowercase()
                     val crate = plugin.crates[crateId] ?: return null
-                    plugin.items.buildCrateItem(crateId, 1)?.also { stack ->
+                    plugin.items.build(crate.crateItem, amountOverride = 1).also { stack ->
                         if (crate.crateItem.name == null) {
                             stack.editMeta { it.customName(plugin.displayNameOf(crateId, crate).toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
                         }
                     }
                 }
-                parts.size == 2 && parts[0] == "key" -> plugin.items.buildKeyItem(parts[1].lowercase(), 1)
+                parts.size == 2 && parts[0] == "key" -> {
+                    val crateId = parts[1].lowercase()
+                    val crate = plugin.crates[crateId] ?: return null
+                    plugin.items.build(crate.key.item, amountOverride = 1)
+                }
                 parts.size == 3 && parts[0] == "reward" -> plugin.items.buildRewardPreviewItem(parts[1].lowercase(), parts[2])
                 else -> null
             }

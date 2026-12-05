@@ -32,6 +32,7 @@ import org.bukkit.potion.PotionEffect
 import org.bukkit.util.Vector
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
@@ -140,8 +141,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         private val onComplete: (List<NamedReward>) -> Unit,
     ) {
         var onCleanup: () -> Unit = {}
-        @Volatile protected var finished = false
-        @Volatile protected var awarded = false
+        private val finishedFlag = AtomicBoolean(false)
+        private val awardedFlag = AtomicBoolean(false)
+        protected val finished: Boolean get() = finishedFlag.get()
+        protected fun markFinished(): Boolean = finishedFlag.compareAndSet(false, true)
         @Volatile var revision = 0
             protected set
         protected var inventory: Inventory? = null
@@ -178,8 +181,7 @@ class AnimationManager(private val plugin: XaliCrates) {
         }
 
         open fun finishImmediately(closeInv: Boolean) {
-            if (finished) return
-            finished = true
+            if (!markFinished()) return
             if (won.isEmpty()) {
                 RewardRoller.roll(crate)?.let { won.add(it) }
             }
@@ -226,8 +228,7 @@ class AnimationManager(private val plugin: XaliCrates) {
         }
 
         protected fun deliverOnce() {
-            if (awarded) return
-            awarded = true
+            if (!awardedFlag.compareAndSet(false, true)) return
             val total = won + RewardRoller.guaranteed(crate)
             onComplete(total)
         }
@@ -309,8 +310,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                         Bukkit.getEntity(id)?.remove()
                     }
                     val finishAction = {
-                        if (!finished) {
-                            finished = true
+                        if (markFinished()) {
                             deliverOnce()
                             onCleanup()
                         }
@@ -388,7 +388,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                 currentDelay++
             }
             if (currentDelay >= cfg.finalTickLength.coerceAtLeast(2)) {
-                finished = true
+                if (!markFinished()) return
                 currentShown?.let { won.add(it) }
                 deliverOnce()
                 scheduleAutoClose(40L)
@@ -443,7 +443,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                 currentDelay++
             }
             if (currentDelay >= cfg.finalTickLength.coerceAtLeast(2)) {
-                finished = true
+                if (!markFinished()) return
                 reel.getOrNull(4)?.let { won.add(it) }
                 deliverOnce()
                 scheduleAutoClose(cfg.closeDelayTicks.toLong().coerceAtLeast(20L))
@@ -476,7 +476,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                 inv.setItem(slot, rewardStack(r))
             }
             val opened = openInventoryChecked(inv)
-            finished = true
+            if (!markFinished()) return
             deliverOnce()
             if (opened) scheduleAutoClose(60L) else onCleanup()
         }
@@ -514,7 +514,7 @@ class AnimationManager(private val plugin: XaliCrates) {
             val inv = inventory ?: return
             val keep = cfg.rewardAmount.coerceIn(1, inv.size)
             if (openSlots.size <= keep) {
-                finished = true
+                if (!markFinished()) return
                 for (slot in openSlots) slotRewards[slot]?.let { won.add(it) }
                 deliverOnce()
                 scheduleAutoClose(40L)
@@ -613,7 +613,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                 inv.setItem(slot, rewardStack(reward))
                 plugin.effects.playSound(player, player.location, cfg.uncoverSound)
                 if (revealedSlots.size >= pickedSlots.size) {
-                    finished = true
+                    if (!markFinished()) return
                     won.addAll(pickedSlots.values)
                     deliverOnce()
                     scheduleAutoClose(60L)
@@ -649,6 +649,7 @@ class AnimationManager(private val plugin: XaliCrates) {
         private val shownAtSlot = HashMap<Int, NamedReward>()
         private val selectedSlots = LinkedHashMap<Int, NamedReward>()
         private val revealedSelected = HashSet<Int>()
+        private val revealedRewardSlots = HashSet<Int>()
         private val revealedPool = mutableListOf<NamedReward>()
         private var srCursor = 0
         private var temporarilyClosed = false
@@ -860,7 +861,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                     }
                 }
                 token.equals(sym.revealReward, ignoreCase = true) -> {
-                    if (slot in shownAtSlot) return
+                    if (slot in shownAtSlot || !revealedRewardSlots.add(slot)) return
                     val reward = RewardRoller.roll(crate, revealedPool.toList()) ?: return
                     revealedPool.add(reward)
                     shownAtSlot[slot] = reward
@@ -883,8 +884,7 @@ class AnimationManager(private val plugin: XaliCrates) {
         }
 
         private fun finishStageAnimation() {
-            if (finished) return
-            finished = true
+            if (!markFinished()) return
             collectStageRewards()
             anim.sounds.end?.let { plugin.effects.playSound(player, player.location, it) }
             for (p in anim.endEffects.particles) {

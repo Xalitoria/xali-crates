@@ -43,6 +43,31 @@ class LuckyChestService(private val plugin: XaliCrates) {
         return synchronized(playerPlacedBlocks) { playerPlacedBlocks.remove(pos) }
     }
 
+    /** Tracks piston-shifted blocks as player-placed so piston + Silk Touch cannot farm lucky chests. */
+    fun handlePistonMove(blocks: List<Block>, direction: org.bukkit.block.BlockFace) {
+        if (blocks.isEmpty() || plugin.config.data.luckyChest.allowPlacedBlocks) return
+        synchronized(playerPlacedBlocks) {
+            val movedTargets = ArrayList<BlockPos>(blocks.size)
+            for (block in blocks) {
+                val oldPos = BlockPos(block.world.name, block.x, block.y, block.z)
+                playerPlacedBlocks.remove(oldPos)
+                val dest = block.getRelative(direction)
+                movedTargets.add(BlockPos(dest.world.name, dest.x, dest.y, dest.z))
+            }
+            for (pos in movedTargets) {
+                playerPlacedBlocks.remove(pos)
+                playerPlacedBlocks.add(pos)
+            }
+            while (playerPlacedBlocks.size > MAX_PLACED_BLOCKS) {
+                val iter = playerPlacedBlocks.iterator()
+                if (iter.hasNext()) {
+                    iter.next()
+                    iter.remove()
+                }
+            }
+        }
+    }
+
     fun isEnabledFor(player: UUID): Boolean = player !in disabledPlayers
 
     fun togglePlayer(player: Player): Boolean = setPlayer(player, !isEnabledFor(player.uniqueId))

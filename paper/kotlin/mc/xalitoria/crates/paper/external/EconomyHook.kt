@@ -24,8 +24,8 @@ class EconomyHook private constructor(
     val available: Boolean get() = unlocked != null || legacy != null
 
     fun has(player: Player, amount: Double, currency: String = ""): Boolean {
-        if (amount <= 0.0) return true
         if (!amount.isFinite()) return false
+        if (amount <= 0.0) return true
         unlocked?.let { eco ->
             val world = player.world.name
             val value = BigDecimal.valueOf(amount)
@@ -40,8 +40,8 @@ class EconomyHook private constructor(
     }
 
     fun withdraw(player: Player, amount: Double, currency: String = ""): Boolean {
-        if (amount <= 0.0) return true
         if (!amount.isFinite()) return false
+        if (amount <= 0.0) return true
         unlocked?.let { eco ->
             val world = player.world.name
             val value = BigDecimal.valueOf(amount)
@@ -57,8 +57,8 @@ class EconomyHook private constructor(
     }
 
     fun deposit(player: Player, amount: Double, currency: String = ""): Boolean {
-        if (amount <= 0.0) return true
         if (!amount.isFinite()) return false
+        if (amount <= 0.0) return true
         unlocked?.let { eco ->
             val world = player.world.name
             val value = BigDecimal.valueOf(amount)
@@ -74,6 +74,7 @@ class EconomyHook private constructor(
     }
 
     fun format(amount: Double, currency: String = ""): String {
+        if (!amount.isFinite()) return "0"
         unlocked?.let { eco ->
             val value = BigDecimal.valueOf(amount)
             return if (currency.isNotBlank() && eco.hasMultiCurrencySupport()) {

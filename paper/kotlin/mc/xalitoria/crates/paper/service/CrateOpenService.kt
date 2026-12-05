@@ -345,7 +345,13 @@ class CrateOpenService(private val plugin: XaliCrates) {
             } catch (e: Throwable) {
                 openingInFlight.remove(playerId)
                 onAbortClaim()
-                if (useEco) eco?.deposit(player, cost, crate.cost.currency)
+                if (useEco) runCatching { eco?.deposit(player, cost, crate.cost.currency) }
+                if (keyOk && takeVirtualKey && !crateOk) {
+                    plugin.scope.launch(NonCancellable) {
+                        runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, 1) }
+                        runCatching { plugin.keys.load(playerId) }
+                    }
+                }
                 plugin.logger.warning("Failed to consume virtual crate balance for ${player.name}: ${e.message}")
                 return@launch
             }
@@ -411,6 +417,37 @@ class CrateOpenService(private val plugin: XaliCrates) {
         return true
     }
 
+    private fun refundPhysicalOnRetire(player: Player, crateId: String, crate: CrateConfig, count: Int) {
+        if (count <= 0) return
+        val redeem = plugin.redeemHook
+        if (redeem != null && plugin.config.data.redeem.enabled) {
+            val template = plugin.items.buildKeyItem(crateId, 1)
+            if (template != null) {
+                val stacks = mutableListOf<org.bukkit.inventory.ItemStack>()
+                var rem = count
+                val max = template.maxStackSize.coerceAtLeast(1)
+                while (rem > 0) {
+                    val part = minOf(rem, max)
+                    stacks.add(template.clone().also { it.amount = part })
+                    rem -= part
+                }
+                redeem.storeOverflow(
+                    player = player.uniqueId,
+                    crateId = crateId,
+                    crateName = plugin.displayNameOf(crateId, crate),
+                    rewardName = crate.key.item.name ?: "$crateId Key",
+                    items = stacks,
+                    icon = stacks.first(),
+                )
+                return
+            }
+        }
+        // Fallback when XaliRedeem is unavailable: keep keys safe in virtual balance rather than losing them.
+        plugin.scope.launch(NonCancellable) {
+            runCatching { VirtualBalanceRepository.giveKeys(player.uniqueId, crateId, count) }
+        }
+    }
+
     private fun openBatch(
         player: Player,
         crateId: String,
@@ -441,6 +478,15 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val consumeVirtualCrates = virtual && plugin.config.data.virtual.requireVirtualCrateAndKey
         var want = minOf(maxBatch, physicalAvail + virtualAvail)
         if (consumeVirtualCrates) want = minOf(want, cachedBal.crates)
+        val neededSlots = crate.opening.requiredSlots
+        if (effectiveFullInventoryPolicy(crate) == FullInventoryPolicy.DENY && neededSlots > 0) {
+            want = minOf(want, freeSlots(player) / neededSlots)
+            if (want <= 0) {
+                player send msg.crate.inventoryFull(plugin.filler, neededSlots)
+                pushBack(player, placed != null)
+                return false
+            }
+        }
         if (want <= 0) {
             if (consumeVirtualCrates && cachedBal.crates <= 0) player send msg.crate.missingVirtualCrate(plugin.filler, crateDisplay)
             else player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
@@ -506,8 +552,15 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 }
             } catch (e: Throwable) {
                 openingInFlight.remove(playerId)
-                if (physTaken > 0) runCatching {
-                    plugin.scope.launch(NonCancellable) { VirtualBalanceRepository.giveKeys(playerId, crateId, physTaken) }
+                val refundVirt = virtTaken + if (plugin.config.data.virtual.allowKeyDeposit) physTaken else 0
+                if (refundVirt > 0) runCatching {
+                    plugin.scope.launch(NonCancellable) {
+                        runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, refundVirt) }
+                        runCatching { plugin.keys.load(playerId) }
+                    }
+                }
+                if (physTaken > 0 && !plugin.config.data.virtual.allowKeyDeposit) {
+                    refundPhysicalOnRetire(player, crateId, crate, physTaken)
                 }
                 plugin.logger.warning("Failed to consume batch crate balance for ${player.name}: ${e.message}")
                 return@launch
@@ -518,12 +571,17 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
             val refundOnRetire: () -> Unit = {
                 openingInFlight.remove(playerId)
-                val refundKeys = physTaken + virtTaken
-                if (refundKeys > 0 || cratesTaken > 0) {
+                val depositAllowed = plugin.config.data.virtual.allowKeyDeposit
+                val refundVirtKeys = virtTaken + if (depositAllowed) physTaken else 0
+                if (refundVirtKeys > 0 || cratesTaken > 0) {
                     plugin.scope.launch(NonCancellable) {
-                        if (refundKeys > 0) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, refundKeys) }
+                        if (refundVirtKeys > 0) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, refundVirtKeys) }
                         if (cratesTaken > 0) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken) }
+                        runCatching { plugin.keys.load(playerId) }
                     }
+                }
+                if (physTaken > 0 && !depositAllowed) {
+                    refundPhysicalOnRetire(player, crateId, crate, physTaken)
                 }
             }
 

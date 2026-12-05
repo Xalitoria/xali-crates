@@ -147,17 +147,25 @@ class KeyService(private val plugin: XaliCrates) {
 
     /** Gives physical keys to [player], respecting `keys.virtual-on-full-inventory` and XaliRedeem overflow. */
     fun givePhysicalKeys(player: Player, crateId: String, amount: Int): Boolean {
+        if (amount <= 0) return false
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return false
         val template = plugin.items.buildKeyItem(id, 1) ?: return false
         val maxStack = template.maxStackSize.coerceAtLeast(1)
         val overflow = mutableListOf<org.bukkit.inventory.ItemStack>()
-        var remaining = amount.coerceAtLeast(1)
+        var remaining = amount.coerceAtMost(MAX_PHYSICAL_GIVE_BATCH)
         while (remaining > 0) {
             val batch = minOf(remaining, maxStack)
             val stack = template.clone().also { it.amount = batch }
             overflow.addAll(player.inventory.addItem(stack).values)
             remaining -= batch
+        }
+        val cappedExcess = (amount - MAX_PHYSICAL_GIVE_BATCH).coerceAtLeast(0)
+        if (cappedExcess > 0) {
+            plugin.scope.launch {
+                VirtualBalanceRepository.giveKeys(player.uniqueId, id, cappedExcess)
+                refresh(player.uniqueId)
+            }
         }
         if (overflow.isNotEmpty()) {
             val overflowCount = overflow.sumOf { it.amount }
@@ -187,17 +195,25 @@ class KeyService(private val plugin: XaliCrates) {
     }
 
     fun givePhysicalCrates(player: Player, crateId: String, amount: Int): Boolean {
+        if (amount <= 0) return false
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return false
         val template = plugin.items.buildCrateItem(id, 1) ?: return false
         val maxStack = template.maxStackSize.coerceAtLeast(1)
         val overflow = mutableListOf<org.bukkit.inventory.ItemStack>()
-        var remaining = amount.coerceAtLeast(1)
+        var remaining = amount.coerceAtMost(MAX_PHYSICAL_GIVE_BATCH)
         while (remaining > 0) {
             val batch = minOf(remaining, maxStack)
             val stack = template.clone().also { it.amount = batch }
             overflow.addAll(player.inventory.addItem(stack).values)
             remaining -= batch
+        }
+        val cappedExcess = (amount - MAX_PHYSICAL_GIVE_BATCH).coerceAtLeast(0)
+        if (cappedExcess > 0) {
+            plugin.scope.launch {
+                VirtualBalanceRepository.giveCrates(player.uniqueId, id, cappedExcess)
+                refresh(player.uniqueId)
+            }
         }
         if (overflow.isNotEmpty()) {
             val redeem = plugin.redeemHook
@@ -468,5 +484,10 @@ class KeyService(private val plugin: XaliCrates) {
                 }
             }
         }
+    }
+
+    private companion object {
+        /** Upper bound on physical items materialized in a single call to prevent region-thread stalls / entity floods. */
+        const val MAX_PHYSICAL_GIVE_BATCH = 2304
     }
 }

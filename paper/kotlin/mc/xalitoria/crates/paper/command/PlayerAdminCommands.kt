@@ -287,10 +287,11 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                 val scheduled = runCatching {
                     p.scheduler.run(plugin, {
                         var taken = 0
-                        repeat(opts.amount) {
+                        while (taken < opts.amount) {
                             val removed = if (opts.isCrate) plugin.keys.consumePhysicalCrate(p, crateId)
                             else plugin.keys.consumePhysicalKey(p, crateId)
-                            if (removed) taken++
+                            if (!removed) break
+                            taken++
                         }
                         if (taken > 0) {
                             totalTaken.addAndGet(taken)
@@ -342,10 +343,11 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                     opts.amount
                 } else {
                     var taken = 0
-                    repeat(opts.amount) {
+                    while (taken < opts.amount) {
                         val removed = if (opts.isCrate) plugin.keys.consumePhysicalCrate(online, crateId)
                         else plugin.keys.consumePhysicalKey(online, crateId)
-                        if (removed) taken++
+                        if (!removed) break
+                        taken++
                     }
                     taken
                 }

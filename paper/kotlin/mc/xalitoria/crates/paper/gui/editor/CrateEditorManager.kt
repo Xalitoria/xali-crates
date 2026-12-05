@@ -84,7 +84,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         for ([idx, entry] in pageEntries.withIndex()) {
             val slot = contentSlot(idx)
             val [id, crate] = entry
-            val stack = plugin.items.buildCrateItem(id, 1) ?: ItemStack(Material.CHEST)
+            val stack = plugin.items.build(crate.crateItem, amountOverride = 1)
             stack.editMeta { meta ->
                 meta.customName("&d$id &8(${if (crate.enabled) "&aON" else "&cOFF"}&8)".toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
                 meta.lore(

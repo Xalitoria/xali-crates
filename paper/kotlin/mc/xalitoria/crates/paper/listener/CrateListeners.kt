@@ -15,30 +15,44 @@ import mc.xalitoria.crates.paper.gui.GuiGuard
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.GameMode
 import org.bukkit.block.BlockFace
+import org.bukkit.block.Crafter
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.block.Action
 import org.bukkit.event.block.BlockBreakEvent
+import org.bukkit.event.block.BlockBurnEvent
+import org.bukkit.event.block.BlockDispenseEvent
 import org.bukkit.event.block.BlockExplodeEvent
+import org.bukkit.event.block.BlockFromToEvent
 import org.bukkit.event.block.BlockPistonExtendEvent
 import org.bukkit.event.block.BlockPistonRetractEvent
 import org.bukkit.event.block.BlockPlaceEvent
+import org.bukkit.event.block.CrafterCraftEvent
 import org.bukkit.event.enchantment.EnchantItemEvent
 import org.bukkit.event.enchantment.PrepareItemEnchantEvent
+import org.bukkit.event.entity.EntityChangeBlockEvent
 import org.bukkit.event.entity.EntityDamageByEntityEvent
 import org.bukkit.event.entity.EntityExplodeEvent
 import org.bukkit.event.entity.EntityPickupItemEvent
 import org.bukkit.event.entity.ItemMergeEvent
 import org.bukkit.event.entity.PlayerDeathEvent
+import org.bukkit.event.inventory.BrewEvent
 import org.bukkit.event.inventory.CraftItemEvent
+import org.bukkit.event.inventory.FurnaceBurnEvent
+import org.bukkit.event.inventory.FurnaceSmeltEvent
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryCreativeEvent
 import org.bukkit.event.inventory.InventoryDragEvent
 import org.bukkit.event.inventory.InventoryMoveItemEvent
 import org.bukkit.event.inventory.InventoryPickupItemEvent
+import org.bukkit.event.inventory.InventoryType
+import org.bukkit.event.inventory.PrepareAnvilEvent
+import org.bukkit.event.inventory.PrepareGrindstoneEvent
+import org.bukkit.event.inventory.PrepareItemCraftEvent
+import org.bukkit.event.inventory.PrepareSmithingEvent
 import org.bukkit.event.inventory.SmithItemEvent
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent
 import org.bukkit.event.player.PlayerDropItemEvent
@@ -49,8 +63,11 @@ import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.event.player.PlayerTakeLecternBookEvent
 import org.bukkit.event.world.ChunkLoadEvent
+import org.bukkit.inventory.CartographyInventory
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.MerchantInventory
+import org.bukkit.inventory.StonecutterInventory
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -231,42 +248,121 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         }
     }
 
+    private fun isProtectedCrateOrKey(stack: ItemStack?): Boolean =
+        stack != null && !stack.isEmpty && (plugin.items.keyCrateIdOf(stack) != null || plugin.items.crateIdOf(stack) != null)
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onPrepareCraft(event: PrepareItemCraftEvent) {
+        if (event.inventory.matrix.any { GuiGuard.isGuiItem(it) || isProtectedCrateOrKey(it) }) {
+            event.inventory.result = null
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onCraft(event: CraftItemEvent) {
         val player = event.whoClicked as? Player
-        if ((player != null && hasCratesGuiOpen(player)) ||
+        val hasGui = (player != null && hasCratesGuiOpen(player)) ||
             event.inventory.matrix.any { GuiGuard.isGuiItem(it) } ||
             GuiGuard.isGuiItem(event.currentItem)
-        ) {
+        val hasKeyOrCrate = event.inventory.matrix.any(::isProtectedCrateOrKey)
+        if (hasGui || hasKeyOrCrate) {
             event.isCancelled = true
-            player?.let { scheduleResync(it, sweep = true) }
+            if (hasGui) player?.let { scheduleResync(it, sweep = true) }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onCrafterCraft(event: CrafterCraftEvent) {
+        val crafter = event.block.state as? Crafter ?: return
+        if (crafter.inventory.contents.any { GuiGuard.isGuiItem(it) || isProtectedCrateOrKey(it) }) {
+            event.isCancelled = true
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onPrepareAnvil(event: PrepareAnvilEvent) {
+        if (event.inventory.contents.any { GuiGuard.isGuiItem(it) || isProtectedCrateOrKey(it) }) {
+            event.result = null
+            return
+        }
+        // Prevent anvil-renaming a plain item to forge a key when require-pdc-tag is disabled.
+        val result = event.result
+        if (result != null && isProtectedCrateOrKey(result)) {
+            event.result = null
+        }
+    }
+
+    /** Prevents disenchanting enchanted physical keys in a grindstone for infinite XP/Mending loops via deposit+claim. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onPrepareGrindstone(event: PrepareGrindstoneEvent) {
+        if (event.inventory.contents.any { GuiGuard.isGuiItem(it) || isProtectedCrateOrKey(it) }) {
+            event.result = null
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    fun onPrepareSmithing(event: PrepareSmithingEvent) {
+        if (event.inventory.contents.any { GuiGuard.isGuiItem(it) || isProtectedCrateOrKey(it) }) {
+            event.result = null
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onSmith(event: SmithItemEvent) {
         val player = event.whoClicked as? Player
-        if ((player != null && hasCratesGuiOpen(player)) ||
+        val hasGui = (player != null && hasCratesGuiOpen(player)) ||
             event.inventory.contents.any { GuiGuard.isGuiItem(it) }
-        ) {
+        val hasKeyOrCrate = event.inventory.contents.any(::isProtectedCrateOrKey)
+        if (hasGui || hasKeyOrCrate) {
             event.isCancelled = true
-            player?.let { scheduleResync(it, sweep = true) }
+            if (hasGui) player?.let { scheduleResync(it, sweep = true) }
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPrepareEnchant(event: PrepareItemEnchantEvent) {
-        if (hasCratesGuiOpen(event.enchanter) || GuiGuard.isGuiItem(event.item)) {
+        if (hasCratesGuiOpen(event.enchanter) || GuiGuard.isGuiItem(event.item) || isProtectedCrateOrKey(event.item)) {
             event.isCancelled = true
-            scheduleResync(event.enchanter, sweep = true)
+            if (GuiGuard.isGuiItem(event.item)) scheduleResync(event.enchanter, sweep = true)
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onEnchant(event: EnchantItemEvent) {
-        if (hasCratesGuiOpen(event.enchanter) || GuiGuard.isGuiItem(event.item)) {
+        if (hasCratesGuiOpen(event.enchanter) || GuiGuard.isGuiItem(event.item) || isProtectedCrateOrKey(event.item)) {
             event.isCancelled = true
-            scheduleResync(event.enchanter, sweep = true)
+            if (GuiGuard.isGuiItem(event.item)) scheduleResync(event.enchanter, sweep = true)
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onFurnaceSmelt(event: FurnaceSmeltEvent) {
+        if (GuiGuard.isGuiItem(event.source) || isProtectedCrateOrKey(event.source)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onFurnaceBurn(event: FurnaceBurnEvent) {
+        if (GuiGuard.isGuiItem(event.fuel) || isProtectedCrateOrKey(event.fuel)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onBrew(event: BrewEvent) {
+        if (event.contents.contents.any { GuiGuard.isGuiItem(it) || isProtectedCrateOrKey(it) }) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onDispense(event: BlockDispenseEvent) {
+        if (GuiGuard.isGuiItem(event.item) || isProtectedCrateOrKey(event.item)) event.isCancelled = true
+    }
+
+    /** Stops physical keys and crates from being traded to villagers or processed in stonecutters/cartography tables. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onWorkstationResultClick(event: InventoryClickEvent) {
+        val top = event.view.topInventory
+        if (top !is MerchantInventory && top !is StonecutterInventory && top !is CartographyInventory) return
+        if (event.slotType != InventoryType.SlotType.RESULT) return
+        if (top.contents.any { GuiGuard.isGuiItem(it) || isProtectedCrateOrKey(it) }) {
+            event.isCancelled = true
         }
     }
 
@@ -347,8 +443,8 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             return
         }
         if (event.hand == EquipmentSlot.OFF_HAND) {
-            // Prevent placing/using a physical crate key from the off-hand.
-            if (item != null && event.action == Action.RIGHT_CLICK_BLOCK && plugin.items.keyCrateIdOf(item) != null) {
+            // Prevent placing, throwing, or consuming a physical crate key or crate from the off-hand.
+            if ((event.action == Action.RIGHT_CLICK_BLOCK || event.action == Action.RIGHT_CLICK_AIR) && isProtectedCrateOrKey(item)) {
                 event.isCancelled = true
             }
             return
@@ -436,8 +532,12 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             scheduleResync(event.player, sweep = true)
             return
         }
+        val placed = plugin.placed.byEntity(event.rightClicked)
+        if (placed == null) {
+            if (isProtectedCrateOrKey(held)) event.isCancelled = true
+            return
+        }
         if (event.hand == EquipmentSlot.OFF_HAND) return
-        val placed = plugin.placed.byEntity(event.rightClicked) ?: return
         event.isCancelled = true
         plugin.openService.open(
             player = event.player,
@@ -468,6 +568,11 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             return
         }
         if (plugin.items.keyCrateIdOf(event.itemInHand) != null) {
+            event.isCancelled = true
+            return
+        }
+        // Never allow placing any block (or dynamic crate) on top of an existing placed block/entity crate.
+        if (plugin.placed.at(event.block.location) != null) {
             event.isCancelled = true
             return
         }
@@ -558,14 +663,36 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     fun onPistonExtend(event: BlockPistonExtendEvent) {
         if (event.blocks.any { plugin.placed.at(it.location) != null }) {
             event.isCancelled = true
+            return
         }
+        plugin.luckyChests.handlePistonMove(event.blocks, event.direction)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onPistonRetract(event: BlockPistonRetractEvent) {
         if (event.blocks.any { plugin.placed.at(it.location) != null }) {
             event.isCancelled = true
+            return
         }
+        plugin.luckyChests.handlePistonMove(event.blocks, event.direction)
+    }
+
+    /** Protects placed crate blocks (especially player heads) from being washed away by liquids. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onLiquidFlow(event: BlockFromToEvent) {
+        if (plugin.placed.at(event.toBlock.location) != null) event.isCancelled = true
+    }
+
+    /** Protects placed crate blocks from Endermen, Withers, and falling-block gravity conversions. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onEntityChangeBlock(event: EntityChangeBlockEvent) {
+        if (plugin.placed.at(event.block.location) != null) event.isCancelled = true
+    }
+
+    /** Protects flammable placed crate blocks from fire destruction. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onBlockBurn(event: BlockBurnEvent) {
+        if (plugin.placed.at(event.block.location) != null) event.isCancelled = true
     }
 
     private fun runKeyCommands(player: Player, commands: List<String>) {
