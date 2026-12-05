@@ -65,6 +65,11 @@ class CrateOpenService(private val plugin: XaliCrates) {
         confirmUntil.keys.removeIf { it.first == player }
     }
 
+    /** Drops what is remembered of [player]'s cooldowns (of [crateId], or all), after they were cleared in the database. */
+    fun forgetCooldowns(player: UUID, crateId: String?) {
+        cooldowns[player]?.keys?.removeIf { crateId == null || it.first == crateId }
+    }
+
     fun cachedHistory(player: UUID): List<HistoryRecord> {
         val list = historyCache[player] ?: return emptyList()
         return synchronized(list) { list.toList() }

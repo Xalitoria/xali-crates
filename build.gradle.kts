@@ -16,7 +16,7 @@ subprojects {
         "editor" -> "com.xalitoria.crates"
         else -> error("No group for $path")
     }
-    version = "0.8.0"
+    version = "0.9.0"
 }
 
 tasks.named("build") {

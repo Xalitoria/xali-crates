@@ -91,10 +91,29 @@ class CommandMapTest {
             disable <crate>
             open <crate>
             open <crate> <options>
+            create <id>
+            clone <crate> <id>
+            delete <crate>
+            delete <crate> confirm
+            add reward <crate>
+            add reward <crate> <weight>
             set <crate>
             set <crate> <world> <x> <y> <z>
             unset
             unset all <crate>
+            odds <crate>
+            simulate <crate>
+            simulate <crate> <rolls>
+            grant <player> <crate> <reward>
+            placed
+            placed <crate>
+            placed <crate> <page>
+            reset cooldown <player>
+            reset cooldown <player> <crate>
+            lookup
+            lookup key <serial>
+            lookup player <player>
+            revoke <serial>
             editor
             editor <crate>
             web
@@ -158,13 +177,15 @@ class CommandMapTest {
                 "reload" in admin,
         )
         assertFalse(admin.any { it.startsWith("give ") || it.startsWith("take ") || it.startsWith("set ") || it.startsWith("unset") || it.startsWith("editor") || it.startsWith("migrate") })
+        assertTrue("odds <crate>" in admin && "reset cooldown <player>" in admin && "lookup key <serial>" in admin)
+        assertFalse(admin.any { it.startsWith("create") || it.startsWith("delete") || it.startsWith("grant") || it.startsWith("revoke") })
 
         val give = usage(players + Permissions.ADMIN_GIVE)
-        assertTrue("give <player> <crate>" in give && "give <player> <crate> <options>" in give)
+        assertTrue("give <player> <crate>" in give && "give <player> <crate> <options>" in give && "grant <player> <crate> <reward>" in give)
         assertFalse(give.any { it.startsWith("take ") || it.startsWith("enable") || it == "reload" })
 
         val take = usage(players + Permissions.ADMIN_TAKE)
-        assertTrue("take <player> <crate>" in take && "take <player> <crate> <options>" in take)
+        assertTrue("take <player> <crate>" in take && "take <player> <crate> <options>" in take && "revoke <serial>" in take)
         assertFalse(take.any { it.startsWith("give ") || it.startsWith("enable") || it == "reload" })
 
         val edit = usage(players + Permissions.ADMIN_EDIT)
@@ -215,6 +236,10 @@ class CommandMapTest {
             "editor", "editor starter",
             "web", "web stop", "web starter auto-reload", "web auto-reload starter",
             "share", "share readonly starter", "share starter readonly", "share stop",
+            "create vip", "clone starter vip", "delete starter", "delete starter confirm", "add reward starter", "add reward starter 25",
+            "odds starter", "simulate starter", "simulate starter 500", "grant Notch starter diamonds",
+            "placed", "placed starter", "placed starter 2", "reset cooldown Notch", "reset cooldown Notch starter",
+            "lookup", "lookup key 1a2b3c4d", "lookup player Notch", "revoke 1a2b3c4d",
             "edits", "edits inspect 1", "edits apply 3", "edits drop 2",
             "errors", "reload", "menus reset", "menus reset history",
             "debug", "debug on", "debug off", "particles", "particles on", "particles off",
@@ -228,7 +253,7 @@ class CommandMapTest {
     fun theOldNamesAreGone() {
         for (input in listOf(
             "givekey Notch starter", "takekey Notch starter", "givecrate Notch starter", "forceopen starter",
-            "place starter", "placed remove", "placed clear starter",
+            "place starter", "placed clear starter",
             "setcrate starter", "spawncrate starter world 1 2 3", "deletecrate", "delall starter",
             "validate", "toggleparticles", "admin enable starter",
             "player Notch keys", "player Notch key give starter 5 virtual", "player all crate give starter 2",

@@ -62,11 +62,27 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `/xalicrates open <crate> [player\|all] [force] [-s\|-silent]` | `xalicrates.admin` | Opens a crate for yourself (when `<player>` is omitted) or for players; `force` skips keys, cost, and cooldown; `-s`/`-silent` suppresses server-wide crate broadcasts. |
 | `/xalicrates keys <player>` | `xalicrates.admin` | Lists a player's virtual keys and crates, online or offline. |
 | `/xalicrates history view <player> [limit]` | `xalicrates.admin` | Prints a player's recent crate openings in chat (default 15). |
-| `/xalicrates list` | `xalicrates.admin` | Lists the crates, whether each is on, its rewards and how many stand in worlds. |
-| `/xalicrates info <crate>` | `xalicrates.admin` | Shows one crate. |
+| `/xalicrates list` | `xalicrates.admin` | Lists the crates, whether each is on, its rewards and how many stand in worlds, and the ones that did not load. |
+| `/xalicrates info <crate>` | `xalicrates.admin` | Shows one crate and its configuration problems. |
 | `/xalicrates enable\|disable <crate>` | `xalicrates.admin` | Emergency switch: turns a crate off (or on) at once, with no reload, and saves `enabled` to its file so it stays that way after a restart. A disabled crate cannot be opened (by command, key click or menu), and is left out of the menus that list only enabled crates. |
 | `/xalicrates set <crate> [<world> <x> <y> <z>]` | `xalicrates.admin.edit` | Places a crate on the block you look at, or at a position. |
 | `/xalicrates unset [all <crate>]` | `xalicrates.admin.edit` | Removes the placed crate you look at, or with `all` every placed instance of a crate. |
+
+**Staff: crates as files, odds and keys**
+
+| Command | Permission | What it does |
+|---|---|---|
+| `/xalicrates create <id>` | `xalicrates.admin.edit` | Makes a new crate file. |
+| `/xalicrates clone <crate> <id>` | `xalicrates.admin.edit` | Copies a crate. |
+| `/xalicrates delete <crate> [confirm]` | `xalicrates.admin.edit` | Deletes a crate and its placed instances; without `confirm` it only says what would go. The file is kept as `.bak`. |
+| `/xalicrates add reward <crate> [weight]` | `xalicrates.admin.edit` | Makes a reward that gives the item in your main hand (weight `10` by default). |
+| `/xalicrates odds <crate>` | `xalicrates.admin` | Lists the rewards with their chance, weight and rarity. |
+| `/xalicrates simulate <crate> [rolls]` | `xalicrates.admin` | Rolls the crate (10000 times by default, at most a million) without giving anything, and compares what came out with the chances. |
+| `/xalicrates grant <player> <crate> <reward>` | `xalicrates.admin.give` | Gives one reward to an online player, without a key, effects or a history entry. |
+| `/xalicrates placed [crate] [page]` | `xalicrates.admin` | Lists the placed crates; with `xalicrates.admin.edit`, click one to teleport. |
+| `/xalicrates reset cooldown <player> [crate]` | `xalicrates.admin` | Clears a player's cooldowns, online or offline. |
+| `/xalicrates lookup` / `lookup key <serial>` / `lookup player <player>` | `xalicrates.admin` | Shows who a [physical key](#physical-keys) (the one in your hand, or by the start of its serial) was made for and who used it, or the newest keys made for a player. |
+| `/xalicrates revoke <serial>` | `xalicrates.admin.take` | Cancels an unused physical key (at least eight characters of its serial, matching one key). |
 
 **Staff: editors and the plugin**
 
@@ -95,10 +111,10 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `xalicrates.luckychest.toggle` | `true` | Toggle personal lucky chest spawns. |
 | `xalicrates.place.bypass` | `op` | Bypass block-placement restrictions for static crates. |
 | `xalicrates.alerts` | `op` | Told when a copied, forged or revoked key is used. |
-| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `errors`, `menus reset`, `reload`, `debug`, `particles`. |
-| `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates). |
-| `xalicrates.admin.take` | `op` | `take` (physical or virtual keys and crates). |
-| `xalicrates.admin.edit` | `op` | Changing what is in the world and the files: `set`, `unset`, the in-game editor, the web editor, `share` and `edits`. |
+| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `odds`, `simulate`, `placed`, `reset cooldown`, `lookup`, `errors`, `menus reset`, `reload`, `debug`, `particles`. |
+| `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates) and `grant`. |
+| `xalicrates.admin.take` | `op` | `take` (physical or virtual keys and crates) and `revoke`. |
+| `xalicrates.admin.edit` | `op` | Changing what is in the world and the files: `create`, `clone`, `delete`, `add reward`, `set`, `unset`, the in-game editor, the web editor, `share` and `edits`. |
 | `xalicrates.admin.migrate` | `op` | Run migration commands. |
 
 ## Configuration

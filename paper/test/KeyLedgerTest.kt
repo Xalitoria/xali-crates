@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import mc.xalitoria.crates.paper.data.db.DatabaseManager
+import mc.xalitoria.crates.paper.data.db.repository.CooldownRepository
 import mc.xalitoria.crates.paper.data.db.repository.KeyRejection
 import mc.xalitoria.crates.paper.data.db.repository.KeyUser
 import mc.xalitoria.crates.paper.data.db.repository.PhysicalKeyRepository
@@ -123,6 +124,19 @@ class KeyLedgerTest {
         assertEquals(0, PhysicalKeyRepository.convertToVirtual(steve.id, "starter", [unplaced, spent, elsewhere]))
         assertEquals(2, virtual(steve))
         assertEquals(KeyRejection.USED, PhysicalKeyRepository.spend([unplaced], "starter", steve).rejected.single().reason)
+    }
+
+    @Test
+    fun clearingCooldownsOfOneCrateOrAll() = runBlocking<Unit> {
+        val later = System.currentTimeMillis() + 60_000
+        CooldownRepository.set(steve.id, "starter", "", later)
+        CooldownRepository.set(steve.id, "starter", "world:1:2:3", later)
+        CooldownRepository.set(steve.id, "legendary", "", later)
+        CooldownRepository.set(alex.id, "starter", "", later)
+
+        assertEquals(2, CooldownRepository.clear(steve.id, "starter"))
+        assertEquals(1, CooldownRepository.clear(steve.id))
+        assertEquals(1, CooldownRepository.activeOf(alex.id).size)
     }
 
     @Test

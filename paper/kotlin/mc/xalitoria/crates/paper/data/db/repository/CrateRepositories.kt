@@ -317,6 +317,14 @@ object CooldownRepository {
         }
     }
 
+    /** Clears [player]'s cooldowns of [crateId], or of every crate when null; returns how many there were. */
+    suspend fun clear(player: UUID, crateId: String? = null): Int = dbTransaction {
+        val id = player.toKotlinUuid()
+        CooldownTable.deleteWhere {
+            if (crateId == null) CooldownTable.player eq id else (CooldownTable.player eq id) and (CooldownTable.crateId eq crateId)
+        }
+    }
+
     suspend fun purgeExpired(now: Long = System.currentTimeMillis()): Int = dbTransaction {
         CooldownTable.deleteWhere { CooldownTable.expiresAt lessEq now }
     }

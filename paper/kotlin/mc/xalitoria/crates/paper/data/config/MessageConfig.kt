@@ -22,6 +22,7 @@ data class MessageConfig(
     val lucky: LuckyMessages = LuckyMessages(),
     val admin: AdminMessages = AdminMessages(),
     val editor: EditorMessages = EditorMessages(),
+    val tools: ToolMessages = ToolMessages(),
     val migrate: MigrateMessages = MigrateMessages(),
     @YamlComment("Localized time units for cooldowns and durations.")
     val words: TimeWords = TimeWords(),
@@ -65,6 +66,10 @@ data class MessageConfig(
             &d/{label} &ropen <crate> [player|all] [force] [-s] &7- open a crate for yourself or players
             &d/{label} &rkeys <player> &7- view a player's virtual keys
             &d/{label} &rhistory view <player> [limit] &7- view a player's opening history
+            &d/{label} &rodds <crate> | simulate <crate> [rolls] &7- show or try a crate's chances
+            &d/{label} &rplaced [crate] [page] &7- list the placed crates
+            &d/{label} &rreset cooldown <player> [crate] &7- clear a player's cooldowns
+            &d/{label} &rlookup [key <serial> | player <name>] &7- follow a physical key, or the one you hold
             &d/{label} &rerrors|reload|debug|particles &7- config problems, reload, debug log, ambient particles
             &d/{label} &rmenus reset [menu] &7- put the shipped menus back, keeping yours as .conf.bak
         """.trimIndent(),
@@ -73,12 +78,16 @@ data class MessageConfig(
         private val giveHelp: String = """
             &d/{label} &rgive <player|all> <crate> [amount] [key|crate] [virtual] [-s] &7- give keys or crates
             &d/{label} &rtake <player|all> <crate> [amount] [key|crate] [virtual] [-s] &7- take keys or crates
+            &d/{label} &rgrant <player> <crate> <reward> &7- give one reward, without an opening
+            &d/{label} &rrevoke <serial> &7- cancel a physical key
         """.trimIndent(),
         @YamlComment("Placeholders: {label}")
         @SerialName("edit-help")
         private val editHelp: String = """
             &d/{label} &rset <crate> [<world> <x> <y> <z>] &7- place a crate where you look, or at a position
             &d/{label} &runset [all <crate>] &7- remove the crate you look at, or every placed one of a crate
+            &d/{label} &rcreate <id> | clone <crate> <id> | delete <crate> &7- make, copy or delete a crate
+            &d/{label} &radd reward <crate> [weight] &7- make a reward of the item in your hand
             &d/{label} &reditor [crate] &7- open the in-game crate editor
             &d/{label} &rweb [crate] [auto-reload]|stop &7- open the web editor
             &d/{label} &rshare [readonly] [crate]|stop &7- share a web editor link
@@ -602,6 +611,122 @@ data class MessageConfig(
             filler.fill(promptChat, "what" to what)
         fun ingameSaved(filler: SafeFiller, crate: String): String =
             filler.fill(ingameSaved, "crate" to crate)
+    }
+
+    @Serializable
+    data class ToolMessages(
+        @YamlComment("Placeholders: {crate}, {label}")
+        private val created: String = "$PREFIX&aMade crate &f{crate}&a. Edit it with /{label} editor {crate}.",
+        @YamlComment("Placeholders: {crate}, {placed}, {label}")
+        @SerialName("confirm-delete")
+        private val confirmDelete: String = "$PREFIX&eThis deletes crate &f{crate}&e and its {placed|number} placed {placed|plural:instance,instances}. Run &f/{label} delete {crate} confirm&e.",
+        @YamlComment("Placeholders: {reward}, {crate}")
+        @SerialName("reward-added")
+        private val rewardAdded: String = "$PREFIX&aAdded reward &f{reward}&a to &f{crate}&a.",
+        @YamlComment("Placeholders: {crate}")
+        @SerialName("list-broken")
+        private val listBroken: String = "&c{crate} &7- not loaded, see the errors command",
+        @YamlComment("Placeholders: {crate}")
+        @SerialName("odds-header")
+        private val oddsHeader: String = "$PREFIX&dOdds of {crate}",
+        @YamlComment("Placeholders: {reward}, {chance}, {weight}, {rarity}")
+        @SerialName("odds-entry")
+        private val oddsEntry: String = "&d{reward} &f{chance} &8(weight {weight}, {rarity})",
+        val always: String = "always",
+        @SerialName("fallback-only")
+        val fallbackOnly: String = "fallback only",
+        @SerialName("no-rewards")
+        val noRewards: String = "&7No rewards can be rolled.",
+        @YamlComment("Placeholders: {rolls}, {crate}")
+        private val simulated: String = "$PREFIX&d{rolls|number} {rolls|plural:roll,rolls} of {crate}",
+        @YamlComment("Placeholders: {reward}, {times}, {share}, {expected}")
+        @SerialName("simulated-entry")
+        private val simulatedEntry: String = "&d{reward} &f{times|number}x &7{share} &8(expected {expected})",
+        @YamlComment("Placeholders: {reward}, {crate}")
+        @SerialName("unknown-reward")
+        private val unknownReward: String = "There is no reward {reward} in {crate}.",
+        @YamlComment("Placeholders: {reward}, {player}")
+        private val granted: String = "&aGave reward &f{reward}&a to &f{player}&a.",
+        @SerialName("none-placed")
+        val nonePlaced: String = "&7No crates are placed.",
+        @YamlComment("Placeholders: {count}, {page}, {pages}")
+        @SerialName("placed-header")
+        private val placedHeader: String = "$PREFIX&dPlaced Crates &7({count|number}, page {page|number}/{pages|number})",
+        @YamlComment("Placeholders: {crate}, {world}, {location}")
+        @SerialName("placed-entry")
+        private val placedEntry: String = "&d{crate} &7- &f{world} {location}",
+        @SerialName("click-to-teleport")
+        val clickToTeleport: String = "&eClick to teleport",
+        @YamlComment("Placeholders: {count}, {player}")
+        @SerialName("cooldowns-reset")
+        private val cooldownsReset: String = "&aCleared {count|number} {count|plural:cooldown,cooldowns} of &f{player}&a.",
+        @SerialName("not-holding-key")
+        val notHoldingKey: String = "&cHold a crate key in your main hand, or name a serial.",
+        @YamlComment("Placeholders: {crate}")
+        @SerialName("held-untracked")
+        private val heldUntracked: String = "&eThis key of {crate} has no serial.",
+        @YamlComment("Placeholders: {serial}")
+        @SerialName("unknown-serial")
+        private val unknownSerial: String = "&cNo key was made with the serial {serial}.",
+        @YamlComment("Placeholders: {serial}, {count}")
+        @SerialName("serial-ambiguous")
+        private val serialAmbiguous: String = "{count|number} keys start with {serial}. Write more of it.",
+        @YamlComment("Placeholders: {serial}")
+        @SerialName("key-header")
+        private val keyHeader: String = "$PREFIX&dKey &f{serial}",
+        @YamlComment("Placeholders: {crate}, {player}, {by}, {time}")
+        @SerialName("key-made")
+        private val keyMade: String = "&7Crate: &f{crate} &8| &7Made for: &f{player} &8| &7By: &f{by} &8| &f{time}",
+        @SerialName("key-unused")
+        val keyUnused: String = "&aNot used yet.",
+        @YamlComment("Placeholders: {state}, {player}, {time}")
+        @SerialName("key-used")
+        private val keyUsed: String = "&7State: &c{state} &8| &7By: &f{player} &8| &f{time}",
+        @YamlComment("Placeholders: {player}")
+        @SerialName("keys-header")
+        private val keysHeader: String = "$PREFIX&dKeys made for {player} &7(newest first)",
+        @SerialName("no-keys")
+        val noKeys: String = "&7No physical keys.",
+        @YamlComment("Placeholders: {serial}, {crate}, {state}, {time}")
+        @SerialName("key-entry")
+        private val keyEntry: String = "&f#{serial} &d{crate} &7{state} &8({time})",
+        @YamlComment("Placeholders: {serial}, {player}")
+        private val revoked: String = "&aCanceled key &f#{serial}&a, made for &f{player}&a.",
+        @YamlComment("Placeholders: {state}")
+        @SerialName("not-revocable")
+        private val notRevocable: String = "That key is {state} already.",
+    ) {
+        fun created(filler: SafeFiller, crate: String, label: String): String = filler.fill(created, "crate" to crate, "label" to label)
+        fun confirmDelete(filler: SafeFiller, crate: String, placed: Int, label: String): String =
+            filler.fill(confirmDelete, "crate" to crate, "placed" to placed, "label" to label)
+        fun rewardAdded(filler: SafeFiller, reward: String, crate: String): String = filler.fill(rewardAdded, "reward" to reward, "crate" to crate)
+        fun listBroken(filler: SafeFiller, crate: String): String = filler.fill(listBroken, "crate" to crate)
+        fun oddsHeader(filler: SafeFiller, crate: String): String = filler.fillExcept(oddsHeader, setOf("crate"), "crate" to crate)
+        fun oddsEntry(filler: SafeFiller, reward: String, chance: String, weight: String, rarity: String): String =
+            filler.fill(oddsEntry, "reward" to reward, "chance" to chance, "weight" to weight, "rarity" to rarity)
+        fun simulated(filler: SafeFiller, rolls: Int, crate: String): String = filler.fillExcept(simulated, setOf("crate"), "rolls" to rolls, "crate" to crate)
+        fun simulatedEntry(filler: SafeFiller, reward: String, times: Int, share: String, expected: String): String =
+            filler.fill(simulatedEntry, "reward" to reward, "times" to times, "share" to share, "expected" to expected)
+        fun unknownReward(filler: SafeFiller, reward: String, crate: String): String = filler.fill(unknownReward, "reward" to reward, "crate" to crate)
+        fun granted(filler: SafeFiller, reward: String, player: String): String = filler.fill(granted, "reward" to reward, "player" to player)
+        fun placedHeader(filler: SafeFiller, count: Int, page: Int, pages: Int): String =
+            filler.fill(placedHeader, "count" to count, "page" to page, "pages" to pages)
+        fun placedEntry(filler: SafeFiller, crate: String, world: String, location: String): String =
+            filler.fill(placedEntry, "crate" to crate, "world" to world, "location" to location)
+        fun cooldownsReset(filler: SafeFiller, count: Int, player: String): String = filler.fill(cooldownsReset, "count" to count, "player" to player)
+        fun heldUntracked(filler: SafeFiller, crate: String): String = filler.fill(heldUntracked, "crate" to crate)
+        fun unknownSerial(filler: SafeFiller, serial: String): String = filler.fill(unknownSerial, "serial" to serial)
+        fun serialAmbiguous(filler: SafeFiller, serial: String, count: Int): String = filler.fill(serialAmbiguous, "serial" to serial, "count" to count)
+        fun keyHeader(filler: SafeFiller, serial: String): String = filler.fill(keyHeader, "serial" to serial)
+        fun keyMade(filler: SafeFiller, crate: String, player: String, by: String, time: String): String =
+            filler.fill(keyMade, "crate" to crate, "player" to player, "by" to by, "time" to time)
+        fun keyUsed(filler: SafeFiller, state: String, player: String, time: String): String =
+            filler.fill(keyUsed, "state" to state, "player" to player, "time" to time)
+        fun keysHeader(filler: SafeFiller, player: String): String = filler.fill(keysHeader, "player" to player)
+        fun keyEntry(filler: SafeFiller, serial: String, crate: String, state: String, time: String): String =
+            filler.fill(keyEntry, "serial" to serial, "crate" to crate, "state" to state, "time" to time)
+        fun revoked(filler: SafeFiller, serial: String, player: String): String = filler.fill(revoked, "serial" to serial, "player" to player)
+        fun notRevocable(filler: SafeFiller, state: String): String = filler.fill(notRevocable, "state" to state)
     }
 
     @Serializable

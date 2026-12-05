@@ -14,6 +14,8 @@ import mc.xalitoria.crates.paper.data.constants.Permissions
  * /xalicrates [help | preview <crate> | keys [list | send <player> <crate> [amount] | <player>] | claim [crate [amount|all]] | deposit [crate [amount|all]] | history [limit | view <player> [limit]] | luckychest [on|off]]
  * /xalicrates give|take <player|all> <crate> [amount] [key|crate] [physical|virtual] [-s|-silent]
  * /xalicrates list | info <crate> | enable <crate> | disable <crate> | open <crate> [player|all] [force] [-s|-silent] | set <crate> [<world> <x> <y> <z>] | unset [all <crate>]
+ * /xalicrates create <id> | clone <crate> <id> | delete <crate> [confirm] | add reward <crate> [weight]
+ * /xalicrates odds <crate> | simulate <crate> [rolls] | grant <player> <crate> <reward> | placed [crate] [page] | reset cooldown <player> [crate] | lookup [key <serial> | player <player>] | revoke <serial>
  * /xalicrates editor | web | share | edits | errors | menus reset [menu] | reload | debug [on|off] | particles [on|off] | migrate
  * ```
  *
@@ -24,6 +26,7 @@ class CratesCommand(private val plugin: XaliCrates) {
     private val player = PlayerCommands(plugin)
     private val crate = CrateCommands(plugin)
     private val holdings = PlayerAdminCommands(plugin)
+    private val tools = ToolCommands(plugin)
     private val editors = EditorCommands(plugin)
     private val admin = AdminCommands(plugin)
     private val migrate = MigrateCommand(plugin)
@@ -42,6 +45,7 @@ class CratesCommand(private val plugin: XaliCrates) {
         player.nodes().forEach { root.then(it) }
         holdings.nodes().forEach { root.then(it) }
         crate.nodes().forEach { root.then(it) }
+        tools.nodes().forEach { root.then(it) }
         editors.nodes().forEach { root.then(it) }
         admin.nodes().forEach { root.then(it) }
         root.then(migrate.node())
