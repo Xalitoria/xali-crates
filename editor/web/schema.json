@@ -1,5 +1,5 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "crateRoot": "CrateConfig",
   "animationRoot": "AnimationConfig",
   "builtinAnimations": [
@@ -1075,7 +1075,16 @@
           },
           "required": false,
           "nullable": true,
-          "doc": "Optional raw SNBT / component data preserved during SpecializedCrates migration."
+          "doc": "Optional raw SNBT / component data preserved during SpecializedCrates migration. It is kept in the file but not applied."
+        },
+        {
+          "key": "data",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "A whole item as the server saved it (Base64), written by the in-game editor for an item the other fields cannot describe, such as a custom head or a filled shulker box. It is the base of the item; `amount`, `name`, `lore` and the other fields are applied on top of it."
         }
       ]
     },

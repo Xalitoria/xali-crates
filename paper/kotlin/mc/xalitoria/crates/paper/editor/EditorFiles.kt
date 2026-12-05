@@ -7,6 +7,7 @@ import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.Validation
+import mc.xalitoria.crates.paper.service.BukkitNames
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -60,11 +61,11 @@ internal class EditorFiles(private val plugin: XaliCrates) {
     fun validateCrate(id: String, crate: CrateConfig): List<ConfigProblem> {
         val knownAnims = (listAnimations() + plugin.animationConfigs.keys).toSet()
         val knownCrates = (listCrates() + plugin.crates.keys + id).toSet()
-        return Validation.validateCrate(id, crate, knownAnims, knownCrates)
+        return Validation.validateCrate(id, crate, knownAnims, knownCrates, BukkitNames)
     }
 
     fun validateAnimation(id: String, anim: AnimationConfig): List<ConfigProblem> =
-        Validation.validateAnimation(id, anim)
+        Validation.validateAnimation(id, anim, BukkitNames)
 
     fun saveCrate(id: String, crate: CrateConfig) {
         CrateRegistry.saveCrate(cratesDir, id, crate)

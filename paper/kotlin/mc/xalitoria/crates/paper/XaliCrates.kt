@@ -27,6 +27,7 @@ import mc.xalitoria.crates.paper.data.db.DatabaseManager
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.CrateConfig
+import mc.xalitoria.crates.paper.data.model.Validation
 import mc.xalitoria.crates.paper.editor.EditorFiles
 import mc.xalitoria.crates.paper.editor.EditorRelay
 import mc.xalitoria.crates.paper.editor.EditorServer
@@ -39,6 +40,7 @@ import mc.xalitoria.crates.paper.external.RedeemHook
 import mc.xalitoria.crates.paper.gui.editor.CrateEditorManager
 import mc.xalitoria.crates.paper.hologram.HologramService
 import mc.xalitoria.crates.paper.listener.CrateListeners
+import mc.xalitoria.crates.paper.service.BukkitNames
 import mc.xalitoria.crates.paper.service.CrateOpenService
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import mc.xalitoria.crates.paper.service.EffectPlayer
@@ -56,6 +58,7 @@ import org.bukkit.plugin.ServicePriority
 import org.bukkit.plugin.java.JavaPlugin
 import java.net.URLEncoder
 import java.text.MessageFormat
+import kotlin.io.path.readText
 
 /**
  * XaliCrates Paper/Folia plugin entry point.
@@ -309,8 +312,9 @@ class XaliCrates : JavaPlugin() {
     fun updateCrateInMemory(id: String, updated: CrateConfig) {
         val cleanId = id.lowercase()
         crates = crates + (cleanId to updated)
-        val crateProblems = mc.xalitoria.crates.paper.data.model.Validation.validateCrate(cleanId, updated, animationConfigs.keys)
-        problems = if (crateProblems.isEmpty()) problems - cleanId else problems + (cleanId to crateProblems)
+        val crateProblems = Validation.validateCrate(cleanId, updated, animationConfigs.keys, crates.keys, BukkitNames)
+        val source = "crates/$cleanId"
+        problems = if (crateProblems.isEmpty()) problems - source else problems + (source to crateProblems)
     }
 
     fun toggleDebug(): Boolean = setDebug(!debugEnabled)
@@ -405,10 +409,24 @@ class XaliCrates : JavaPlugin() {
     }
 
     private fun loadCatalog() {
-        val loaded = CrateRegistry.loadAll(dataPath)
-        crates = loaded.crates
+        val loaded = CrateRegistry.loadAll(dataPath, BukkitNames)
+        val found = LinkedHashMap(loaded.problems)
+        val next = LinkedHashMap(loaded.crates)
+        // A file that cannot be loaded changes nothing: what was loaded from it before stays.
+        for ([id, crate] in crates) {
+            if (id !in next && CrateRegistry.crateFile(dataPath.resolve("crates"), id) != null) {
+                next[id] = crate
+                val source = "crates/$id"
+                found[source] = found[source].orEmpty() +
+                    ConfigProblem("file", "has errors, so the version loaded before is still in use", ConfigProblem.Severity.WARNING)
+            }
+        }
+        val settings = config.data.warnings() +
+            listOfNotNull(CrateRegistry.unknownSetting(MainConfig.serializer(), dataPath.resolve("config.yml").readText()))
+        if (settings.isNotEmpty()) found["config.yml"] = settings
+        crates = next
         animationConfigs = loaded.animations
-        problems = loaded.problems
+        problems = found
         if (problems.isNotEmpty()) {
             val errs = problems.values.flatten().count { it.severity == ConfigProblem.Severity.ERROR }
             val warns = problems.values.flatten().count { it.severity == ConfigProblem.Severity.WARNING }

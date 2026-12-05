@@ -146,8 +146,14 @@ data class CrateItem(
     val firework: FireworkConfig? = null,
     /** Attribute modifiers applied to the item. */
     val attributes: List<AttributeSpec> = [],
-    /** Optional raw SNBT / component data preserved during SpecializedCrates migration. */
+    /** Optional raw SNBT / component data preserved during SpecializedCrates migration. It is kept in the file but not applied. */
     val nbt: String? = null,
+    /**
+     * A whole item as the server saved it (Base64), written by the in-game editor for an item the other fields cannot
+     * describe, such as a custom head or a filled shulker box. It is the base of the item; `amount`, `name`, `lore` and
+     * the other fields are applied on top of it.
+     */
+    val data: String? = null,
 )
 
 /** One potion effect on an item or animation stage. */

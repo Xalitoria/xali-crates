@@ -86,7 +86,7 @@ class EffectPlayer(private val plugin: XaliCrates) {
 
     fun spawnParticle(blockLoc: Location, cfg: ParticleConfig, step: Long) {
         val world = blockLoc.world ?: return
-        val particle = resolveParticle(cfg.type) ?: return
+        val particle = resolveParticle(cfg.type)?.takeIf(::isSpawnable) ?: return
         val maxDist = plugin.config.data.particles.viewDistance
         val center = blockLoc.clone().add(0.5 + cfg.offsetX, 0.5 + cfg.offsetY, 0.5 + cfg.offsetZ)
 
@@ -225,6 +225,9 @@ class EffectPlayer(private val plugin: XaliCrates) {
             }
         }
 
+        /** Whether [particle] can be spawned with what a crate file can say: no value, or dust's color. */
+        fun isSpawnable(particle: Particle): Boolean = particle == Particle.DUST || particle.dataType == Void::class.java
+
         fun resolveParticle(raw: String): Particle? {
             val normalized = raw.trim().lowercase().removePrefix("minecraft:")
             val legacyMap = mapOf(
@@ -239,7 +242,7 @@ class EffectPlayer(private val plugin: XaliCrates) {
                 "redstone" to "dust",
                 "suspended_depth" to "underwater",
             )
-            val key = NamespacedKey.minecraft(legacyMap[normalized] ?: normalized)
+            val key = NamespacedKey.fromString(legacyMap[normalized] ?: normalized) ?: return null
             return RegistryAccess.registryAccess().getRegistry(RegistryKey.PARTICLE_TYPE).get(key)
         }
     }

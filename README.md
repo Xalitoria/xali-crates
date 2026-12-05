@@ -107,6 +107,24 @@ Every command puts its verb first and reads from left to right (`give <player> <
 - `plugins/XaliCrates/crates/<id>.yml` — one typed YAML file per crate or multi-crate.
 - `plugins/XaliCrates/animations/<id>.yml` — custom stage-based inventory animations (9-column grids per stage).
 
+### Configuration problems
+
+`/xalicrates errors` lists what the last load found, and the console says how many. An **error** keeps a crate or
+animation file from loading; on a reload the version loaded before stays in use, so a typo does not take a working crate
+away. A **warning** loads, and says what will not work as written:
+
+- a setting nothing reads (a typo such as `wieght`; one is found per file at a time);
+- a material, enchantment, item flag, sound, particle or entity the server does not have, or a plugin item whose plugin
+  is off;
+- a reward whose `rarity` is not under `tiers`, an `item.nbt` left by a migration, rewards in a multi-crate, a hologram
+  animation without prefixes;
+- a static crate with no key, cost, cooldown or permission;
+- in `config.yml`, a duration or number that cannot mean what it says, and `keys.accept-untracked: true` or
+  `keys.require-pdc-tag: false`, under which copied keys work.
+
+Saving from the in-game editor, the web editor or `enable`/`disable` writes the crate's file anew: **comments in it are
+lost**, and the file as it was is kept beside it as `.bak`.
+
 ### Messages
 
 A message names its values: `There is no crate called {crate}.` The comment above a message in the language file lists the names it takes,
@@ -226,7 +244,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 |---|---|
 | `crates/api/test/AddonSurface.kt` | Public API has no Kotlin types or interface `$DefaultImpls`. |
 | `crates/paper/test/RewardRollerTest.kt` | Probabilities, weighted roll, repeat limits, fallback cycle guard, `%amountX-Y%`. |
-| `crates/paper/test/ValidationAndRegistryTest.kt` | Starter crate/animation round-trip and validation rules. |
+| `crates/paper/test/ValidationAndRegistryTest.kt` | Starter crate/animation round-trip, validation rules, unknown game names and settings, saving to a crate's own file, deleting with a backup, `config.yml` warnings. |
 | `crates/paper/test/ProximityRulesTest.kt` | Hide radius: `0`, negative and non-finite radii are off, the distance is straight-line and inclusive, other worlds are not near, and two players hide only when they share a crate. |
 | `crates/paper/test/CommandMapTest.kt` | The command map, walked with Brigadier's dispatcher and a sender that is a set of permissions: the whole staff map, what a player and each staff permission may see, the commands that run, the old names that do not exist, `give`/`take`/`open`/`migrate` option parsing and tab-completion, message pluralization, and the permissions (every registered node is asked for by a command, and the README lists each). |
 | `crates/paper/test/CrateToggleTest.kt` | A crate saved with `enabled: false` (what `admin disable` writes) loads back disabled and is switched on again by saving it enabled. |

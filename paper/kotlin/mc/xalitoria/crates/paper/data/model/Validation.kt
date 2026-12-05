@@ -36,13 +36,14 @@ object Validation {
         crate: CrateConfig,
         knownAnimations: Set<String> = emptySet(),
         knownCrates: Set<String> = emptySet(),
+        names: GameNames = GameNames.Unchecked,
     ): List<ConfigProblem> = buildList {
         if (!ID_PATTERN.matches(id)) {
             add(ConfigProblem("id", "'$id' must be 1–64 lowercase letters, digits, '_' or '-'"))
         }
-        validateItem("crate-item", crate.crateItem, this)
+        validateItem("crate-item", crate.crateItem, names, this)
         if (!crate.isMultiCrate) {
-            validateItem("key.item", crate.key.item, this)
+            validateItem("key.item", crate.key.item, names, this)
         }
         if (crate.cost.amount < 0.0) {
             add(ConfigProblem("cost.amount", "must not be negative"))
@@ -56,7 +57,16 @@ object Validation {
             add(ConfigProblem("display.entity", "is required when display.kind is ENTITY"))
         }
 
+        if (crate.display.kind == CrateDisplayKind.ENTITY) {
+            crate.display.entity?.takeIf { it.isNotBlank() }?.let { check("display.entity", names.entity(it), this) }
+        }
+        val holo = crate.hologram.animation
+        if (holo.type != HologramAnimationType.NONE && holo.prefixes.isEmpty()) {
+            warn("hologram.animation.prefixes", "is empty, so the ${holo.type} animation does nothing", this)
+        }
+
         if (crate.isMultiCrate) {
+            if (crate.rewards.isNotEmpty()) warn("rewards", "a multi-crate only lists other crates: its rewards are never won", this)
             val children = crate.multiCrate?.crates.orEmpty()
             for ([i, child] in children.withIndex()) {
                 if (child.equals(id, ignoreCase = true)) {
@@ -81,8 +91,11 @@ object Validation {
                     } else if (!reward.fallbackOnly && !reward.guaranteed) {
                         totalWeight += reward.weight
                     }
-                    validateItem("$base.display-item", reward.displayItem, this)
-                    reward.items.forEachIndexed { idx, item -> validateItem("$base.items[$idx]", item, this) }
+                    validateItem("$base.display-item", reward.displayItem, names, this)
+                    reward.items.forEachIndexed { idx, item -> validateItem("$base.items[$idx]", item, names, this) }
+                    if (!reward.rarity.equals("default", ignoreCase = true) && reward.rarity !in crate.tiers) {
+                        warn("$base.rarity", "there is no tier '${reward.rarity}' under tiers, so the crate's own effects are used", this)
+                    }
                     for (linked in reward.linkedRewards) {
                         if (linked == rewardId) {
                             add(ConfigProblem("$base.linked-rewards", "cannot link to itself"))
@@ -130,6 +143,12 @@ object Validation {
             }
         }
 
+        if (!crate.isMultiCrate && crate.obtain == ObtainMethod.STATIC && !crate.key.required &&
+            crate.cost.amount <= 0.0 && crate.permission.isNullOrBlank() && isNoTime(crate.cooldown.duration)
+        ) {
+            warn("key.required", "no key, cost, cooldown or permission: anyone can open it again and again", this)
+        }
+
         if (crate.obtain == ObtainMethod.LUCKY_CHEST) {
             val lc = crate.luckyChest
             if (lc == null) {
@@ -137,19 +156,21 @@ object Validation {
             } else {
                 if (lc.chance !in 0.0..100.0) add(ConfigProblem("lucky-chest.chance", "must be between 0 and 100"))
                 lc.despawnAfter?.let { checkDuration("lucky-chest.despawn-after", it, this) }
+                lc.blocks.forEachIndexed { i, block -> check("lucky-chest.blocks[$i]", names.block(block), this) }
             }
         }
 
-        crate.ambient.particles.forEachIndexed { i, p -> validateParticle("ambient.particles[$i]", p, this) }
-        crate.effects.particles.forEachIndexed { i, p -> validateParticle("effects.particles[$i]", p, this) }
-        crate.effects.sounds.forEachIndexed { i, s -> validateSound("effects.sounds[$i]", s, this) }
+        crate.ambient.particles.forEachIndexed { i, p -> validateParticle("ambient.particles[$i]", p, names, this) }
+        crate.effects.particles.forEachIndexed { i, p -> validateParticle("effects.particles[$i]", p, names, this) }
+        crate.effects.sounds.forEachIndexed { i, s -> validateSound("effects.sounds[$i]", s, names, this) }
         crate.tiers.forEach { [tierName, tier] ->
-            tier.particles.forEachIndexed { i, p -> validateParticle("tiers.$tierName.particles[$i]", p, this) }
-            tier.sounds.forEachIndexed { i, s -> validateSound("tiers.$tierName.sounds[$i]", s, this) }
+            tier.particles.forEachIndexed { i, p -> validateParticle("tiers.$tierName.particles[$i]", p, names, this) }
+            tier.sounds.forEachIndexed { i, s -> validateSound("tiers.$tierName.sounds[$i]", s, names, this) }
         }
     }
 
-    fun validateAnimation(id: String, anim: AnimationConfig): List<ConfigProblem> = buildList {
+    fun validateAnimation(id: String, anim: AnimationConfig, names: GameNames = GameNames.Unchecked): List<ConfigProblem> = buildList {
+        anim.fillers.forEach { [symbol, item] -> check("fillers.$symbol.material", names.item(item.material), this) }
         if (!ID_PATTERN.matches(id)) {
             add(ConfigProblem("id", "'$id' must be 1–64 lowercase letters, digits, '_' or '-'"))
         }
@@ -213,28 +234,48 @@ object Validation {
         }
     }
 
-    private fun validateItem(path: String, item: CrateItem, out: MutableList<ConfigProblem>) {
+    private fun validateItem(path: String, item: CrateItem, names: GameNames, out: MutableList<ConfigProblem>) {
         if (item.material.isBlank()) out.add(ConfigProblem("$path.material", "must not be blank"))
+        // Saved item data is the base of the item, so the material beside it is only read when the data is not.
+        else if (item.data == null) check("$path.material", names.item(item.material), out)
+        item.data?.let { check("$path.data", names.itemData(it), out) }
+        if (item.nbt != null) warn("$path.nbt", "is kept from a migration but not applied; set the item again in the in-game editor", out)
         if (item.amount !in 1..99) out.add(ConfigProblem("$path.amount", "must be between 1 and 99"))
         if (item.damage < 0) out.add(ConfigProblem("$path.damage", "must not be negative"))
         if (item.color != null && !HEX_COLOR.matches(item.color)) {
-            out.add(ConfigProblem("$path.color", "'${item.color}' must be a hex color like #RRGGBB", ConfigProblem.Severity.WARNING))
+            warn("$path.color", "'${item.color}' must be a hex color like #RRGGBB", out)
         }
+        item.enchantments.keys.forEach { check("$path.enchantments.$it", names.enchantment(it), out) }
+        item.flags.forEachIndexed { i, flag -> check("$path.flags[$i]", names.itemFlag(flag), out) }
     }
 
-    private fun validateParticle(path: String, particle: ParticleConfig, out: MutableList<ConfigProblem>) {
+    private fun validateParticle(path: String, particle: ParticleConfig, names: GameNames, out: MutableList<ConfigProblem>) {
         if (particle.type.isBlank()) out.add(ConfigProblem("$path.type", "must not be blank"))
+        else check("$path.type", names.particle(particle.type), out)
         if (particle.amount !in 1..500) out.add(ConfigProblem("$path.amount", "must be between 1 and 500"))
         if (particle.color != null && !HEX_COLOR.matches(particle.color)) {
-            out.add(ConfigProblem("$path.color", "'${particle.color}' must be #RRGGBB", ConfigProblem.Severity.WARNING))
+            warn("$path.color", "'${particle.color}' must be #RRGGBB", out)
         }
     }
 
-    private fun validateSound(path: String, sound: SoundConfig, out: MutableList<ConfigProblem>) {
+    private fun validateSound(path: String, sound: SoundConfig, names: GameNames, out: MutableList<ConfigProblem>) {
         if (sound.sound.isBlank()) out.add(ConfigProblem("$path.sound", "must not be blank"))
+        else check("$path.sound", names.sound(sound.sound), out)
         if (sound.volume < 0f) out.add(ConfigProblem("$path.volume", "must not be negative"))
-        if (sound.pitch !in 0f..2f) out.add(ConfigProblem("$path.pitch", "must be between 0.0 and 2.0", ConfigProblem.Severity.WARNING))
+        if (sound.pitch !in 0f..2f) warn("$path.pitch", "must be between 0.0 and 2.0", out)
     }
+
+    private fun warn(path: String, message: String, out: MutableList<ConfigProblem>) {
+        out.add(ConfigProblem(path, message, ConfigProblem.Severity.WARNING))
+    }
+
+    /** A warning when [problem] says something is wrong: the plugin has a stand-in for every name it cannot find. */
+    private fun check(path: String, problem: String?, out: MutableList<ConfigProblem>) {
+        if (problem != null) warn(path, problem, out)
+    }
+
+    private fun isNoTime(text: String): Boolean =
+        runCatching { parseDuration("duration", text).inWholeMilliseconds <= 0L }.getOrDefault(true)
 
     private fun checkDuration(path: String, text: String, out: MutableList<ConfigProblem>) {
         runCatching { parseDuration(path, text) }.onFailure {

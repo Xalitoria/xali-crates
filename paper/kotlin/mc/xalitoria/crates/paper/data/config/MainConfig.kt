@@ -2,8 +2,10 @@ package mc.xalitoria.crates.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
 import com.xalitoria.util.config.DatabaseConfig
+import com.xalitoria.util.kotlin.parseDuration
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.hologram.HologramProvider
@@ -343,6 +345,29 @@ data class MainConfig(
             val url: String = "https://crate.xali.to/relay",
             val token: String = "",
         )
+    }
+
+    /** Values that are read but cannot mean what they say: the plugin starts, uses its default for each, and lists them in `/xalicrates errors`. */
+    fun warnings(): List<ConfigProblem> = buildList {
+        fun duration(path: String, text: String) {
+            runCatching { parseDuration(path, text) }.onFailure {
+                add(ConfigProblem(path, it.message ?: "invalid duration '$text'", ConfigProblem.Severity.WARNING))
+            }
+        }
+        duration("crates.confirm-timeout", crates.confirmTimeout)
+        duration("crates.title-fade-in", crates.titleFadeIn)
+        duration("crates.title-stay", crates.titleStay)
+        duration("crates.title-fade-out", crates.titleFadeOut)
+        duration("lucky-chest.despawn-after", luckyChest.despawnAfter)
+        fun check(wrong: Boolean, path: String, message: String) {
+            if (wrong) add(ConfigProblem(path, message, ConfigProblem.Severity.WARNING))
+        }
+        check(history.maxPerPlayer < 0, "history.max-per-player", "must not be negative")
+        check(holograms.viewRange <= 0f, "holograms.view-range", "must be greater than 0")
+        check(holograms.refreshTicks !in 1..1200, "holograms.refresh-ticks", "must be between 1 and 1200")
+        check(particles.viewDistance < 0.0, "particles.view-distance", "must not be negative")
+        check(keys.acceptUntracked, "keys.accept-untracked", "is on: every copy of a key without a serial works")
+        check(!keys.requirePdcTag, "keys.require-pdc-tag", "is off: any item that looks like a key opens a crate, and copies cannot be told apart")
     }
 
     fun validate() {

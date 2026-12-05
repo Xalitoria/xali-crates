@@ -36,6 +36,7 @@ import org.bukkit.inventory.meta.PotionMeta
 import org.bukkit.inventory.meta.SkullMeta
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.potion.PotionEffect
+import java.util.Base64
 import java.util.UUID
 
 /**
@@ -55,7 +56,7 @@ class ItemFactory(private val plugin: XaliCrates) {
         keepName: Boolean = true,
         keepLore: Boolean = true,
     ): ItemStack {
-        val stack = resolveBaseStack(spec.material).clone()
+        val stack = spec.data?.let(::decodeItem) ?: resolveBaseStack(spec.material).clone()
         stack.amount = (amountOverride ?: spec.amount).coerceIn(1, 99)
 
         stack.editMeta { meta ->
@@ -79,7 +80,7 @@ class ItemFactory(private val plugin: XaliCrates) {
             if (spec.enchantments.isNotEmpty()) {
                 val enchRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT)
                 for ([name, level] in spec.enchantments) {
-                    val key = NamespacedKey.minecraft(normalizeKey(name))
+                    val key = NamespacedKey.fromString(normalizeKey(name)) ?: continue
                     val ench = enchRegistry.get(key) ?: continue
                     meta.addEnchant(ench, level, true)
                 }
@@ -101,7 +102,7 @@ class ItemFactory(private val plugin: XaliCrates) {
             if (spec.potionEffects.isNotEmpty() && meta is PotionMeta) {
                 val potRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.MOB_EFFECT)
                 for (eff in spec.potionEffects) {
-                    val type = potRegistry.get(NamespacedKey.minecraft(normalizeKey(eff.effect))) ?: continue
+                    val type = potRegistry.get(NamespacedKey.fromString(normalizeKey(eff.effect)) ?: continue) ?: continue
                     meta.addCustomEffect(PotionEffect(type, eff.duration, eff.amplifier), true)
                 }
             }
@@ -109,7 +110,7 @@ class ItemFactory(private val plugin: XaliCrates) {
             if (spec.patterns.isNotEmpty() && meta is BannerMeta) {
                 val patRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.BANNER_PATTERN)
                 for (pat in spec.patterns) {
-                    val patternType = patRegistry.get(NamespacedKey.minecraft(normalizeKey(pat.pattern))) ?: continue
+                    val patternType = patRegistry.get(NamespacedKey.fromString(normalizeKey(pat.pattern)) ?: continue) ?: continue
                     val dye = runCatching { DyeColor.valueOf(pat.color.uppercase()) }.getOrDefault(DyeColor.WHITE)
                     meta.addPattern(Pattern(dye, patternType))
                 }
@@ -129,11 +130,11 @@ class ItemFactory(private val plugin: XaliCrates) {
             if (spec.attributes.isNotEmpty()) {
                 val attrRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.ATTRIBUTE)
                 for ([idx, attrSpec] in spec.attributes.withIndex()) {
-                    val attr = attrRegistry.get(NamespacedKey.minecraft(normalizeKey(attrSpec.attribute))) ?: continue
+                    val attr = attrRegistry.get(NamespacedKey.fromString(normalizeKey(attrSpec.attribute)) ?: continue) ?: continue
                     val op = runCatching { AttributeModifier.Operation.valueOf(attrSpec.operation.uppercase()) }
                         .getOrDefault(AttributeModifier.Operation.ADD_NUMBER)
                     val slot = attrSpec.slot?.let { parseSlotGroup(it) } ?: EquipmentSlotGroup.ANY
-                    val mod = AttributeModifier(NamespacedKey(plugin, "attr_${idx}_${attrSpec.attribute.lowercase()}"), attrSpec.amount, op, slot)
+                    val mod = AttributeModifier(NamespacedKey(plugin, "attr_${idx}_${attr.key.key}"), attrSpec.amount, op, slot)
                     meta.addAttributeModifier(attr, mod)
                 }
             }
@@ -345,6 +346,10 @@ class ItemFactory(private val plugin: XaliCrates) {
     }
 
     companion object {
+        /** The item saved as [data] (Base64 of the server's own item bytes), or null when it cannot be read. */
+        fun decodeItem(data: String): ItemStack? =
+            runCatching { ItemStack.deserializeBytes(Base64.getDecoder().decode(data)) }.getOrNull()
+
         /** What `%serial%` reads on a key item that has none. */
         private const val NO_SERIAL = "--------"
 

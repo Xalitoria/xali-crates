@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper.service
 
+import com.charleskorn.kaml.UnknownPropertyException
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
@@ -12,6 +13,7 @@ import mc.xalitoria.crates.paper.data.model.CrateActionType
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FireworkConfig
+import mc.xalitoria.crates.paper.data.model.GameNames
 import mc.xalitoria.crates.paper.data.model.GiveItemConfig
 import mc.xalitoria.crates.paper.data.model.HologramConfig
 import mc.xalitoria.crates.paper.data.model.KeyConfig
@@ -25,6 +27,7 @@ import mc.xalitoria.crates.paper.data.model.RewardConfig
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.data.model.TierConfig
 import mc.xalitoria.crates.paper.data.model.Validation
+import kotlinx.serialization.KSerializer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -55,6 +58,22 @@ object CrateRegistry {
         ),
     )
 
+    private val strictYaml = Yaml(configuration = YamlConfiguration(strictMode = true))
+
+    /**
+     * A warning for a setting in [text] that nothing reads, which the lenient [yaml] passes over: usually a typo whose
+     * setting is silently at its default. Only the first one is found.
+     */
+    fun <T> unknownSetting(serializer: KSerializer<T>, text: String): ConfigProblem? {
+        val failure = runCatching { strictYaml.decodeFromString(serializer, text) }.exceptionOrNull()
+        val unknown = failure as? UnknownPropertyException ?: return null
+        return ConfigProblem(
+            unknown.path.toHumanReadableString(),
+            "unknown setting '${unknown.propertyName}' on line ${unknown.line} is ignored",
+            ConfigProblem.Severity.WARNING,
+        )
+    }
+
     fun writeDefaultsIfEmpty(dataDir: Path) {
         val cratesDir = dataDir.resolve("crates")
         val animsDir = dataDir.resolve("animations")
@@ -69,7 +88,7 @@ object CrateRegistry {
         }
     }
 
-    fun loadAll(dataDir: Path): LoadedCatalog {
+    fun loadAll(dataDir: Path, names: GameNames = GameNames.Unchecked): LoadedCatalog {
         val cratesDir = dataDir.resolve("crates").also { it.createDirectories() }
         val animsDir = dataDir.resolve("animations").also { it.createDirectories() }
 
@@ -79,8 +98,9 @@ object CrateRegistry {
         listYamlFiles(animsDir).forEach { file ->
             val id = file.nameWithoutExtension.lowercase()
             try {
-                val anim = yaml.decodeFromString(AnimationConfig.serializer(), file.readText())
-                val issues = Validation.validateAnimation(id, anim)
+                val text = file.readText()
+                val anim = yaml.decodeFromString(AnimationConfig.serializer(), text)
+                val issues = Validation.validateAnimation(id, anim, names) + listOfNotNull(unknownSetting(AnimationConfig.serializer(), text))
                 if (issues.isNotEmpty()) problems.getOrPut("animations/$id") { mutableListOf() }.addAll(issues)
                 if (issues.none { it.severity == ConfigProblem.Severity.ERROR }) {
                     animations[id] = anim
@@ -95,7 +115,13 @@ object CrateRegistry {
         listYamlFiles(cratesDir).forEach { file ->
             val id = file.nameWithoutExtension.lowercase()
             try {
-                rawCrates[id] = yaml.decodeFromString(CrateConfig.serializer(), file.readText())
+                if (id in rawCrates) {
+                    problems.getOrPut("crates/$id") { mutableListOf() }
+                        .add(ConfigProblem("file", "there is more than one file for this crate; ${file.fileName} is used", ConfigProblem.Severity.WARNING))
+                }
+                val text = file.readText()
+                rawCrates[id] = yaml.decodeFromString(CrateConfig.serializer(), text)
+                unknownSetting(CrateConfig.serializer(), text)?.let { problems.getOrPut("crates/$id") { mutableListOf() }.add(it) }
             } catch (e: Exception) {
                 problems.getOrPut("crates/$id") { mutableListOf() }
                     .add(ConfigProblem("file", e.message ?: e::class.simpleName.orEmpty()))
@@ -105,7 +131,7 @@ object CrateRegistry {
         val crates = linkedMapOf<String, CrateConfig>()
         val allIds = rawCrates.keys
         for ([id, crate] in rawCrates) {
-            val issues = Validation.validateCrate(id, crate, animations.keys, allIds)
+            val issues = Validation.validateCrate(id, crate, animations.keys, allIds, names)
             if (issues.isNotEmpty()) problems.getOrPut("crates/$id") { mutableListOf() }.addAll(issues)
             if (issues.none { it.severity == ConfigProblem.Severity.ERROR }) {
                 crates[id] = crate
@@ -119,7 +145,7 @@ object CrateRegistry {
         val cleanId = id.lowercase()
         require(Validation.ID_PATTERN.matches(cleanId)) { "Invalid crate id '$id'" }
         cratesDir.createDirectories()
-        val target = cratesDir.resolve("$cleanId.yml")
+        val target = crateFile(cratesDir, cleanId) ?: cratesDir.resolve("$cleanId.yml")
         val text = yaml.encodeToString(CrateConfig.serializer(), crate) + "\n"
         atomicWrite(target, text)
     }
@@ -133,11 +159,21 @@ object CrateRegistry {
         atomicWrite(target, text)
     }
 
-    fun deleteCrateFile(cratesDir: Path, id: String): Boolean {
+    /** The file [id] is read from, or null when there is none. With both endings there, `.yml` is the one that counts. */
+    fun crateFile(cratesDir: Path, id: String): Path? {
         val clean = id.lowercase()
-        val yml = Files.deleteIfExists(cratesDir.resolve("$clean.yml"))
-        val yaml = Files.deleteIfExists(cratesDir.resolve("$clean.yaml"))
-        return yml || yaml
+        if (!Validation.ID_PATTERN.matches(clean)) return null
+        return listOf("yml", "yaml").map { cratesDir.resolve("$clean.$it") }.firstOrNull { it.exists() }
+    }
+
+    /** Removes the files of crate [id], keeping each beside itself as `.bak`. */
+    fun deleteCrateFile(cratesDir: Path, id: String): Boolean {
+        var deleted = false
+        while (true) {
+            val file = crateFile(cratesDir, id) ?: return deleted
+            Files.move(file, file.resolveSibling("${file.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
+            deleted = true
+        }
     }
 
     fun deleteAnimationFile(animsDir: Path, id: String): Boolean {

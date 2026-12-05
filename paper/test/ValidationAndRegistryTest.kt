@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper
 
+import mc.xalitoria.crates.paper.data.config.MainConfig
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.AnimationStage
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
@@ -8,15 +9,20 @@ import mc.xalitoria.crates.paper.data.model.CrateDisplayConfig
 import mc.xalitoria.crates.paper.data.model.CrateDisplayKind
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FallbackRewardConfig
+import mc.xalitoria.crates.paper.data.model.GameNames
+import mc.xalitoria.crates.paper.data.model.GiveItemConfig
 import mc.xalitoria.crates.paper.data.model.MultiCrateConfig
+import mc.xalitoria.crates.paper.data.model.OpenEffectsConfig
 import mc.xalitoria.crates.paper.data.model.OpeningConfig
 import mc.xalitoria.crates.paper.data.model.RewardConfig
+import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.data.model.Validation
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 
 class ValidationAndRegistryTest {
@@ -77,5 +83,67 @@ class ValidationAndRegistryTest {
         val problems = Validation.validateAnimation("broken", bad)
         assertTrue(problems.any { it.path.startsWith("stages[0].grid") })
         assertEquals(ConfigProblem.Severity.ERROR, problems.first().severity)
+    }
+
+    @Test
+    fun namesTheGameDoesNotHaveAreWarnings() {
+        val names = object : GameNames {
+            override fun item(spec: String) = if (spec == "dimond") "there is no material '$spec'" else null
+            override fun enchantment(name: String) = if (name == "sharpnes") "there is no enchantment '$name'" else null
+            override fun sound(key: String) = "there is no sound '$key'"
+        }
+        val crate = CrateConfig(
+            effects = OpenEffectsConfig(sounds = [SoundConfig("entity.nothing")]),
+            rewards = mapOf(
+                "typo" to RewardConfig(
+                    rarity = "rarre",
+                    displayItem = CrateItem("dimond", enchantments = mapOf("sharpnes" to 1)),
+                    giveItem = GiveItemConfig(enabled = true),
+                ),
+            ),
+        )
+
+        val problems = Validation.validateCrate("test", crate, names = names)
+
+        assertEquals(
+            setOf("rewards.typo.display-item.material", "rewards.typo.display-item.enchantments.sharpnes", "rewards.typo.rarity", "effects.sounds[0].sound"),
+            problems.map { it.path }.toSet(),
+        )
+        assertTrue(problems.none { it.severity == ConfigProblem.Severity.ERROR }, "a crate with a typo still loads")
+    }
+
+    @Test
+    fun aSettingNothingReadsIsReported(@TempDir dir: Path) {
+        CrateRegistry.writeDefaultsIfEmpty(dir)
+        val file = dir.resolve("crates/starter.yml")
+        Files.writeString(file, Files.readString(file) + "wieght: 3\n")
+
+        val loaded = CrateRegistry.loadAll(dir)
+
+        assertTrue("starter" in loaded.crates)
+        assertTrue(loaded.problems.getValue("crates/starter").any { "wieght" in it.message })
+        assertTrue(loaded.problems.keys == setOf("crates/starter"), "the shipped files have no unknown setting: ${loaded.problems}")
+    }
+
+    @Test
+    fun aCrateIsSavedBackToItsOwnFileAndDeletingKeepsACopy(@TempDir dir: Path) {
+        val crates = dir.resolve("crates")
+        Files.createDirectories(crates)
+        Files.writeString(crates.resolve("old.yaml"), "enabled: true\n")
+
+        CrateRegistry.saveCrate(crates, "old", CrateConfig(enabled = false))
+
+        assertTrue(Files.notExists(crates.resolve("old.yml")))
+        assertTrue(CrateRegistry.deleteCrateFile(crates, "old"))
+        assertTrue(Files.exists(crates.resolve("old.yaml.bak")))
+        assertTrue(Files.notExists(crates.resolve("old.yaml")))
+    }
+
+    @Test
+    fun badSettingsInTheMainConfigAreListed() {
+        val config = MainConfig(crates = MainConfig.CratesSettings(confirmTimeout = "soon"))
+
+        assertEquals(listOf("crates.confirm-timeout"), config.warnings().map { it.path })
+        assertEquals(emptyList<ConfigProblem>(), MainConfig().warnings())
     }
 }
