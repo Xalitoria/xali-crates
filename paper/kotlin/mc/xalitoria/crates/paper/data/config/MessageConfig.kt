@@ -273,7 +273,7 @@ data class MessageConfig(
         private val invalidUnknown: String = "$PREFIX&cThat is not a real key (#{serial}). It was removed.",
         @YamlComment("Placeholders: {serial}")
         @SerialName("invalid-revoked")
-        private val invalidRevoked: String = "$PREFIX&cThat key (#{serial}) was cancelled by staff. It was removed.",
+        private val invalidRevoked: String = "$PREFIX&cThat key (#{serial}) was canceled by staff. It was removed.",
         @SerialName("untracked")
         val untracked: String = "&cThat key has no serial number and cannot be used any more. Ask staff for a new one.",
         @SerialName("not-in-creative")

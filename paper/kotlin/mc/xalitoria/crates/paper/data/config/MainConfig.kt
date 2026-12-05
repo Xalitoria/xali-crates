@@ -351,7 +351,7 @@ data class MainConfig(
     fun warnings(): List<ConfigProblem> = buildList {
         fun duration(path: String, text: String) {
             runCatching { parseDuration(path, text) }.onFailure {
-                add(ConfigProblem(path, it.message ?: "invalid duration '$text'", ConfigProblem.Severity.WARNING))
+                add(ConfigProblem(path, it.message?.removePrefix("$path: ") ?: "invalid duration '$text'", ConfigProblem.Severity.WARNING))
             }
         }
         duration("crates.confirm-timeout", crates.confirmTimeout)

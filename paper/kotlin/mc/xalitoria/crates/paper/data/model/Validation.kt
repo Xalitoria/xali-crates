@@ -279,7 +279,7 @@ object Validation {
 
     private fun checkDuration(path: String, text: String, out: MutableList<ConfigProblem>) {
         runCatching { parseDuration(path, text) }.onFailure {
-            out.add(ConfigProblem(path, it.message ?: "invalid duration '$text'"))
+            out.add(ConfigProblem(path, it.message?.removePrefix("$path: ") ?: "invalid duration '$text'"))
         }
     }
 

@@ -49,7 +49,7 @@ enum class KeyRejection {
     /** The serial was used before: the item is a copy. */
     USED,
 
-    /** Staff cancelled this key. */
+    /** Staff canceled this key. */
     REVOKED,
 }
 

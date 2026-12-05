@@ -65,7 +65,7 @@ enum class KeyState {
     /** Turned into a virtual key because the item could not be handed over or back. */
     CONVERTED,
 
-    /** Cancelled by staff with `revoke`. */
+    /** Canceled by staff with `revoke`. */
     REVOKED,
 }
 

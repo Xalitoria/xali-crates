@@ -272,6 +272,10 @@ Players who stand within `hide-radius` blocks (straight line from the middle of 
 /xalicrates migrate specializedcrates --overwrite
 ```
 
+Physical keys players still hold from SpecializedCrates have no serial and none of XaliCrates' marks. To honor them for
+a while set `keys.require-pdc-tag: false` (see [Physical keys](#physical-keys): copies of those cannot be told apart), or
+have staff exchange them with `give`.
+
 Converts `Crates/*.crate`, `Crates/*.multicrate`, legacy `Rewards.yml`, `animations/*.yml`, `ActiveCrates.db`, `PlayerData.db`, `PlayerData/*.db`, and MySQL `scPlayerStats` (`SQL.yml`), and generates XaliMenu `.conf` menus for custom preview inventories and multi-crates.
 
 ## Placeholders
