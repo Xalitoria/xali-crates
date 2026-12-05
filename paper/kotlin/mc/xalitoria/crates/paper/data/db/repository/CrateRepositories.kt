@@ -148,21 +148,24 @@ object VirtualBalanceRepository {
 
     suspend fun giveKeys(player: UUID, crateId: String, amount: Int): Int {
         require(amount >= 1) { "amount must be >= 1" }
-        return dbTransaction {
-            val id = player.toKotlinUuid()
-            ensure(player, crateId)
-            val updated = VirtualBalanceTable.update({
-                (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) and (VirtualBalanceTable.keys lessEq Int.MAX_VALUE - amount)
-            }) {
-                it[keys] = keys + amount
-            }
-            if (updated == 0) {
-                VirtualBalanceTable.update({ (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) }) {
-                    it[keys] = Int.MAX_VALUE
-                }
-            }
-            read(player, crateId)!!.keys
+        return dbTransaction { addKeys(player, crateId, amount) }
+    }
+
+    /** [giveKeys] as a step of a larger transaction. */
+    internal fun JdbcTransaction.addKeys(player: UUID, crateId: String, amount: Int): Int {
+        val id = player.toKotlinUuid()
+        ensure(player, crateId)
+        val updated = VirtualBalanceTable.update({
+            (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) and (VirtualBalanceTable.keys lessEq Int.MAX_VALUE - amount)
+        }) {
+            it[keys] = keys + amount
         }
+        if (updated == 0) {
+            VirtualBalanceTable.update({ (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) }) {
+                it[keys] = Int.MAX_VALUE
+            }
+        }
+        return read(player, crateId)!!.keys
     }
 
     /** Atomically consumes [amount] keys if available; returns true if deducted. */
@@ -182,19 +185,23 @@ object VirtualBalanceRepository {
     /** Takes up to [amount] keys from [player]; returns how many were actually taken. */
     suspend fun takeKeys(player: UUID, crateId: String, amount: Int): Int {
         require(amount >= 1) { "amount must be >= 1" }
-        return dbTransaction {
-            val id = player.toKotlinUuid()
-            val updated = VirtualBalanceTable.update({
-                (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) and (VirtualBalanceTable.keys greaterEq amount)
-            }) {
-                it[keys] = keys - amount
-            }
-            if (updated > 0) return@dbTransaction amount
-            val held = read(player, crateId)?.keys ?: 0
-            if (held > 0 && VirtualBalanceTable.update({
-                    (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) and (VirtualBalanceTable.keys eq held)
-                }) { it[keys] = 0 } > 0) held else 0
+        return dbTransaction { removeKeys(player, crateId, amount) }
+    }
+
+    /** [takeKeys] as a step of a larger transaction. */
+    internal fun JdbcTransaction.removeKeys(player: UUID, crateId: String, amount: Int): Int {
+        val id = player.toKotlinUuid()
+        val updated = VirtualBalanceTable.update({
+            (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) and (VirtualBalanceTable.keys greaterEq amount)
+        }) {
+            it[keys] = keys - amount
         }
+        if (updated > 0) return amount
+        val held = read(player, crateId)?.keys ?: 0
+        return if (held > 0 && VirtualBalanceTable.update({
+                (VirtualBalanceTable.player eq id) and (VirtualBalanceTable.crateId eq crateId) and (VirtualBalanceTable.keys eq held)
+            }) { it[keys] = 0 } > 0
+        ) held else 0
     }
 
     /** Transfers [amount] keys from [from] to [to] in one transaction (touching rows in UUID order to prevent InnoDB deadlocks). */

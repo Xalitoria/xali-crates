@@ -45,6 +45,7 @@ import java.util.UUID
 class ItemFactory(private val plugin: XaliCrates) {
     val crateTagKey = NamespacedKey(plugin, "crate")
     val keyTagKey = NamespacedKey(plugin, "key")
+    val keySerialTagKey = NamespacedKey(plugin, "key_serial")
     val rewardTagKey = NamespacedKey(plugin, "reward")
 
     fun build(
@@ -154,13 +155,42 @@ class ItemFactory(private val plugin: XaliCrates) {
         return stack
     }
 
-    fun buildKeyItem(crateId: String, amount: Int = 1): ItemStack? {
+    /**
+     * What the key of [crateId] looks like. It carries no serial, so it opens nothing (unless `keys.accept-untracked`):
+     * it is for menus and for comparing. A key to hand out comes from [buildIssuedKey].
+     */
+    fun buildKeyItem(crateId: String, amount: Int = 1): ItemStack? = buildKey(crateId, amount, NO_SERIAL)
+
+    /** The item of the one key recorded as [serial]. It never stacks: one item is one use. */
+    fun buildIssuedKey(crateId: String, serial: UUID): ItemStack? {
+        val stack = buildKey(crateId, 1, serial.toString().take(8)) ?: return null
+        stack.editMeta { it.persistentDataContainer.set(keySerialTagKey, PersistentDataType.STRING, serial.toString()) }
+        stack.setData(DataComponentTypes.MAX_STACK_SIZE, 1)
+        return stack
+    }
+
+    private fun buildKey(crateId: String, amount: Int, shortSerial: String): ItemStack? {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return null
-        val stack = build(crate.key.item, amountOverride = amount)
+        val stack = build(crate.key.item, amountOverride = amount, placeholders = mapOf("%serial%" to shortSerial))
         stack.editMeta { it.persistentDataContainer.set(keyTagKey, PersistentDataType.STRING, id) }
         return stack
     }
+
+    /**
+     * The serial written on a key item, or null when it has none. Item data can be written by anyone in creative mode: a
+     * serial that cannot be read is the all-zero one, which was never made.
+     */
+    fun keySerialOf(stack: ItemStack?): UUID? {
+        if (stack == null || stack.type.isAir) return null
+        val data = stack.persistentDataContainer
+        if (!data.has(keySerialTagKey)) return null
+        val raw = if (data.has(keySerialTagKey, PersistentDataType.STRING)) data.get(keySerialTagKey, PersistentDataType.STRING) else null
+        return raw?.takeIf { it.length == 36 }?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: UUID(0L, 0L)
+    }
+
+    /** Whether the item says it is a key because XaliCrates tagged it, not because it looks like one. */
+    fun hasKeyTag(stack: ItemStack): Boolean = stack.persistentDataContainer.has(keyTagKey)
 
     fun buildRewardPreviewItem(crateId: String, rewardId: String): ItemStack? {
         val id = crateId.lowercase()
@@ -315,6 +345,9 @@ class ItemFactory(private val plugin: XaliCrates) {
     }
 
     companion object {
+        /** What `%serial%` reads on a key item that has none. */
+        private const val NO_SERIAL = "--------"
+
         fun normalizeKey(raw: String): String =
             raw.trim().lowercase().removePrefix("minecraft:").replace(' ', '_')
 

@@ -177,8 +177,8 @@ class CommandMapTest {
     @Test
     fun everyCommandNodeIsOneTheCommandsNeed() {
         val full = usage(everything)
-        // Lucky chests and the placement bypass are checked by the listeners, not by a command.
-        for (node in everything - Permissions.LUCKY_CHEST - Permissions.PLACE_BYPASS) {
+        // Lucky chests and the placement bypass are checked by the listeners, not by a command; alerts are only received.
+        for (node in everything - Permissions.LUCKY_CHEST - Permissions.PLACE_BYPASS - Permissions.ALERTS) {
             assertTrue(usage(everything - node) != full, "$node is registered but no command asks for it")
         }
     }

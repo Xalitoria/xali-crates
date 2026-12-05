@@ -8,6 +8,7 @@ import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.XaliCrates.Companion.debug
 import mc.xalitoria.crates.paper.data.db.tables.CooldownTable
 import mc.xalitoria.crates.paper.data.db.tables.HistoryTable
+import mc.xalitoria.crates.paper.data.db.tables.PhysicalKeyTable
 import mc.xalitoria.crates.paper.data.db.tables.PlacedCrateTable
 import mc.xalitoria.crates.paper.data.db.tables.VirtualBalanceTable
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -35,7 +36,7 @@ object DatabaseManager {
         database = Databases.connect(source)
         debug("Attaching database: prefix='{0}'", tablePrefix)
 
-        Databases.migrate(database, PlacedCrateTable, VirtualBalanceTable, CooldownTable, HistoryTable) { debug("Schema statement: {0}", it) }
+        Databases.migrate(database, PlacedCrateTable, VirtualBalanceTable, CooldownTable, HistoryTable, PhysicalKeyTable) { debug("Schema statement: {0}", it) }
     }
 
     fun close() {

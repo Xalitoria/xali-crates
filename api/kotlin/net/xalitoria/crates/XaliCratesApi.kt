@@ -42,13 +42,19 @@ interface XaliCratesApi {
     /** Takes up to [amount] virtual crates for [crateId] from [player]; completes with how many were taken. */
     fun takeVirtualCrates(player: UUID, crateId: String, amount: Int): CompletableFuture<Int>
 
-    /** Builds a physical key [ItemStack] for [crateId], or null if the crate does not exist. */
+    /**
+     * Builds an item that looks like the key of [crateId], or null if the crate does not exist. It carries no serial and
+     * opens nothing: to hand out keys use [givePhysicalKeys], which records each one.
+     */
     fun createKeyItem(crateId: String, amount: Int): ItemStack?
 
     /** Builds a physical crate [ItemStack] for [crateId], or null if the crate does not exist. */
     fun createCrateItem(crateId: String, amount: Int): ItemStack?
 
-    /** Gives [amount] physical keys to [player] (falling back to virtual/redeem/drop according to config). */
+    /**
+     * Gives [amount] physical keys to [player], each with its own serial (those that do not fit become virtual keys, or
+     * follow the config). Returns at once; false when the crate does not exist or [amount] is not positive.
+     */
     fun givePhysicalKeys(player: Player, crateId: String, amount: Int): Boolean
 
     /** Gives [amount] physical crates to [player]. */

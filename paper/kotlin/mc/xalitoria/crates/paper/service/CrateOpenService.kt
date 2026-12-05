@@ -12,6 +12,8 @@ import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.db.repository.CooldownRepository
 import mc.xalitoria.crates.paper.data.db.repository.HistoryRecord
 import mc.xalitoria.crates.paper.data.db.repository.HistoryRepository
+import mc.xalitoria.crates.paper.data.db.repository.KeyUser
+import mc.xalitoria.crates.paper.data.db.repository.PhysicalKeyRepository
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
 import mc.xalitoria.crates.paper.data.db.repository.VirtualBalanceRepository
 import mc.xalitoria.crates.paper.data.model.CrateConfig
@@ -185,7 +187,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
             val needKeyNow = crate.key.required && (!keyOrEcoNow || hasKeyNow)
             val needEcoNow = costNow > 0.0 && (!keyOrEcoNow || !hasKeyNow)
             if (needKeyNow && !hasKeyNow) {
-                player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+                tellMissingKey(player, id, crate)
                 pushBack(player, placed != null)
                 return false
             }
@@ -254,6 +256,15 @@ class CrateOpenService(private val plugin: XaliCrates) {
         return ok
     }
 
+    private fun tellMissingKey(player: Player, crateId: String, crate: CrateConfig) {
+        val msg = plugin.messageConfig.data
+        player send when {
+            plugin.keys.holdsUntrackedKey(player, crateId) -> msg.keys.untracked
+            !plugin.keys.mayUsePhysical(player) && plugin.keys.countPhysicalKeys(player, crateId) > 0 -> msg.keys.notInCreative
+            else -> msg.crate.missingKey(plugin.filler, plugin.displayNameOf(crateId, crate), crate.key.item.name ?: crate.key.item.material)
+        }
+    }
+
     private fun consumePaymentAndStart(
         player: Player,
         crateId: String,
@@ -268,7 +279,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
     ): Boolean {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
-        val hasPhysical = plugin.keys.countPhysicalKeys(player, crateId) > 0
+        val hasPhysical = plugin.keys.mayUsePhysical(player) && plugin.keys.countPhysicalKeys(player, crateId) > 0
         val hasVirtual = plugin.keys.cachedBalance(player.uniqueId, crateId).keys > 0
         val hasKey = hasPhysical || hasVirtual
         val cost = crate.cost.amount.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
@@ -281,7 +292,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val useEco = cost > 0.0 && (!keyOrEco || !hasKey)
 
         if (useKey && !hasKey) {
-            player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+            tellMissingKey(player, crateId, crate)
             pushBack(player, placed != null)
             return false
         }
@@ -306,17 +317,22 @@ class CrateOpenService(private val plugin: XaliCrates) {
             player send msg.crate.insufficientFunds(plugin.filler, eco.format(cost, crate.cost.currency), crateDisplay)
             return false
         }
+        val refundMoney = { if (useEco) runCatching { eco?.deposit(player, cost, crate.cost.currency) } }
+
+        // The item leaves the inventory here, before the ledger is asked, so a second click finds nothing to use.
+        val taken = if (useKey && !takeVirtualKey) plugin.keys.takePhysicalKeys(player, crateId, 1) else []
+        if (useKey && !takeVirtualKey && taken.isEmpty()) {
+            refundMoney()
+            tellMissingKey(player, crateId, crate)
+            return false
+        }
 
         val consumeVirtualCrate = virtual && plugin.config.data.virtual.requireVirtualCrateAndKey
-        if (!takeVirtualKey && !consumeVirtualCrate) {
-            if (useKey && !plugin.keys.consumePhysicalKey(player, crateId)) {
-                if (useEco) eco?.deposit(player, cost, crate.cost.currency)
-                player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
-                return false
-            }
+        if (!takeVirtualKey && !consumeVirtualCrate && taken.serials.isEmpty()) {
+            // Nothing for the database: no key, or one without a serial.
             if (onConfirmedStart != null && !onConfirmedStart()) {
-                if (useEco) eco?.deposit(player, cost, crate.cost.currency)
-                if (useKey) plugin.keys.givePhysicalKeys(player, crateId, 1)
+                refundMoney()
+                taken.forEach { player.inventory.addItem(it.item) }
                 return false
             }
             applyCooldown(player, crateId, crate, placed)
@@ -324,128 +340,71 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return true
         }
 
-        if (!openingInFlight.add(player.uniqueId)) {
-            if (useEco) eco?.deposit(player, cost, crate.cost.currency)
-            player send msg.crate.alreadyOpening
-            return false
-        }
-
         val playerId = player.uniqueId
-        // Atomic async DB consumption for virtual key / virtual crate
+        openingInFlight.add(playerId)
         plugin.scope.launch {
-            var keyOk = false
-            var crateOk = false
-            try {
-                withContext(NonCancellable) {
-                    keyOk = if (takeVirtualKey) VirtualBalanceRepository.consumeKeys(playerId, crateId, 1) else true
-                    crateOk = if (keyOk && consumeVirtualCrate) VirtualBalanceRepository.consumeCrates(playerId, crateId, 1) else keyOk
-                    if (keyOk && !crateOk && takeVirtualKey) VirtualBalanceRepository.giveKeys(playerId, crateId, 1)
+            withContext(NonCancellable) {
+                var keyOk = false
+                var crateOk = false
+                var refused = false
+                var failed = false
+                try {
+                    keyOk = when {
+                        takeVirtualKey -> VirtualBalanceRepository.consumeKeys(playerId, crateId, 1)
+                        taken.serials.isNotEmpty() -> {
+                            val result = PhysicalKeyRepository.spend(taken.serials, crateId, KeyUser(playerId, player.name))
+                            refused = result.rejected.isNotEmpty()
+                            plugin.keys.reportRejected(player, crateId, result.rejected)
+                            result.spent.isNotEmpty()
+                        }
+                        else -> true
+                    }
+                    crateOk = keyOk && (!consumeVirtualCrate || VirtualBalanceRepository.consumeCrates(playerId, crateId, 1))
+                } catch (e: Exception) {
+                    failed = true
+                    plugin.logger.warning("Failed to use up a key or virtual crate for ${player.name}: ${e.message}")
+                }
+
+                suspend fun undo() {
+                    onAbortClaim()
+                    refundMoney()
+                    if (keyOk && takeVirtualKey) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, 1) }
+                    // A refused item is gone for good; anything else goes back.
+                    if (!refused) plugin.keys.returnKeys(player, crateId, taken)
                     runCatching { plugin.keys.load(playerId) }
                 }
-            } catch (e: Throwable) {
-                openingInFlight.remove(playerId)
-                onAbortClaim()
-                if (useEco) runCatching { eco?.deposit(player, cost, crate.cost.currency) }
-                if (keyOk && takeVirtualKey && !crateOk) {
-                    plugin.scope.launch(NonCancellable) {
-                        runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, 1) }
-                        runCatching { plugin.keys.load(playerId) }
-                    }
-                }
-                plugin.logger.warning("Failed to consume virtual crate balance for ${player.name}: ${e.message}")
-                return@launch
-            }
 
-            val refundOnRetire: () -> Unit = {
-                openingInFlight.remove(playerId)
-                onAbortClaim()
-                if (useEco) runCatching { eco?.deposit(player, cost, crate.cost.currency) }
-                if (keyOk && crateOk && (takeVirtualKey || consumeVirtualCrate)) {
-                    plugin.scope.launch(NonCancellable) {
-                        if (takeVirtualKey) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, 1) }
+                try {
+                    if (failed || !keyOk || !crateOk) {
+                        undo()
+                        plugin.keys.onPlayer(player) {
+                            when {
+                                failed -> player send msg.keys.ledgerFailed
+                                refused -> Unit
+                                !keyOk -> tellMissingKey(player, crateId, crate)
+                                else -> player send msg.crate.missingVirtualCrate(plugin.filler, crateDisplay)
+                            }
+                        }
+                        return@withContext
+                    }
+                    runCatching { plugin.keys.load(playerId) }
+                    val started = plugin.keys.onPlayer(player) {
+                        openingInFlight.remove(playerId)
+                        if (onConfirmedStart != null && !onConfirmedStart()) return@onPlayer false
+                        applyCooldown(player, crateId, crate, placed)
+                        startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
+                        true
+                    }
+                    if (started != true) {
+                        undo()
                         if (consumeVirtualCrate) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, 1) }
                     }
+                } finally {
+                    openingInFlight.remove(playerId)
                 }
             }
-
-            if (!plugin.isEnabled) {
-                refundOnRetire()
-                return@launch
-            }
-
-            val scheduled = runCatching {
-                player.scheduler.run(plugin, {
-                    openingInFlight.remove(playerId)
-                    if (!player.isOnline || player.isDead) {
-                        refundOnRetire()
-                        return@run
-                    }
-                    if (!keyOk || !crateOk) {
-                        onAbortClaim()
-                        if (useEco) eco?.deposit(player, cost, crate.cost.currency)
-                        if (!keyOk) player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
-                        else player send msg.crate.missingVirtualCrate(plugin.filler, crateDisplay)
-                        return@run
-                    }
-                    if (useKey && !takeVirtualKey && !plugin.keys.consumePhysicalKey(player, crateId)) {
-                        onAbortClaim()
-                        if (useEco) eco?.deposit(player, cost, crate.cost.currency)
-                        if (consumeVirtualCrate) plugin.scope.launch(NonCancellable) {
-                            VirtualBalanceRepository.giveCrates(playerId, crateId, 1)
-                            runCatching { plugin.keys.load(playerId) }
-                        }
-                        player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
-                        return@run
-                    }
-                    if (onConfirmedStart != null && !onConfirmedStart()) {
-                        onAbortClaim()
-                        if (useEco) eco?.deposit(player, cost, crate.cost.currency)
-                        if (useKey && !takeVirtualKey) plugin.keys.givePhysicalKeys(player, crateId, 1)
-                        if (takeVirtualKey || consumeVirtualCrate) plugin.scope.launch(NonCancellable) {
-                            if (takeVirtualKey) VirtualBalanceRepository.giveKeys(playerId, crateId, 1)
-                            if (consumeVirtualCrate) VirtualBalanceRepository.giveCrates(playerId, crateId, 1)
-                            runCatching { plugin.keys.load(playerId) }
-                        }
-                        return@run
-                    }
-                    applyCooldown(player, crateId, crate, placed)
-                    startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
-                }, { refundOnRetire() })
-            }.getOrNull()
-            if (scheduled == null) refundOnRetire()
         }
         return true
-    }
-
-    private fun refundPhysicalOnRetire(player: Player, crateId: String, crate: CrateConfig, count: Int) {
-        if (count <= 0) return
-        val redeem = plugin.redeemHook
-        if (redeem != null && plugin.config.data.redeem.enabled) {
-            val template = plugin.items.buildKeyItem(crateId, 1)
-            if (template != null) {
-                val stacks = mutableListOf<org.bukkit.inventory.ItemStack>()
-                var rem = count
-                val max = template.maxStackSize.coerceAtLeast(1)
-                while (rem > 0) {
-                    val part = minOf(rem, max)
-                    stacks.add(template.clone().also { it.amount = part })
-                    rem -= part
-                }
-                redeem.storeOverflow(
-                    player = player.uniqueId,
-                    crateId = crateId,
-                    crateName = plugin.displayNameOf(crateId, crate),
-                    rewardName = crate.key.item.name ?: "$crateId Key",
-                    items = stacks,
-                    icon = stacks.first(),
-                )
-                return
-            }
-        }
-        // Fallback when XaliRedeem is unavailable: keep keys safe in virtual balance rather than losing them.
-        plugin.scope.launch(NonCancellable) {
-            runCatching { VirtualBalanceRepository.giveKeys(player.uniqueId, crateId, count) }
-        }
     }
 
     private fun openBatch(
@@ -458,7 +417,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
         val maxBatch = plugin.config.data.keys.maxShiftClickOpening
-        val physicalAvail = plugin.keys.countPhysicalKeys(player, crateId)
+        val physicalAvail = if (plugin.keys.mayUsePhysical(player)) plugin.keys.countPhysicalKeys(player, crateId) else 0
         val cachedBal = plugin.keys.cachedBalance(player.uniqueId, crateId)
         val virtualAvail = cachedBal.keys
         val openLoc = placed?.let { rec ->
@@ -489,7 +448,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         }
         if (want <= 0) {
             if (consumeVirtualCrates && cachedBal.crates <= 0) player send msg.crate.missingVirtualCrate(plugin.filler, crateDisplay)
-            else player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
+            else tellMissingKey(player, crateId, crate)
             pushBack(player, placed != null)
             return false
         }
@@ -520,117 +479,92 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return false
         }
 
-        val takePhysical = minOf(want, physicalAvail)
-        val takeVirtual = want - takePhysical
-
-        var actuallyPhysical = 0
-        repeat(takePhysical) {
-            if (plugin.keys.consumePhysicalKey(player, crateId)) actuallyPhysical++
-        }
-        val physTaken = actuallyPhysical
+        val taken = if (physicalAvail > 0) plugin.keys.takePhysicalKeys(player, crateId, minOf(want, physicalAvail)) else []
+        val takeVirtual = minOf(want - taken.size, virtualAvail)
         val playerId = player.uniqueId
 
         plugin.scope.launch {
-            var virtTaken = 0
-            var cratesTaken = 0
-            try {
-                withContext(NonCancellable) {
-                    virtTaken = if (takeVirtual > 0) VirtualBalanceRepository.takeKeys(playerId, crateId, takeVirtual) else 0
-                    val keysTotal = physTaken + virtTaken
-                    if (consumeVirtualCrates && keysTotal > 0) {
-                        cratesTaken = VirtualBalanceRepository.takeCrates(playerId, crateId, keysTotal)
-                        val excessKeys = keysTotal - cratesTaken
-                        if (excessKeys > 0) {
-                            val refundVirt = minOf(excessKeys, virtTaken)
-                            if (refundVirt > 0) {
-                                VirtualBalanceRepository.giveKeys(playerId, crateId, refundVirt)
-                                virtTaken -= refundVirt
-                            }
-                        }
-                    }
+            withContext(NonCancellable) {
+                var physical: List<TakenKey> = []
+                var virtTaken = 0
+                var cratesTaken = 0
+                var checked = false
+
+                suspend fun undo() {
+                    if (virtTaken > 0) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, virtTaken) }
+                    if (cratesTaken > 0) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken) }
+                    plugin.keys.returnKeys(player, crateId, physical)
                     runCatching { plugin.keys.load(playerId) }
                 }
-            } catch (e: Throwable) {
-                openingInFlight.remove(playerId)
-                val refundVirt = virtTaken + if (plugin.config.data.virtual.allowKeyDeposit) physTaken else 0
-                if (refundVirt > 0) runCatching {
-                    plugin.scope.launch(NonCancellable) {
-                        runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, refundVirt) }
-                        runCatching { plugin.keys.load(playerId) }
-                    }
-                }
-                if (physTaken > 0 && !plugin.config.data.virtual.allowKeyDeposit) {
-                    refundPhysicalOnRetire(player, crateId, crate, physTaken)
-                }
-                plugin.logger.warning("Failed to consume batch crate balance for ${player.name}: ${e.message}")
-                return@launch
-            }
 
-            val totalOpened = if (consumeVirtualCrates) cratesTaken else (physTaken + virtTaken)
-            val refundPhys = if (consumeVirtualCrates) (physTaken - cratesTaken).coerceAtLeast(0) else 0
-
-            val refundOnRetire: () -> Unit = {
-                openingInFlight.remove(playerId)
-                val depositAllowed = plugin.config.data.virtual.allowKeyDeposit
-                val refundVirtKeys = virtTaken + if (depositAllowed) physTaken else 0
-                if (refundVirtKeys > 0 || cratesTaken > 0) {
-                    plugin.scope.launch(NonCancellable) {
-                        if (refundVirtKeys > 0) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, refundVirtKeys) }
-                        if (cratesTaken > 0) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken) }
-                        runCatching { plugin.keys.load(playerId) }
-                    }
-                }
-                if (physTaken > 0 && !depositAllowed) {
-                    refundPhysicalOnRetire(player, crateId, crate, physTaken)
-                }
-            }
-
-            if (!plugin.isEnabled) {
-                refundOnRetire()
-                return@launch
-            }
-
-            val scheduled = runCatching {
-                player.scheduler.run(plugin, {
-                    openingInFlight.remove(playerId)
-                    if (!player.isOnline || player.isDead) {
-                        refundOnRetire()
-                        return@run
-                    }
-                    if (refundPhys > 0) plugin.keys.givePhysicalKeys(player, crateId, refundPhys)
-                    if (totalOpened <= 0) {
-                        player send msg.crate.missingKey(plugin.filler, crateDisplay, crate.key.item.name ?: crate.key.item.material)
-                        return@run
-                    }
-                    var paidCount = totalOpened
-                    if (needEco) {
-                        val totalCost = crate.cost.amount * paidCount
-                        if (!eco!!.withdraw(player, totalCost, crate.cost.currency)) {
-                            // Refund consumed keys/crates since economy withdrawal failed
-                            if (physTaken - refundPhys > 0) plugin.keys.givePhysicalKeys(player, crateId, physTaken - refundPhys)
-                            if (virtTaken > 0 || cratesTaken > 0) {
-                                plugin.scope.launch(NonCancellable) {
-                                    if (virtTaken > 0) VirtualBalanceRepository.giveKeys(playerId, crateId, virtTaken)
-                                    if (cratesTaken > 0) VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken)
-                                    runCatching { plugin.keys.load(playerId) }
-                                }
-                            }
-                            player send msg.crate.insufficientFunds(plugin.filler, eco.format(totalCost, crate.cost.currency), crateDisplay)
-                            return@run
+                try {
+                    try {
+                        if (taken.serials.isNotEmpty()) {
+                            val result = PhysicalKeyRepository.spend(taken.serials, crateId, KeyUser(playerId, player.name))
+                            plugin.keys.reportRejected(player, crateId, result.rejected)
+                            // Two items on one serial are one key.
+                            val good = result.spent.toMutableSet()
+                            physical = taken.filter { it.serial == null || good.remove(it.serial) }
+                        } else {
+                            physical = taken
                         }
+                        checked = true
+                        if (takeVirtual > 0) virtTaken = VirtualBalanceRepository.takeKeys(playerId, crateId, takeVirtual)
+                        val keysTotal = physical.size + virtTaken
+                        if (consumeVirtualCrates && keysTotal > 0) {
+                            cratesTaken = VirtualBalanceRepository.takeCrates(playerId, crateId, keysTotal)
+                            var excess = keysTotal - cratesTaken
+                            val spare = minOf(excess, virtTaken)
+                            if (spare > 0) {
+                                VirtualBalanceRepository.giveKeys(playerId, crateId, spare)
+                                virtTaken -= spare
+                                excess -= spare
+                            }
+                            if (excess > 0) {
+                                plugin.keys.returnKeys(player, crateId, physical.takeLast(excess))
+                                physical = physical.dropLast(excess)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        plugin.logger.warning("Failed to use up keys for ${player.name}: ${e.message}")
+                        // Keys the ledger never answered about go back as they were taken.
+                        if (!checked) physical = taken
+                        undo()
+                        plugin.keys.onPlayer(player) { player send msg.keys.ledgerFailed }
+                        return@withContext
                     }
-                    applyCooldown(player, crateId, crate, placed)
-                    val allWon = mutableListOf<NamedReward>()
-                    repeat(paidCount) {
-                        RewardRoller.roll(crate)?.let { allWon.add(it) }
-                        allWon.addAll(RewardRoller.guaranteed(crate))
+                    runCatching { plugin.keys.load(playerId) }
+
+                    val opened = physical.size + virtTaken
+                    val started = plugin.keys.onPlayer(player) {
+                        openingInFlight.remove(playerId)
+                        if (opened <= 0) {
+                            tellMissingKey(player, crateId, crate)
+                            return@onPlayer true
+                        }
+                        if (needEco) {
+                            val totalCost = crate.cost.amount * opened
+                            if (!eco!!.withdraw(player, totalCost, crate.cost.currency)) {
+                                player send msg.crate.insufficientFunds(plugin.filler, eco.format(totalCost, crate.cost.currency), crateDisplay)
+                                return@onPlayer false
+                            }
+                        }
+                        applyCooldown(player, crateId, crate, placed)
+                        val allWon = mutableListOf<NamedReward>()
+                        repeat(opened) {
+                            RewardRoller.roll(crate)?.let { allWon.add(it) }
+                            allWon.addAll(RewardRoller.guaranteed(crate))
+                        }
+                        activeOpenings.incrementAndGet()
+                        completeOpening(player, crateId, crate, placed, openLoc, allWon, opened, virtual)
+                        player send msg.crate.batchOpened(plugin.filler, opened, crateDisplay)
+                        true
                     }
-                    activeOpenings.incrementAndGet()
-                    completeOpening(player, crateId, crate, placed, openLoc, allWon, paidCount, virtual)
-                    player send msg.crate.batchOpened(plugin.filler, paidCount, crateDisplay)
-                }, { refundOnRetire() })
-            }.getOrNull()
-            if (scheduled == null) refundOnRetire()
+                    if (started != true) undo()
+                } finally {
+                    openingInFlight.remove(playerId)
+                }
+            }
         }
         return true
     }

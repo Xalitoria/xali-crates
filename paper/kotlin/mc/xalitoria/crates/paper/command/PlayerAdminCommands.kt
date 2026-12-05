@@ -15,7 +15,6 @@ import org.bukkit.Bukkit
 import org.bukkit.command.CommandSender
 import org.bukkit.entity.Player
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
 
 /** Parsed modifiers for `/xalicrates give|take <player|all> <crate> [amount] [key|crate] [physical|virtual] [-s|-silent]`. */
 internal data class HoldingOptions(
@@ -142,6 +141,11 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         holdingNode("take", isGive = false),
     ]
 
+    private companion object {
+        /** The most physical keys or crates one command makes or takes per player. */
+        const val MAX_PHYSICAL = 2304
+    }
+
     private fun holdingNode(verb: String, isGive: Boolean): LiteralArgumentBuilder<CommandSourceStack> =
         Commands.literal(verb)
             .permission(if (isGive) Permissions.ADMIN_GIVE else Permissions.ADMIN_TAKE)
@@ -191,6 +195,10 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             sender fail msg.commands.playerNotFound(plugin.filler, targetArg)
             return
         }
+        if (!opts.virtual && opts.amount > MAX_PHYSICAL) {
+            sender fail msg.admin.tooManyPhysical(plugin.filler, MAX_PHYSICAL)
+            return
+        }
         val online = Bukkit.getPlayer(resolved.first)
         if (!opts.virtual && online == null) {
             sender fail msg.admin.offlineNeedsVirtual(plugin.filler, resolved.second)
@@ -212,99 +220,29 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             sender fail msg.commands.noOnlinePlayers
             return
         }
-
-        if (opts.virtual) {
-            plugin.scope.launch {
-                var totalTaken = 0
-                var affected = 0
-                for (p in online) {
-                    val self = isSelf(sender, p.uniqueId)
-                    if (isGive) {
-                        if (opts.isCrate) plugin.keys.giveVirtualCrates(p.uniqueId, crateId, opts.amount)
-                        else plugin.keys.giveVirtualKeys(p.uniqueId, crateId, opts.amount)
-                        if (!opts.silent && !self && p.isOnline) {
-                            p.runTask(plugin) {
-                                p send if (opts.isCrate) msg.admin.receivedCrate(plugin.filler, opts.amount, crateDisplay, kindWord)
-                                else msg.admin.receivedKey(plugin.filler, opts.amount, crateDisplay, kindWord)
-                            }
-                        }
-                    } else {
-                        val taken = if (opts.isCrate) plugin.keys.takeVirtualCrates(p.uniqueId, crateId, opts.amount)
-                        else plugin.keys.takeVirtualKeys(p.uniqueId, crateId, opts.amount)
-                        if (taken > 0) {
-                            totalTaken += taken
-                            affected++
-                            if (!opts.silent && !self && p.isOnline) {
-                                p.runTask(plugin) {
-                                    p send if (opts.isCrate) msg.admin.takenCrate(plugin.filler, taken, crateDisplay, kindWord)
-                                    else msg.admin.takenKey(plugin.filler, taken, crateDisplay, kindWord)
-                                }
-                            }
-                        }
-                    }
-                }
-                sender.runOwned(plugin) {
-                    if (isGive) {
-                        sender send msg.admin.gaveAll(plugin.filler, opts.amount, crateDisplay, kindWord, opts.isCrate, online.size, opts.silent)
-                    } else if (totalTaken == 0) {
-                        sender fail msg.admin.nothingToTakeAll(plugin.filler, crateDisplay, kindWord, opts.isCrate)
-                    } else {
-                        sender send msg.admin.tookAll(plugin.filler, totalTaken, crateDisplay, kindWord, opts.isCrate, affected, opts.silent)
-                    }
-                }
-            }
-            return
-        }
-
-        if (isGive) {
+        plugin.scope.launch {
+            var total = 0
+            var affected = 0
+            var failures = 0
             for (p in online) {
-                val self = isSelf(sender, p.uniqueId)
-                p.runTask(plugin) {
-                    if (opts.isCrate) plugin.keys.givePhysicalCrates(p, crateId, opts.amount)
-                    else plugin.keys.givePhysicalKeys(p, crateId, opts.amount)
-                    if (!opts.silent && !self) {
-                        p send if (opts.isCrate) msg.admin.receivedCrate(plugin.filler, opts.amount, crateDisplay, kindWord)
-                        else msg.admin.receivedKey(plugin.filler, opts.amount, crateDisplay, kindWord)
+                val actual = runCatching { apply(sender.name, p.uniqueId, p, crateId, opts, isGive) }
+                    .onFailure {
+                        failures++
+                        plugin.logger.severe("Could not ${if (isGive) "give to" else "take from"} ${p.name} ($crateId): ${it.message}")
                     }
-                }
+                    .getOrDefault(0)
+                if (actual <= 0) continue
+                total += actual
+                affected++
+                if (!opts.silent && !isSelf(sender, p.uniqueId)) tell(p, actual, crateDisplay, opts, isGive, kindWord)
             }
-            sender send msg.admin.gaveAll(plugin.filler, opts.amount, crateDisplay, kindWord, opts.isCrate, online.size, opts.silent)
-        } else {
-            val remaining = AtomicInteger(online.size)
-            val totalTaken = AtomicInteger(0)
-            val affected = AtomicInteger(0)
-            val finishOne: () -> Unit = {
-                if (remaining.decrementAndGet() == 0) {
-                    sender.runOwned(plugin) {
-                        val total = totalTaken.get()
-                        if (total == 0) sender fail msg.admin.nothingToTakeAll(plugin.filler, crateDisplay, kindWord, opts.isCrate)
-                        else sender send msg.admin.tookAll(plugin.filler, total, crateDisplay, kindWord, opts.isCrate, affected.get(), opts.silent)
-                    }
+            sender.runOwned(plugin) {
+                if (failures > 0) sender fail msg.admin.failedFor(plugin.filler, failures)
+                when {
+                    isGive -> sender send msg.admin.gaveAll(plugin.filler, opts.amount, crateDisplay, kindWord, opts.isCrate, affected, opts.silent)
+                    total == 0 -> sender fail msg.admin.nothingToTakeAll(plugin.filler, crateDisplay, kindWord, opts.isCrate)
+                    else -> sender send msg.admin.tookAll(plugin.filler, total, crateDisplay, kindWord, opts.isCrate, affected, opts.silent)
                 }
-            }
-            for (p in online) {
-                val self = isSelf(sender, p.uniqueId)
-                val scheduled = runCatching {
-                    p.scheduler.run(plugin, {
-                        var taken = 0
-                        while (taken < opts.amount) {
-                            val removed = if (opts.isCrate) plugin.keys.consumePhysicalCrate(p, crateId)
-                            else plugin.keys.consumePhysicalKey(p, crateId)
-                            if (!removed) break
-                            taken++
-                        }
-                        if (taken > 0) {
-                            totalTaken.addAndGet(taken)
-                            affected.incrementAndGet()
-                            if (!opts.silent && !self) {
-                                p send if (opts.isCrate) msg.admin.takenCrate(plugin.filler, taken, crateDisplay, kindWord)
-                                else msg.admin.takenKey(plugin.filler, taken, crateDisplay, kindWord)
-                            }
-                        }
-                        finishOne()
-                    }, { finishOne() })
-                }.getOrNull()
-                if (scheduled == null) finishOne()
             }
         }
     }
@@ -321,39 +259,53 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         sender: CommandSender,
     ) {
         val self = isSelf(sender, uuid)
-        if (opts.virtual) {
-            plugin.scope.launch {
-                val actual = if (isGive) {
-                    if (opts.isCrate) plugin.keys.giveVirtualCrates(uuid, crateId, opts.amount)
-                    else plugin.keys.giveVirtualKeys(uuid, crateId, opts.amount)
-                    opts.amount
-                } else {
-                    if (opts.isCrate) plugin.keys.takeVirtualCrates(uuid, crateId, opts.amount)
-                    else plugin.keys.takeVirtualKeys(uuid, crateId, opts.amount)
-                }
-                sender.runOwned(plugin) {
-                    sendSingleOutcome(sender, name, self, online, crateDisplay, actual, opts, isGive, kindWord)
-                }
+        plugin.scope.launch {
+            val actual = try {
+                apply(sender.name, uuid, online, crateId, opts, isGive)
+            } catch (e: Exception) {
+                plugin.logger.severe("Could not ${if (isGive) "give to" else "take from"} $name ($crateId): ${e.message}")
+                sender.runOwned(plugin) { sender fail msg.admin.failed(plugin.filler, e.message ?: e::class.simpleName.orEmpty()) }
+                return@launch
             }
-        } else if (online != null) {
-            online.runTask(plugin) {
-                val actual = if (isGive) {
-                    if (opts.isCrate) plugin.keys.givePhysicalCrates(online, crateId, opts.amount)
-                    else plugin.keys.givePhysicalKeys(online, crateId, opts.amount)
-                    opts.amount
-                } else {
-                    var taken = 0
-                    while (taken < opts.amount) {
-                        val removed = if (opts.isCrate) plugin.keys.consumePhysicalCrate(online, crateId)
-                        else plugin.keys.consumePhysicalKey(online, crateId)
-                        if (!removed) break
-                        taken++
-                    }
-                    taken
-                }
-                sender.runOwned(plugin) {
-                    sendSingleOutcome(sender, name, self, online, crateDisplay, actual, opts, isGive, kindWord)
-                }
+            sender.runOwned(plugin) {
+                sendSingleOutcome(sender, name, self, online, crateDisplay, actual, opts, isGive, kindWord)
+            }
+        }
+    }
+
+    /** Gives or takes what [opts] says and returns how many that was. [online] is there for anything physical. */
+    private suspend fun apply(by: String, uuid: UUID, online: Player?, crateId: String, opts: HoldingOptions, isGive: Boolean): Int {
+        if (opts.virtual) {
+            return when {
+                isGive && opts.isCrate -> opts.amount.also { plugin.keys.giveVirtualCrates(uuid, crateId, it) }
+                isGive -> opts.amount.also { plugin.keys.giveVirtualKeys(uuid, crateId, it) }
+                opts.isCrate -> plugin.keys.takeVirtualCrates(uuid, crateId, opts.amount)
+                else -> plugin.keys.takeVirtualKeys(uuid, crateId, opts.amount)
+            }
+        }
+        val player = online ?: return 0
+        if (!opts.isCrate) {
+            return if (!isGive) plugin.keys.takeBackPhysicalKeys(player, crateId, opts.amount, by)
+            else if (plugin.keys.issuePhysicalKeys(player, crateId, opts.amount, by)) opts.amount else 0
+        }
+        return plugin.keys.onPlayer(player) {
+            if (isGive) {
+                if (plugin.keys.givePhysicalCrates(player, crateId, opts.amount)) opts.amount else 0
+            } else {
+                var taken = 0
+                while (taken < opts.amount && plugin.keys.consumePhysicalCrate(player, crateId)) taken++
+                taken
+            }
+        } ?: 0
+    }
+
+    private fun tell(player: Player, actual: Int, crateDisplay: String, opts: HoldingOptions, isGive: Boolean, kindWord: String) {
+        player.runTask(plugin) {
+            player send when {
+                isGive && opts.isCrate -> msg.admin.receivedCrate(plugin.filler, actual, crateDisplay, kindWord)
+                isGive -> msg.admin.receivedKey(plugin.filler, actual, crateDisplay, kindWord)
+                opts.isCrate -> msg.admin.takenCrate(plugin.filler, actual, crateDisplay, kindWord)
+                else -> msg.admin.takenKey(plugin.filler, actual, crateDisplay, kindWord)
             }
         }
     }
@@ -394,15 +346,6 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             else -> msg.admin.tookKey(plugin.filler, targetName, actual, crateDisplay, kindWord, opts.silent)
         }
 
-        if (!opts.silent && online != null && online.isOnline) {
-            online.runTask(plugin) {
-                online send when {
-                    isGive && opts.isCrate -> msg.admin.receivedCrate(plugin.filler, actual, crateDisplay, kindWord)
-                    isGive -> msg.admin.receivedKey(plugin.filler, actual, crateDisplay, kindWord)
-                    opts.isCrate -> msg.admin.takenCrate(plugin.filler, actual, crateDisplay, kindWord)
-                    else -> msg.admin.takenKey(plugin.filler, actual, crateDisplay, kindWord)
-                }
-            }
-        }
+        if (!opts.silent && online != null && online.isOnline) tell(online, actual, crateDisplay, opts, isGive, kindWord)
     }
 }

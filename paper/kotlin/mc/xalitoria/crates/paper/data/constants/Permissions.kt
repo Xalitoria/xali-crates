@@ -13,6 +13,8 @@ object Permissions {
     const val LUCKY_CHEST = "xalicrates.luckychest"
     const val LUCKY_CHEST_TOGGLE = "xalicrates.luckychest.toggle"
     const val PLACE_BYPASS = "xalicrates.place.bypass"
+    /** Told when someone uses a copied, forged or revoked key. */
+    const val ALERTS = "xalicrates.alerts"
     const val ADMIN = "xalicrates.admin"
     const val ADMIN_GIVE = "xalicrates.admin.give"
     const val ADMIN_TAKE = "xalicrates.admin.take"
@@ -30,6 +32,7 @@ object Permissions {
         LUCKY_CHEST to PermissionDefault.TRUE,
         LUCKY_CHEST_TOGGLE to PermissionDefault.TRUE,
         PLACE_BYPASS to PermissionDefault.OP,
+        ALERTS to PermissionDefault.OP,
         ADMIN to PermissionDefault.OP,
         ADMIN_GIVE to PermissionDefault.OP,
         ADMIN_TAKE to PermissionDefault.OP,

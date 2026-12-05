@@ -52,8 +52,20 @@ data class MainConfig(
         @SerialName("max-shift-click-opening")
         val maxShiftClickOpening: Int = 100,
         @SerialName("virtual-on-full-inventory")
-        @YamlComment("When giving physical keys to a full inventory, grant virtual keys instead of dropping/redeem.")
-        val virtualOnFullInventory: Boolean = false,
+        @YamlComment("Physical keys do not stack. Give those that do not fit as virtual keys (true), or follow crates.full-inventory and store them in XaliRedeem or drop them (false).")
+        val virtualOnFullInventory: Boolean = true,
+        @SerialName("accept-untracked")
+        @YamlComment("Accept key items without a serial (made before keys had one). Whoever can copy such an item can use every copy, so turn it off once the old keys are gone.")
+        val acceptUntracked: Boolean = false,
+        @SerialName("use-in-creative")
+        @YamlComment("Whether players in creative mode may use physical keys. Creative can copy any item it sees, and the first use of a serial wins. Staff with xalicrates.admin always may.")
+        val useInCreative: Boolean = false,
+        @SerialName("alert-staff")
+        @YamlComment("Tell online staff with xalicrates.alerts when a copied, forged or revoked key is used. It is logged either way.")
+        val alertStaff: Boolean = true,
+        @SerialName("on-invalid-commands")
+        @YamlComment("Console commands run when a copied, forged or revoked key is used. {player}, {uuid}, {crate}, {serial}, {type}")
+        val onInvalidCommands: List<String> = [],
         @SerialName("allow-left-click-interaction")
         val allowLeftClickInteraction: Boolean = false,
         @SerialName("prioritize-physical")

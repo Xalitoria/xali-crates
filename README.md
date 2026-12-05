@@ -9,6 +9,7 @@
 - [Commands](#commands)
 - [Permissions](#permissions)
 - [Configuration](#configuration)
+- [Physical keys](#physical-keys)
 - [XaliMenu integration](#xalimenu-integration)
 - [XaliRedeem integration](#xaliredeem-integration)
 - [Holograms](#holograms)
@@ -92,6 +93,7 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `xalicrates.luckychest` | `true` | Eligible to spawn lucky chests while mining. |
 | `xalicrates.luckychest.toggle` | `true` | Toggle personal lucky chest spawns. |
 | `xalicrates.place.bypass` | `op` | Bypass block-placement restrictions for static crates. |
+| `xalicrates.alerts` | `op` | Told when a copied, forged or revoked key is used. |
 | `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `errors`, `menus reset`, `reload`, `debug`, `particles`. |
 | `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates). |
 | `xalicrates.admin.take` | `op` | `take` (physical or virtual keys and crates). |
@@ -117,6 +119,39 @@ crates, keys and rewards keep their colors.
 > Up to 0.7 messages were filled by position (`{0}`, `{1}`), and `gave-all`, `took-all` and the `nothing-to-take` texts covered keys and
 > crates alike; each now has a `-keys` and a `-crates` text (`gave-all-keys`, `nothing-to-take-self-crates`). A `{0}` now shows as written
 > and the old keys are ignored. Edit the language file, or rename it and reload to get a fresh one.
+
+## Physical keys
+
+Every physical key has its own serial, recorded in the database (`<prefix>keys`) before the item exists. Using one takes
+the item out of the inventory first and then marks the serial used with a single conditional update, so:
+
+- a duplicated key has the same serial as the original: **whichever is used first works, every other copy is removed**;
+- an item made or edited in creative has a serial that was never made, or of another crate, and is removed;
+- two copies used at the same moment, even on two servers sharing a MySQL database, count once;
+- a rollback that brings a used key back gives nothing.
+
+The same holds for `deposit`, shift-click opening and `take`. Whoever is refused is told, the attempt is logged with who
+used the serial before and who it was made for, staff with `xalicrates.alerts` are told (`keys.alert-staff`), and
+`keys.on-invalid-commands` are run with `{player}`, `{uuid}`, `{crate}`, `{serial}` and `{type}` (`copied`, `forged`,
+`revoked`). When something fails after the item was taken (the database, a canceled opening), the key goes back; for a
+player who left it becomes a virtual key. If the database cannot be reached, nothing is used.
+
+Because of the serial **physical keys do not stack**. A give or a claim fills the free slots; with
+`keys.virtual-on-full-inventory: true` (the default) the rest stays or becomes virtual, otherwise it follows
+`crates.full-inventory`. One command makes at most 2304 physical keys per player. `%serial%` in a key's name or lore shows the first eight characters of the serial, which `lookup` takes.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `keys.accept-untracked` | `false` | Accept key items without a serial (made by 0.8 or earlier). Every copy of such an item works, so turn it off once they are gone. |
+| `keys.use-in-creative` | `false` | Let players in creative use physical keys (`xalicrates.admin` always may). |
+| `keys.alert-staff` | `true` | Tell staff about refused keys. |
+| `keys.on-invalid-commands` | `[]` | Console commands run for a refused key. |
+
+With `keys.require-pdc-tag: false` (keys of another plugin, recognized by their looks) those items have no serial and are
+accepted as they are: that mode cannot protect against copies.
+
+Crate items (`give ... crate`) have no serial. `createKeyItem` of the API and the `xalicrates:key/<id>` item source make
+an item that only looks like a key.
 
 ## XaliMenu integration
 
@@ -199,6 +234,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/ConfigFilesTest.kt` | `config.yml` and `language/en-us.yml` are written on the first start and an edited language file is read back. |
 | `crates/paper/test/Messages.kt` | The language file: values filled by name, plurals and durations, player text made harmless. |
 | `crates/paper/test/CratesDatabaseTest.kt` | Guarded virtual key/crate updates, concurrent consumption, transfers, cooldowns, history pruning. |
+| `crates/paper/test/KeyLedgerTest.kt` | Physical key serials: one use under concurrency, copies in one batch, forged, edited and revoked keys, giving back, deposit and claim in one transaction, conversion to virtual keys at most once, lookup. |
 | `crates/paper/test/SpecializedCratesMigratorTest.kt` | Full migration of crates, multi-crates, animations, menus, and flatfile data. |
 | `crates/paper/test/HologramTest.kt` | Provider choice (`AUTO` order, PacketEvents over ProtocolLib, fallback), tick period, host-safe names, the plugin's own colors per line, text-display metadata, and the packet hologram's viewers (range, edge margin, offline and forgotten players, text updates, removal). |
 | `crates/paper/test/EditorSecurityTest.kt` | Web editor IP checks, save authorization, privileged-command scan, byte ranges, skin addresses, and session limits. |

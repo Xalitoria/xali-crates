@@ -254,7 +254,32 @@ data class MessageConfig(
         @YamlComment("Placeholders: {crate}")
         @SerialName("none-to-claim-crate")
         private val noneToClaimCrate: String = "&cYou have no virtual {crate}&c keys to claim.",
+        @SerialName("no-room-to-claim")
+        val noRoomToClaim: String = "&cMake room in your inventory first: physical keys do not stack.",
+        @YamlComment("Placeholders: {serial}")
+        @SerialName("invalid-used")
+        private val invalidUsed: String = "$PREFIX&cThat key (#{serial}) was already used. The copy was removed.",
+        @YamlComment("Placeholders: {serial}")
+        @SerialName("invalid-unknown")
+        private val invalidUnknown: String = "$PREFIX&cThat is not a real key (#{serial}). It was removed.",
+        @YamlComment("Placeholders: {serial}")
+        @SerialName("invalid-revoked")
+        private val invalidRevoked: String = "$PREFIX&cThat key (#{serial}) was cancelled by staff. It was removed.",
+        @SerialName("untracked")
+        val untracked: String = "&cThat key has no serial number and cannot be used any more. Ask staff for a new one.",
+        @SerialName("not-in-creative")
+        val notInCreative: String = "&cPhysical keys cannot be used in creative mode.",
+        @SerialName("ledger-failed")
+        val ledgerFailed: String = "&cYour keys could not be checked right now. Nothing was used; try again shortly.",
+        @YamlComment("Placeholders: {player}, {type}, {crate}, {serial}, {detail}")
+        @SerialName("alert")
+        private val alert: String = "$PREFIX&c{player} used a {type} key for {crate}: #{serial} &7{detail}",
     ) {
+        fun invalidUsed(filler: SafeFiller, serial: String): String = filler.fill(invalidUsed, "serial" to serial)
+        fun invalidUnknown(filler: SafeFiller, serial: String): String = filler.fill(invalidUnknown, "serial" to serial)
+        fun invalidRevoked(filler: SafeFiller, serial: String): String = filler.fill(invalidRevoked, "serial" to serial)
+        fun alert(filler: SafeFiller, player: String, type: String, crate: String, serial: String, detail: String): String =
+            filler.fill(alert, "player" to player, "type" to type, "crate" to crate, "serial" to serial, "detail" to detail)
         fun header(filler: SafeFiller, player: String): String =
             filler.fill(header, "player" to player)
         fun entry(filler: SafeFiller, crate: String, keys: Int, crates: Int): String =
@@ -408,7 +433,18 @@ data class MessageConfig(
         private val historyEntry: String = "&7[{time}] &d{crate} &7-> &f{rewards}",
         @SerialName("history-empty")
         val historyEmpty: String = "&7No crate opening history found.",
+        @YamlComment("Placeholders: {reason}")
+        private val failed: String = "That did not work: {reason}",
+        @YamlComment("Placeholders: {players}")
+        @SerialName("failed-for")
+        private val failedFor: String = "That did not work for {players|number} {players|plural:player,players}; the console says why.",
+        @YamlComment("Placeholders: {max}")
+        @SerialName("too-many-physical")
+        private val tooManyPhysical: String = "No more than {max|number} physical keys or crates at once. Use virtual for larger amounts.",
     ) {
+        fun failed(filler: SafeFiller, reason: String): String = filler.fill(failed, "reason" to reason)
+        fun failedFor(filler: SafeFiller, players: Int): String = filler.fill(failedFor, "players" to players)
+        fun tooManyPhysical(filler: SafeFiller, max: Int): String = filler.fill(tooManyPhysical, "max" to max)
         fun gaveKey(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
             filler.fillExcept(gaveKey, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
         fun gaveKeySelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =

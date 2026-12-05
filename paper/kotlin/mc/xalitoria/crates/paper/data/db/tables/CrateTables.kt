@@ -48,3 +48,42 @@ object HistoryTable : LongIdTable(DatabaseManager.tableName("history")) {
     val openedAt = long("opened_at").index()
     val virtual = bool("virtual").default(false)
 }
+
+/** What has become of one physical key. Only an [ACTIVE] key can be used. */
+enum class KeyState {
+    ACTIVE,
+
+    /** Used to open a crate. */
+    OPENED,
+
+    /** Put into virtual storage. */
+    DEPOSITED,
+
+    /** Removed by staff with `take`. */
+    TAKEN,
+
+    /** Turned into a virtual key because the item could not be handed over or back. */
+    CONVERTED,
+
+    /** Cancelled by staff with `revoke`. */
+    REVOKED,
+}
+
+/**
+ * Every physical key ever made, one row per item. The row, not the item, says whether a key can still be used: an item is
+ * only a copy of the serial, and the first use of a serial is the only one.
+ */
+object PhysicalKeyTable : Table(DatabaseManager.tableName("keys")) {
+    val serial = uuid("serial")
+    val crateId = varchar("crate_id", 64)
+    val state = enumerationByName<KeyState>("state", 16)
+    val issuedTo = uuid("issued_to").index()
+    val issuedToName = varchar("issued_to_name", 32)
+    val issuedBy = varchar("issued_by", 64)
+    val issuedAt = long("issued_at")
+    val usedBy = uuid("used_by").nullable()
+    val usedByName = varchar("used_by_name", 32).nullable()
+    val usedAt = long("used_at").default(0L)
+
+    override val primaryKey = PrimaryKey(serial)
+}
