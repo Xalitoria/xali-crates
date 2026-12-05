@@ -551,7 +551,37 @@ data class MessageConfig(
         @YamlComment("Placeholders: {crate}")
         @SerialName("ingame-saved")
         private val ingameSaved: String = "$PREFIX&aSaved crate &f{crate}&a.",
+        @YamlComment("Placeholders: {value}")
+        @SerialName("prompt-current")
+        private val promptCurrent: String = "&7Now: &f{value} &8(click to put it in the chat box)",
+        @YamlComment("Placeholders: {value}")
+        @SerialName("bad-input")
+        private val badInput: String = "That cannot be used here: {value}",
+        @SerialName("hold-item")
+        val holdItem: String = "Hold an item in your main hand first.",
+        @SerialName("no-file")
+        val noFile: String = "That crate has no file any more. Run /xalicrates reload.",
+        val exists: String = "There is a crate file with that id already.",
+        @YamlComment("Placeholders: {reason}")
+        private val unreadable: String = "Nothing was saved: the crate file cannot be read, fix it first. {reason}",
+        @YamlComment("Placeholders: {problems}")
+        private val rejected: String = "Nothing was saved, because the crate would not load: {problems}",
+        @YamlComment("Placeholders: {reason}")
+        @SerialName("not-saved")
+        private val notSaved: String = "The crate could not be saved: {reason}",
+        @YamlComment("Placeholders: {crate}")
+        private val deleted: String = "$PREFIX&aDeleted crate &f{crate}&a. Its file was kept as .bak.",
+        @YamlComment("Placeholders: {crate}")
+        @SerialName("broken-crate")
+        private val brokenCrate: String = "{crate} did not load. Fix its file (see /xalicrates errors) and reload.",
     ) {
+        fun promptCurrent(filler: SafeFiller, value: String): String = filler.fill(promptCurrent, "value" to value)
+        fun badInput(filler: SafeFiller, value: String): String = filler.fill(badInput, "value" to value)
+        fun unreadable(filler: SafeFiller, reason: String): String = filler.fill(unreadable, "reason" to reason)
+        fun rejected(filler: SafeFiller, problems: String): String = filler.fill(rejected, "problems" to problems)
+        fun notSaved(filler: SafeFiller, reason: String): String = filler.fill(notSaved, "reason" to reason)
+        fun deleted(filler: SafeFiller, crate: String): String = filler.fill(deleted, "crate" to crate)
+        fun brokenCrate(filler: SafeFiller, crate: String): String = filler.fill(brokenCrate, "crate" to crate)
         fun webLink(filler: SafeFiller, url: String): String =
             filler.fill(webLink, "url" to url)
         fun webStopped(filler: SafeFiller, count: Int): String =

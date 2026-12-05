@@ -193,7 +193,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         if (!anim && !editor) return
         val player = event.whoClicked as? Player ?: return
         if (editor && event.clickedInventory === player.inventory &&
-            GuiGuard.allowBottomPassThrough(plugin.editorGui.isRewardsListInventory(event.inventory), event.click, event.action) &&
+            GuiGuard.allowBottomPassThrough(plugin.editorGui.takesItems(event.inventory), event.click, event.action) &&
             !GuiGuard.hasMarkedInClick(event)
         ) {
             return

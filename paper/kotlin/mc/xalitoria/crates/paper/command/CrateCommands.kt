@@ -13,7 +13,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
-import mc.xalitoria.crates.paper.service.CrateRegistry
+import mc.xalitoria.crates.paper.service.CrateSave
 import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.command.CommandSender
@@ -173,12 +173,17 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             sender send msg.admin.crateAlready(plugin.filler, display, if (enabled) "&aenabled" else "&cdisabled")
             return
         }
-        val updated = crate.copy(enabled = enabled)
-        plugin.crates = plugin.crates + (id to updated)
-        try {
-            CrateRegistry.saveCrate(plugin.dataPath.resolve("crates"), id, updated)
-        } catch (e: Exception) {
-            sender fail msg.admin.crateNotSaved(plugin.filler, id, e.message ?: e::class.simpleName.orEmpty())
+        // Off or on at once, whatever happens to the file.
+        plugin.crates = plugin.crates + (id to crate.copy(enabled = enabled))
+        val saved = plugin.crateStore.modify(id) { it.copy(enabled = enabled) }
+        if (saved !is CrateSave.Saved) {
+            val reason = when (saved) {
+                is CrateSave.Unreadable -> saved.reason
+                is CrateSave.Failed -> saved.reason
+                is CrateSave.Rejected -> saved.problems.joinToString("; ")
+                else -> "there is no file for it"
+            }
+            sender fail msg.admin.crateNotSaved(plugin.filler, id, reason)
         }
         plugin.logger.info("${sender.name} ${if (enabled) "enabled" else "disabled"} crate $id")
         sender send if (enabled) msg.admin.crateEnabled(plugin.filler, display) else msg.admin.crateDisabled(plugin.filler, display)

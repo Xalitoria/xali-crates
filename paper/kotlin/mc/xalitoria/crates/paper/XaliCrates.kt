@@ -43,6 +43,7 @@ import mc.xalitoria.crates.paper.listener.CrateListeners
 import mc.xalitoria.crates.paper.service.BukkitNames
 import mc.xalitoria.crates.paper.service.CrateOpenService
 import mc.xalitoria.crates.paper.service.CrateRegistry
+import mc.xalitoria.crates.paper.service.CrateStore
 import mc.xalitoria.crates.paper.service.EffectPlayer
 import mc.xalitoria.crates.paper.service.ItemFactory
 import mc.xalitoria.crates.paper.service.KeyService
@@ -121,6 +122,10 @@ class XaliCrates : JavaPlugin() {
     lateinit var editorGui: CrateEditorManager
         private set
 
+    /** Changes to crate files made from inside the game. */
+    lateinit var crateStore: CrateStore
+        private set
+
     lateinit var menuHook: MenuHook
         private set
 
@@ -186,6 +191,7 @@ class XaliCrates : JavaPlugin() {
         openService = CrateOpenService(this)
         animations = AnimationManager(this)
         editorGui = CrateEditorManager(this)
+        crateStore = CrateStore({ dataPath.resolve("crates") }, { animationConfigs.keys }, BukkitNames) { id, crate -> applyCrate(id, crate) }
 
         CrateRegistry.writeDefaultsIfEmpty(dataPath)
         loadCatalog()
@@ -308,13 +314,23 @@ class XaliCrates : JavaPlugin() {
         return crates.size to animationConfigs.size
     }
 
-    /** Updates a single crate in memory after an in-game editor save without restarting all visuals or the web server. */
-    fun updateCrateInMemory(id: String, updated: CrateConfig) {
+    /**
+     * Puts one crate that was just written or deleted (null) into effect, without reloading the rest. A crate that still
+     * has errors is left as it was loaded.
+     */
+    fun applyCrate(id: String, updated: CrateConfig?) {
         val cleanId = id.lowercase()
-        crates = crates + (cleanId to updated)
-        val crateProblems = Validation.validateCrate(cleanId, updated, animationConfigs.keys, crates.keys, BukkitNames)
         val source = "crates/$cleanId"
-        problems = if (crateProblems.isEmpty()) problems - source else problems + (source to crateProblems)
+        if (updated == null) {
+            crates = crates - cleanId
+            problems = problems - source
+            return
+        }
+        val found = Validation.validateCrate(cleanId, updated, animationConfigs.keys, crates.keys + cleanId, BukkitNames)
+        problems = if (found.isEmpty()) problems - source else problems + (source to found)
+        if (found.any { it.severity == ConfigProblem.Severity.ERROR }) return
+        crates = crates + (cleanId to updated)
+        placed.refreshVisuals(cleanId)
     }
 
     fun toggleDebug(): Boolean = setDebug(!debugEnabled)

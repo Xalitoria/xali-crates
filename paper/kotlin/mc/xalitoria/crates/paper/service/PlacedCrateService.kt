@@ -162,6 +162,15 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         for (rec in placed.values) spawnVisuals(rec)
     }
 
+    /** Makes the visuals of the placed crates of [crateId] again, after the crate changed. */
+    fun refreshVisuals(crateId: String) {
+        for (record in placed.values.filter { it.crateId == crateId }) {
+            val world = Bukkit.getWorld(record.world) ?: continue
+            cleanupVisuals(record.blockKey, Location(world, record.x.toDouble(), record.y.toDouble(), record.z.toDouble()), clearBlock = false)
+            spawnVisuals(record)
+        }
+    }
+
     fun shutdown() {
         tickTask?.cancel()
         tickTask = null

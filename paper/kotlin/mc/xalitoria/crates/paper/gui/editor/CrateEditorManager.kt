@@ -2,22 +2,33 @@ package mc.xalitoria.crates.paper.gui.editor
 
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.bukkit.runTaskLater
+import com.xalitoria.util.kotlin.parseDuration
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
+import com.xalitoria.util.message.verbatim
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.CrateConfig
+import mc.xalitoria.crates.paper.data.model.CrateItem
+import mc.xalitoria.crates.paper.data.model.FallbackRewardConfig
+import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
+import mc.xalitoria.crates.paper.data.model.GiveItemConfig
+import mc.xalitoria.crates.paper.data.model.LuckyChestConfig
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
 import mc.xalitoria.crates.paper.data.model.RedeemDeliveryMode
 import mc.xalitoria.crates.paper.data.model.RewardConfig
 import mc.xalitoria.crates.paper.data.model.Validation
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.CrateRegistry
+import mc.xalitoria.crates.paper.service.CrateSave
 import mc.xalitoria.crates.paper.service.RewardRoller
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.Bukkit
+import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
@@ -33,23 +44,36 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Unlike player-facing menus (which live in customizable XaliMenu `.conf` files), admin crate editor menus are fixed
  * programmatic inventories owned directly by XaliCrates so they cannot be altered or broken by menu configurations.
+ *
+ * Each screen is a set of buttons made together with what they do, so what a click does is what the button under it said,
+ * even if the crates changed since. Every change goes through `CrateStore`, which applies it to the file as it is at that
+ * moment and refuses one that would leave a crate that does not load.
  */
 class CrateEditorManager(private val plugin: XaliCrates) {
     private val chatPrompts = ConcurrentHashMap<UUID, (String) -> Unit>()
 
-    sealed interface Screen : InventoryHolder {
-        var inv: Inventory
+    /** What a click on a button does. [cursor] is a copy of the item on the cursor on screens that take one, else null. */
+    private fun interface Button {
+        fun click(player: Player, click: ClickType, cursor: ItemStack?)
+    }
+
+    private class Screen(
+        /** Whether items of the player's own inventory can be picked up, to be put on a button. */
+        val takesItems: Boolean,
+    ) : InventoryHolder {
+        lateinit var inv: Inventory
+        val buttons = HashMap<Int, Button>()
         override fun getInventory(): Inventory = inv
 
-        class CrateList(val page: Int) : Screen { override lateinit var inv: Inventory }
-        class CrateDetail(val crateId: String) : Screen { override lateinit var inv: Inventory }
-        class RewardsList(val crateId: String, val page: Int) : Screen { override lateinit var inv: Inventory }
-        class RewardDetail(val crateId: String, val rewardId: String) : Screen { override lateinit var inv: Inventory }
+        fun put(slot: Int, stack: ItemStack, button: Button? = null) {
+            inv.setItem(slot, stack)
+            if (button != null) buttons[slot] = button
+        }
     }
 
     fun isEditorInventory(inventory: Inventory?): Boolean = inventory?.getHolder(false) is Screen
 
-    fun isRewardsListInventory(inventory: Inventory?): Boolean = inventory?.getHolder(false) is Screen.RewardsList
+    fun takesItems(inventory: Inventory?): Boolean = (inventory?.getHolder(false) as? Screen)?.takesItems == true
 
     fun hasChatPrompt(playerId: UUID): Boolean = chatPrompts.containsKey(playerId)
 
@@ -73,227 +97,6 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         chatPrompts.remove(playerId)
     }
 
-    fun openCrateList(player: Player, page: Int = 0) {
-        val holder = Screen.CrateList(page)
-        val inv = Bukkit.createInventory(holder, 54, "&8Crate Editor &7(Page ${page + 1})".toComponent())
-        holder.inv = inv
-        fillBorder(inv)
-
-        val entries = plugin.crates.entries.sortedBy { it.key }
-        val pageEntries = entries.drop(page * 28).take(28)
-        for ([idx, entry] in pageEntries.withIndex()) {
-            val slot = contentSlot(idx)
-            val [id, crate] = entry
-            val stack = plugin.items.build(crate.crateItem, amountOverride = 1)
-            stack.editMeta { meta ->
-                meta.customName("&d$id &8(${if (crate.enabled) "&aON" else "&cOFF"}&8)".toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
-                meta.lore(
-                    listOf(
-                        "&7Display: &r${plugin.displayNameOf(id, crate)}",
-                        "&7Obtain: &f${crate.obtain.name}",
-                        "&7Animation: &f${crate.opening.animation}",
-                        "&7Rewards: &f${crate.rewards.size}",
-                        "&7Placed: &f${plugin.placed.countOf(id)}",
-                        "",
-                        "&eClick to edit this crate",
-                    ).map { it.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) },
-                )
-            }
-            inv.setItem(slot, GuiGuard.mark(stack))
-        }
-
-        if (page > 0) inv.setItem(45, button(Material.ARROW, "&aPrevious Page"))
-        inv.setItem(47, button(Material.EMERALD, "&a+ Create New Crate", ["&7Prompts for a new crate id in chat"]))
-        inv.setItem(49, button(Material.BARRIER, "&cClose"))
-        inv.setItem(51, button(Material.COMPASS, "&bOpen Web Editor", ["&7Starts a /xcrates web session"]))
-        if ((page + 1) * 28 < entries.size) inv.setItem(53, button(Material.ARROW, "&aNext Page"))
-
-        player.openInventory(inv)
-    }
-
-    fun openCrateDetail(player: Player, crateId: String) {
-        val id = crateId.lowercase()
-        val crate = plugin.crates[id] ?: run { openCrateList(player); return }
-        val holder = Screen.CrateDetail(id)
-        val inv = Bukkit.createInventory(holder, 45, "&8Editing Crate: &d$id".toComponent())
-        holder.inv = inv
-        fillBorder(inv)
-
-        inv.setItem(10, button(
-            if (crate.enabled) Material.LIME_DYE else Material.GRAY_DYE,
-            "&eEnabled: ${if (crate.enabled) "&aYES" else "&cNO"}",
-            ["&7Click to toggle"],
-        ))
-        inv.setItem(11, button(
-            Material.CHEST,
-            "&eObtain Method: &f${crate.obtain.name}",
-            ["&7Click to cycle STATIC / DYNAMIC / LUCKY_CHEST"],
-        ))
-        inv.setItem(12, button(
-            Material.TRIPWIRE_HOOK,
-            "&eRequire Key: ${if (crate.key.required) "&aYES" else "&cNO"}",
-            ["&7Click to toggle"],
-        ))
-        inv.setItem(13, button(
-            Material.NETHER_STAR,
-            "&eAnimation: &f${crate.opening.animation}",
-            ["&7Left-click to cycle built-ins", "&7Right-click to type custom animation id"],
-        ))
-        inv.setItem(14, button(
-            Material.CLOCK,
-            "&eCooldown: &f${crate.cooldown.duration}",
-            ["&7Click to type new duration (e.g. 30s, 5m, 0s)"],
-        ))
-        inv.setItem(15, button(
-            Material.GOLD_INGOT,
-            "&eCost: &f${crate.cost.amount}",
-            ["&7Click to type new Vault cost (0 = free)"],
-        ))
-        inv.setItem(16, button(
-            Material.FEATHER,
-            "&eAllow Skip Animation: ${if (crate.opening.allowSkip) "&aYES" else "&cNO"}",
-            ["&7Click to toggle"],
-        ))
-
-        inv.setItem(19, button(
-            Material.ITEM_FRAME,
-            "&eSet Crate Item from Main Hand",
-            ["&7Current: &f${crate.crateItem.material}", "&7Hold an item and click to apply"],
-        ))
-        inv.setItem(20, button(
-            Material.NAME_TAG,
-            "&eSet Key Item from Main Hand",
-            ["&7Current: &f${crate.key.item.material}", "&7Hold an item and click to apply"],
-        ))
-        inv.setItem(21, button(
-            Material.DIAMOND,
-            "&bEdit Rewards &7(${crate.rewards.size})",
-            ["&7View, edit, or drag-and-drop new rewards"],
-        ))
-        inv.setItem(22, button(
-            Material.PAPER,
-            "&eDisplay Name",
-            ["&7Current: &r${plugin.displayNameOf(id, crate)}", "&7Click to type new display name"],
-        ))
-        inv.setItem(23, button(
-            Material.SHIELD,
-            "&ePermission",
-            ["&7Current: &f${crate.permission ?: "none"}", "&7Click to type permission ('none' clears)"],
-        ))
-        inv.setItem(25, button(
-            Material.TNT,
-            "&cDelete Crate",
-            ["&cShift-right-click to permanently delete"],
-        ))
-
-        inv.setItem(36, button(Material.ARROW, "&eBack to Crates"))
-        inv.setItem(40, button(Material.BARRIER, "&cClose"))
-        inv.setItem(44, button(Material.COMPASS, "&bEdit in Web Editor", ["&7Starts a /xcrates web $id session"]))
-
-        player.openInventory(inv)
-    }
-
-    fun openRewardsList(player: Player, crateId: String, page: Int = 0) {
-        val id = crateId.lowercase()
-        val crate = plugin.crates[id] ?: run { openCrateList(player); return }
-        val holder = Screen.RewardsList(id, page)
-        val inv = Bukkit.createInventory(holder, 54, "&8Rewards: &d$id &7(Page ${page + 1})".toComponent())
-        holder.inv = inv
-        fillBorder(inv)
-
-        val entries = crate.rewards.entries.toList()
-        val pageEntries = entries.drop(page * 28).take(28)
-        for ([idx, entry] in pageEntries.withIndex()) {
-            val [rewardId, reward] = entry
-            val pct = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
-            val stack = plugin.items.buildRewardPreviewItem(id, rewardId) ?: ItemStack(Material.DIAMOND)
-            stack.editMeta { meta ->
-                val existingLore = meta.lore()?.toMutableList() ?: mutableListOf()
-                existingLore.add("".toComponent())
-                existingLore.add("&8ID: &7$rewardId &8| Weight: &f${reward.weight} &8(&e$pct%&8)".toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
-                existingLore.add("&eClick to edit reward".toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
-                meta.lore(existingLore)
-            }
-            inv.setItem(contentSlot(idx), GuiGuard.mark(stack))
-        }
-
-        if (page > 0) inv.setItem(45, button(Material.ARROW, "&aPrevious Page"))
-        inv.setItem(48, button(Material.ARROW, "&eBack to Crate"))
-        inv.setItem(49, button(
-            Material.HOPPER,
-            "&aDrop Item Here to Add Reward",
-            ["&7Click this slot while holding an item on your cursor", "&7to create a new reward directly from that item!"],
-        ))
-        inv.setItem(50, button(Material.BARRIER, "&cClose"))
-        if ((page + 1) * 28 < entries.size) inv.setItem(53, button(Material.ARROW, "&aNext Page"))
-
-        player.openInventory(inv)
-    }
-
-    fun openRewardDetail(player: Player, crateId: String, rewardId: String) {
-        val id = crateId.lowercase()
-        val crate = plugin.crates[id] ?: run { openCrateList(player); return }
-        val reward = crate.rewards[rewardId] ?: run { openRewardsList(player, id); return }
-        val holder = Screen.RewardDetail(id, rewardId)
-        val inv = Bukkit.createInventory(holder, 45, "&8Reward: &d$rewardId".toComponent())
-        holder.inv = inv
-        fillBorder(inv)
-
-        val pct = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
-        inv.setItem(4, GuiGuard.mark(plugin.items.buildRewardPreviewItem(id, rewardId) ?: ItemStack(Material.DIAMOND)))
-
-        inv.setItem(10, button(
-            Material.PAPER,
-            "&eWeight: &f${reward.weight} &7($pct%)",
-            ["&7Left-click +5 | Right-click -5 | Shift-click to type"],
-        ))
-        inv.setItem(11, button(
-            Material.AMETHYST_SHARD,
-            "&eRarity: &f${reward.rarity}",
-            ["&7Click to type rarity tier name"],
-        ))
-        inv.setItem(12, button(
-            if (reward.giveItem.enabled) Material.LIME_DYE else Material.GRAY_DYE,
-            "&eGive Display Item: ${if (reward.giveItem.enabled) "&aYES" else "&cNO"}",
-            ["&7Click to toggle"],
-        ))
-        inv.setItem(13, button(
-            if (reward.guaranteed) Material.LIME_DYE else Material.GRAY_DYE,
-            "&eGuaranteed: ${if (reward.guaranteed) "&aYES" else "&cNO"}",
-            ["&7Always awarded in addition to rolled rewards"],
-        ))
-        inv.setItem(14, button(
-            if (reward.fallbackOnly) Material.LIME_DYE else Material.GRAY_DYE,
-            "&eFallback Only: ${if (reward.fallbackOnly) "&aYES" else "&cNO"}",
-            ["&7Excluded from random rolls"],
-        ))
-        inv.setItem(15, button(
-            Material.CHEST_MINECART,
-            "&eXaliRedeem Mode: &f${reward.redeem.mode.name}",
-            ["&7Click to cycle AUTO / ALWAYS / NEVER"],
-        ))
-        inv.setItem(16, button(
-            Material.COMMAND_BLOCK,
-            "&eCommands &7(${reward.commands.size})",
-            reward.commands.take(4).map { "&7/ &f$it" } + listOf("", "&aLeft-click to add command", "&cRight-click to clear commands"),
-        ))
-        inv.setItem(20, button(
-            Material.ITEM_FRAME,
-            "&eSet Display Item from Main Hand",
-            ["&7Hold an item and click to update this reward's item"],
-        ))
-        inv.setItem(24, button(
-            Material.TNT,
-            "&cDelete Reward",
-            ["&cShift-right-click to delete this reward"],
-        ))
-
-        inv.setItem(36, button(Material.ARROW, "&eBack to Rewards"))
-        inv.setItem(40, button(Material.BARRIER, "&cClose"))
-
-        player.openInventory(inv)
-    }
-
     fun handleClick(event: InventoryClickEvent) {
         val screen = event.inventory.getHolder(false) as? Screen ?: return
         val resultBefore = event.result
@@ -301,15 +104,15 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         val player = event.whoClicked as? Player ?: return
         if (!player.isOnline || player.isDead) return
         if (!player.hasPermission(Permissions.ADMIN_EDIT)) {
-            player.closeInventory()
+            player.runTask(plugin) { player.closeInventory() }
             player fail plugin.messageConfig.data.commands.noPermission
             return
         }
 
-        // Allow picking up items in the player's own bottom inventory only on RewardsList (LEFT/RIGHT safe bottom actions only).
+        // Picking up an item in the player's own inventory is let through on screens that take one (LEFT/RIGHT safe actions only).
         if (event.clickedInventory !== event.view.topInventory) {
             if (event.clickedInventory === player.inventory &&
-                GuiGuard.allowBottomPassThrough(screen is Screen.RewardsList, event.click, event.action) &&
+                GuiGuard.allowBottomPassThrough(screen.takesItems, event.click, event.action) &&
                 !GuiGuard.hasMarkedInClick(event)
             ) {
                 event.result = resultBefore
@@ -318,238 +121,464 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         }
         if (!GuiGuard.isHandledClick(event.click)) return
 
-        val slot = event.slot
+        val button = screen.buttons[event.slot] ?: return
         val click = event.click
-        val cursor = if (screen is Screen.RewardsList) {
+        val cursor = if (screen.takesItems) {
             player.itemOnCursor.takeUnless { it.isEmpty || GuiGuard.isGuiItem(it) }?.clone()
         } else null
 
         // Defer screen transitions and inventory closes out of InventoryClickEvent so Paper finishes cancelling the click first.
         player.runTask(plugin) {
             if (!player.isOnline || player.isDead || player.openInventory.topInventory.getHolder(false) !== screen) return@runTask
-            when (screen) {
-                is Screen.CrateList -> handleCrateListClick(player, screen, slot)
-                is Screen.CrateDetail -> handleCrateDetailClick(player, screen, slot, click)
-                is Screen.RewardsList -> handleRewardsListClick(player, screen, slot, cursor)
-                is Screen.RewardDetail -> handleRewardDetailClick(player, screen, slot, click)
-            }
+            button.click(player, click, cursor)
         }
     }
 
-    private fun handleCrateListClick(player: Player, screen: Screen.CrateList, slot: Int) {
-        when (slot) {
-            45 -> if (screen.page > 0) openCrateList(player, screen.page - 1)
-            47 -> prompt(player, "the new crate id (lowercase letters, digits, _ or -)") { input ->
+    // ---- The crate list
+
+    fun openCrateList(player: Player, page: Int = 0) {
+        val screen = screen(54, "&8Crate Editor &7(Page ${page + 1})")
+        val broken = plugin.problems.keys.filter { it.startsWith("crates/") }.map { it.removePrefix("crates/") }.filter { it !in plugin.crates }
+        val ids = (plugin.crates.keys + broken).sorted()
+
+        for ([index, id] in ids.drop(page * PAGE).take(PAGE).withIndex()) {
+            val crate = plugin.crates[id]
+            if (crate == null) {
+                screen.put(contentSlot(index), button(Material.BARRIER, "&c$id &8(not loaded)", problemLines(id))) { p, _, _ ->
+                    p fail plugin.messageConfig.data.editor.brokenCrate(plugin.filler, id)
+                }
+                continue
+            }
+            val lore = mutableListOf(
+                "&7Display: &r${plugin.displayNameOf(id, crate)}",
+                "&7Obtain: &f${crate.obtain.name}",
+                "&7Animation: &f${crate.opening.animation}",
+                "&7Rewards: &f${crate.rewards.size}",
+                "&7Placed: &f${plugin.placed.countOf(id)}",
+            )
+            val warnings = plugin.problems["crates/$id"].orEmpty().size
+            if (warnings > 0) lore.add("&e$warnings configuration warning(s)")
+            lore.add("")
+            lore.add("&eClick to edit this crate")
+            val icon = decorated(plugin.items.build(crate.crateItem, amountOverride = 1), "&d$id &8(${if (crate.enabled) "&aON" else "&cOFF"}&8)", lore)
+            screen.put(contentSlot(index), icon) { p, _, _ -> openCrateDetail(p, id) }
+        }
+
+        if (page > 0) screen.put(45, button(Material.ARROW, "&aPrevious Page")) { p, _, _ -> openCrateList(p, page - 1) }
+        screen.put(47, button(Material.EMERALD, "&a+ Create New Crate", ["&7Prompts for a new crate id in chat"])) { p, _, _ ->
+            prompt(p, "the new crate id (lowercase letters, digits, _ or -)") { input ->
                 val id = input.trim().lowercase()
-                if (!Validation.ID_PATTERN.matches(id)) {
-                    player fail "Invalid crate id '$id'."
-                } else if (id in plugin.crates) {
-                    player fail "Crate '$id' already exists."
-                } else {
-                    saveCrateAndRefresh(player, id, CrateConfig(displayName = "&d$id"))
-                    openCrateDetail(player, id)
+                if (report(p, plugin.crateStore.create(id, CrateConfig(displayName = "&d$id")))) openCrateDetail(p, id)
+            }
+        }
+        screen.put(49, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
+        screen.put(51, button(Material.COMPASS, "&bOpen Web Editor", ["&7Starts a /xcrates web session"])) { p, _, _ ->
+            p.closeInventory()
+            plugin.startWebEditor(p, initialCrate = null, autoReload = true)
+        }
+        if ((page + 1) * PAGE < ids.size) screen.put(53, button(Material.ARROW, "&aNext Page")) { p, _, _ -> openCrateList(p, page + 1) }
+
+        player.openInventory(screen.inv)
+    }
+
+    // ---- One crate
+
+    fun openCrateDetail(player: Player, crateId: String) {
+        val id = crateId.lowercase()
+        val crate = plugin.crates[id] ?: run { openCrateList(player); return }
+        val screen = screen(54, "&8Editing Crate: &d$id")
+        val reopen = { p: Player -> openCrateDetail(p, id) }
+        fun change(p: Player, change: (CrateConfig) -> CrateConfig) = edit(p, id, reopen, change)
+        fun ask(p: Player, what: String, current: String?, change: (CrateConfig, String) -> CrateConfig?) = prompt(p, what, current) { input ->
+            if (change(crate, input.trim()) == null) refuse(p, input, reopen)
+            else edit(p, id, reopen) { latest -> change(latest, input.trim()) ?: latest }
+        }
+
+        screen.put(10, toggle("Enabled", crate.enabled)) { p, _, _ -> change(p) { it.copy(enabled = !it.enabled) } }
+        screen.put(11, button(Material.CHEST, "&eObtain Method: &f${crate.obtain.name}", ["&7Click to cycle STATIC / DYNAMIC / LUCKY_CHEST"])) { p, _, _ ->
+            change(p) {
+                val next = ObtainMethod.entries[(it.obtain.ordinal + 1) % ObtainMethod.entries.size]
+                it.copy(obtain = next, luckyChest = it.luckyChest ?: LuckyChestConfig().takeIf { next == ObtainMethod.LUCKY_CHEST })
+            }
+        }
+        screen.put(12, toggle("Require Key", crate.key.required, Material.TRIPWIRE_HOOK)) { p, _, _ ->
+            change(p) { it.copy(key = it.key.copy(required = !it.key.required)) }
+        }
+        screen.put(13, button(Material.NETHER_STAR, "&eAnimation: &f${crate.opening.animation}", ["&7Left-click to cycle built-in and custom ones", "&7Right-click to type an id"])) { p, click, _ ->
+            if (click.isRightClick) {
+                ask(p, "the animation id (built-in or a file in animations/)", crate.opening.animation) { c, input ->
+                    val name = input.lowercase()
+                    c.copy(opening = c.opening.copy(animation = name)).takeIf { name in animationIds() }
+                }
+            } else {
+                change(p) {
+                    val all = animationIds()
+                    it.copy(opening = it.opening.copy(animation = all[(all.indexOf(it.opening.animation.lowercase()) + 1) % all.size]))
                 }
             }
-            49 -> player.closeInventory()
-            51 -> {
-                player.closeInventory()
-                plugin.startWebEditor(player, initialCrate = null, autoReload = true)
+        }
+        screen.put(14, button(Material.CLOCK, "&eCooldown: &f${crate.cooldown.duration}", ["&7Click to type a duration (0s, 30s, 5m, 1h 30m)"])) { p, _, _ ->
+            ask(p, "the cooldown duration (e.g. 0s, 30s, 5m, 1h)", crate.cooldown.duration) { c, input -> c.copy(cooldown = c.cooldown.copy(duration = input)) }
+        }
+        screen.put(15, button(Material.GOLD_INGOT, "&eCost: &f${crate.cost.amount}", ["&7Click to type a Vault cost (0 = free)"])) { p, _, _ ->
+            ask(p, "the Vault cost number (0 for free)", crate.cost.amount.toString()) { c, input ->
+                number(input)?.let { c.copy(cost = c.cost.copy(amount = it)) }
             }
-            53 -> openCrateList(player, screen.page + 1)
-            else -> {
-                val idx = contentIndex(slot) ?: return
-                val id = plugin.crates.keys.sorted().getOrNull(screen.page * 28 + idx) ?: return
-                openCrateDetail(player, id)
+        }
+        screen.put(16, toggle("Allow Skip Animation", crate.opening.allowSkip, Material.FEATHER)) { p, _, _ ->
+            change(p) { it.copy(opening = it.opening.copy(allowSkip = !it.opening.allowSkip)) }
+        }
+
+        screen.put(19, button(Material.ITEM_FRAME, "&eSet Crate Item from Main Hand", ["&7Current: &f${crate.crateItem.material}", "&7Hold an item and click to apply"])) { p, _, _ ->
+            held(p)?.let { item -> change(p) { it.copy(crateItem = plugin.items.fromItemStack(item)) } }
+        }
+        screen.put(20, button(Material.NAME_TAG, "&eSet Key Item from Main Hand", ["&7Current: &f${crate.key.item.material}", "&7Keys already handed out keep their look"])) { p, _, _ ->
+            held(p)?.let { item -> change(p) { it.copy(key = it.key.copy(item = plugin.items.fromItemStack(item))) } }
+        }
+        screen.put(21, button(Material.DIAMOND, "&bEdit Rewards &7(${crate.rewards.size})", ["&7View, edit, reorder or add rewards"])) { p, _, _ -> openRewardsList(p, id, 0) }
+        screen.put(22, button(Material.PAPER, "&eDisplay Name", ["&7Current: &r${plugin.displayNameOf(id, crate)}", "&7Click to type a new one"])) { p, _, _ ->
+            ask(p, "the new display name", crate.displayName) { c, input -> c.copy(displayName = input) }
+        }
+        screen.put(23, button(Material.SHIELD, "&ePermission", ["&7Current: &f${crate.permission ?: "none"}", "&7Click to type one ('none' clears)"])) { p, _, _ ->
+            ask(p, "the permission node (or 'none' to clear)", crate.permission) { c, input -> c.copy(permission = optional(input)) }
+        }
+        screen.put(24, toggle("Cooldown per Placed Crate", crate.cooldown.perLocation, Material.RECOVERY_COMPASS)) { p, _, _ ->
+            change(p) { it.copy(cooldown = it.cooldown.copy(perLocation = !it.cooldown.perLocation)) }
+        }
+        screen.put(25, toggle("Key OR Money", crate.cost.keyOrEconomy, Material.EMERALD, "&7Yes: either pays. No: both are needed.")) { p, _, _ ->
+            change(p) { it.copy(cost = it.cost.copy(keyOrEconomy = !it.cost.keyOrEconomy)) }
+        }
+
+        screen.put(28, button(Material.HOPPER, "&eFull Inventory: &f${crate.opening.fullInventory?.name ?: "from config.yml"}", ["&7Click to cycle"])) { p, _, _ ->
+            change(p) {
+                val choices: List<FullInventoryPolicy?> = listOf(null) + FullInventoryPolicy.entries
+                it.copy(opening = it.opening.copy(fullInventory = choices[(choices.indexOf(it.opening.fullInventory) + 1) % choices.size]))
+            }
+        }
+        val slots = crate.opening.requiredSlots
+        screen.put(29, button(Material.BUNDLE, "&eRequired Free Slots: &f${if (slots < 0) "from config.yml" else slots}", ["&7Left-click +1 | Right-click -1"])) { p, click, _ ->
+            change(p) { it.copy(opening = it.opening.copy(requiredSlots = (it.opening.requiredSlots + if (click.isRightClick) -1 else 1).coerceIn(-1, 36))) }
+        }
+        screen.put(30, toggle("Hologram", crate.hologram.enabled, Material.ARMOR_STAND)) { p, _, _ ->
+            change(p) { it.copy(hologram = it.hologram.copy(enabled = !it.hologram.enabled)) }
+        }
+        screen.put(31, listButton(Material.OAK_SIGN, "Hologram Lines", crate.hologram.lines)) { p, click, _ ->
+            editList(p, id, reopen, click, "the hologram line to add", { it.hologram.lines }) { c, lines -> c.copy(hologram = c.hologram.copy(lines = lines)) }
+        }
+        if (!crate.isMultiCrate) {
+            screen.put(33, button(Material.TRIAL_KEY, "&aGive Yourself a Key", ["&7Left-click 1 | Shift-click 10", "&7Needs ${Permissions.ADMIN_GIVE}"])) { p, click, _ ->
+                if (!allowed(p, Permissions.ADMIN_GIVE)) return@put
+                val amount = if (click.isShiftClick) 10 else 1
+                plugin.keys.givePhysicalKeys(p, id, amount, "editor:${p.name}")
+                p send plugin.messageConfig.data.admin.gaveKeySelf(plugin.filler, amount, plugin.displayNameOf(id, crate), "physical")
+            }
+        }
+        screen.put(34, button(Material.ENDER_CHEST, "&aGive Yourself the Crate Item", ["&7Needs ${Permissions.ADMIN_GIVE}"])) { p, _, _ ->
+            if (!allowed(p, Permissions.ADMIN_GIVE)) return@put
+            plugin.keys.givePhysicalCrates(p, id, 1)
+            p send plugin.messageConfig.data.admin.gaveCrateSelf(plugin.filler, 1, plugin.displayNameOf(id, crate), "physical")
+        }
+
+        if (!crate.isMultiCrate) {
+            screen.put(37, button(Material.SPYGLASS, "&bPreview Rewards")) { p, _, _ ->
+                p.closeInventory()
+                if (!plugin.menuHook.openPreview(p, id)) p fail plugin.messageConfig.data.commands.previewMenuMissing
+            }
+            screen.put(38, button(Material.FIREWORK_ROCKET, "&bTest Open", ["&7Opens it for you without a key, cost or cooldown.", "&cThe rewards are real.", "&7Needs ${Permissions.ADMIN}"])) { p, _, _ ->
+                if (!allowed(p, Permissions.ADMIN)) return@put
+                p.closeInventory()
+                plugin.openService.open(p, id, null, force = true, virtual = true, silent = true)
+            }
+        }
+        screen.put(39, button(Material.LODESTONE, "&ePlaced Crates &7(${plugin.placed.countOf(id)})", ["&7Teleport to them or remove them"])) { p, _, _ -> openPlaced(p, id, 0) }
+        screen.put(40, button(Material.WRITABLE_BOOK, "&eDuplicate Crate", ["&7Prompts for the copy's id"])) { p, _, _ ->
+            prompt(p, "the id of the copy") { input ->
+                val copy = input.trim().lowercase()
+                if (report(p, plugin.crateStore.copy(id, copy))) openCrateDetail(p, copy)
+            }
+        }
+        val problems = plugin.problems["crates/$id"].orEmpty()
+        if (problems.isNotEmpty()) screen.put(41, button(Material.REDSTONE_TORCH, "&eProblems &7(${problems.size})", problemLines(id)))
+        screen.put(43, button(Material.TNT, "&cDelete Crate", ["&7Asks first"])) { p, _, _ ->
+            confirm(p, "&cDelete crate $id?", ["&7Removes its file (kept as .bak)", "&7and its ${plugin.placed.countOf(id)} placed crate(s).", "&7Blocks stay in the world."], reopen) { q ->
+                if (plugin.crateStore.delete(id)) {
+                    plugin.placed.removeAllOf(id, clearBlock = false)
+                    q pass plugin.messageConfig.data.editor.deleted(plugin.filler, id)
+                }
+                openCrateList(q)
+            }
+        }
+
+        screen.put(45, button(Material.ARROW, "&eBack to Crates")) { p, _, _ -> openCrateList(p) }
+        screen.put(49, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
+        screen.put(53, button(Material.COMPASS, "&bEdit in Web Editor", ["&7Starts a /xcrates web $id session"])) { p, _, _ ->
+            p.closeInventory()
+            plugin.startWebEditor(p, initialCrate = id, autoReload = true)
+        }
+
+        player.openInventory(screen.inv)
+    }
+
+    // ---- Rewards
+
+    fun openRewardsList(player: Player, crateId: String, page: Int = 0) {
+        val id = crateId.lowercase()
+        val crate = plugin.crates[id] ?: run { openCrateList(player); return }
+        val screen = screen(54, "&8Rewards: &d$id &7(Page ${page + 1})", takesItems = true)
+        val reopen = { p: Player -> openRewardsList(p, id, page) }
+
+        for ([index, rewardId] in crate.rewards.keys.drop(page * PAGE).take(PAGE).withIndex()) {
+            val reward = crate.rewards.getValue(rewardId)
+            val percent = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
+            val stack = plugin.items.buildRewardPreviewItem(id, rewardId) ?: ItemStack(Material.DIAMOND)
+            stack.editMeta { meta ->
+                meta.lore(
+                    meta.lore().orEmpty() + lines(
+                        listOf(
+                            "",
+                            "&8ID: &7$rewardId &8| Weight: &f${reward.weight} &8(&e$percent%&8)",
+                            "&eClick to edit",
+                            "&7Shift-left: earlier | Shift-right: later",
+                        ),
+                    ),
+                )
+            }
+            screen.put(contentSlot(index), GuiGuard.mark(stack)) { p, click, _ ->
+                if (click.isShiftClick) edit(p, id, reopen) { move(it, rewardId, if (click.isLeftClick) -1 else 1) }
+                else openRewardDetail(p, id, rewardId)
+            }
+        }
+
+        if (page > 0) screen.put(45, button(Material.ARROW, "&aPrevious Page")) { p, _, _ -> openRewardsList(p, id, page - 1) }
+        screen.put(48, button(Material.ARROW, "&eBack to Crate")) { p, _, _ -> openCrateDetail(p, id) }
+        screen.put(49, button(Material.HOPPER, "&aDrop Item Here to Add Reward", ["&7Pick up an item and click here", "&7to make a reward that gives it"])) { p, _, cursor ->
+            if (cursor != null) {
+                val spec = plugin.items.fromItemStack(cursor)
+                var added = ""
+                edit(p, id, reopen) { latest ->
+                    added = freeRewardId(latest, cursor.type.key.key)
+                    latest.copy(rewards = latest.rewards + (added to RewardConfig(weight = 10.0, displayItem = spec, giveItem = GiveItemConfig(enabled = true))))
+                }
+            }
+        }
+        screen.put(50, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
+        if ((page + 1) * PAGE < crate.rewards.size) screen.put(53, button(Material.ARROW, "&aNext Page")) { p, _, _ -> openRewardsList(p, id, page + 1) }
+
+        player.openInventory(screen.inv)
+    }
+
+    fun openRewardDetail(player: Player, crateId: String, rewardId: String) {
+        val id = crateId.lowercase()
+        val crate = plugin.crates[id] ?: run { openCrateList(player); return }
+        val reward = crate.rewards[rewardId] ?: run { openRewardsList(player, id); return }
+        val screen = screen(54, "&8Reward: &d$rewardId")
+        val reopen = { p: Player -> openRewardDetail(p, id, rewardId) }
+        fun withReward(c: CrateConfig, change: (RewardConfig) -> RewardConfig): CrateConfig {
+            val latest = c.rewards[rewardId] ?: return c
+            return c.copy(rewards = c.rewards + (rewardId to change(latest)))
+        }
+        fun change(p: Player, change: (RewardConfig) -> RewardConfig) = edit(p, id, reopen) { withReward(it, change) }
+        fun ask(p: Player, what: String, current: String?, change: (RewardConfig, String) -> RewardConfig?) = prompt(p, what, current) { input ->
+            if (change(reward, input.trim()) == null) refuse(p, input, reopen)
+            else change(p) { latest -> change(latest, input.trim()) ?: latest }
+        }
+
+        screen.put(4, GuiGuard.mark(plugin.items.buildRewardPreviewItem(id, rewardId) ?: ItemStack(Material.DIAMOND)))
+
+        val percent = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
+        screen.put(10, button(Material.PAPER, "&eWeight: &f${reward.weight} &7($percent%)", ["&7Left-click +5 | Right-click -5 | Shift-click to type"])) { p, click, _ ->
+            if (click.isShiftClick) ask(p, "the new weight", reward.weight.toString()) { r, input -> number(input)?.let { r.copy(weight = it) } }
+            else change(p) { it.copy(weight = (it.weight + if (click.isLeftClick) 5.0 else -5.0).coerceAtLeast(0.0)) }
+        }
+        screen.put(11, button(Material.AMETHYST_SHARD, "&eRarity: &f${reward.rarity}", ["&7Left-click to cycle the crate's tiers", "&7Right-click to type one"])) { p, click, _ ->
+            if (click.isRightClick) ask(p, "the rarity tier id", reward.rarity) { r, input -> r.copy(rarity = input.lowercase().ifEmpty { "default" }) }
+            else {
+                val tiers = (listOf("default") + crate.tiers.keys).distinct()
+                change(p) { it.copy(rarity = tiers[(tiers.indexOf(it.rarity) + 1) % tiers.size]) }
+            }
+        }
+        screen.put(12, toggle("Give Display Item", reward.giveItem.enabled)) { p, _, _ -> change(p) { it.copy(giveItem = it.giveItem.copy(enabled = !it.giveItem.enabled)) } }
+        screen.put(13, toggle("Guaranteed", reward.guaranteed, note = "&7Always given besides what is rolled")) { p, _, _ -> change(p) { it.copy(guaranteed = !it.guaranteed) } }
+        screen.put(14, toggle("Fallback Only", reward.fallbackOnly, note = "&7Left out of random rolls")) { p, _, _ -> change(p) { it.copy(fallbackOnly = !it.fallbackOnly) } }
+        screen.put(15, button(Material.CHEST_MINECART, "&eXaliRedeem Mode: &f${reward.redeem.mode.name}", ["&7Click to cycle AUTO / ALWAYS / NEVER"])) { p, _, _ ->
+            change(p) { it.copy(redeem = it.redeem.copy(mode = RedeemDeliveryMode.entries[(it.redeem.mode.ordinal + 1) % RedeemDeliveryMode.entries.size])) }
+        }
+        screen.put(16, button(Material.COMPARATOR, "&eDisplay Amount: &f${reward.displayItem.amount}", ["&7Left-click +1 | Right-click -1 | Shift-click to type"])) { p, click, _ ->
+            if (click.isShiftClick) {
+                ask(p, "the amount (1 to 99)", reward.displayItem.amount.toString()) { r, input ->
+                    input.toIntOrNull()?.takeIf { it in 1..99 }?.let { r.copy(displayItem = r.displayItem.copy(amount = it)) }
+                }
+            } else {
+                change(p) { it.copy(displayItem = it.displayItem.copy(amount = (it.displayItem.amount + if (click.isLeftClick) 1 else -1).coerceIn(1, 99))) }
+            }
+        }
+
+        screen.put(19, button(Material.ITEM_FRAME, "&eSet Display Item from Main Hand", ["&7Hold an item and click to apply"])) { p, _, _ ->
+            held(p)?.let { item -> change(p) { it.copy(displayItem = plugin.items.fromItemStack(item)) } }
+        }
+        screen.put(20, button(Material.NAME_TAG, "&eDisplay Name", ["&7Current: &r${reward.displayItem.name ?: "the item's own"}", "&7Click to type one ('none' clears)"])) { p, _, _ ->
+            ask(p, "the reward's name (or 'none')", reward.displayItem.name) { r, input -> r.copy(displayItem = r.displayItem.copy(name = optional(input))) }
+        }
+        screen.put(21, listButton(Material.WRITABLE_BOOK, "Lore", reward.displayItem.lore)) { p, click, _ ->
+            editList(p, id, reopen, click, "the lore line to add", { it.rewards[rewardId]?.displayItem?.lore.orEmpty() }) { c, lore ->
+                withReward(c) { it.copy(displayItem = it.displayItem.copy(lore = lore)) }
+            }
+        }
+        screen.put(22, button(
+            Material.CHEST,
+            "&eExtra Items &7(${reward.items.size})",
+            reward.items.take(LIST_SHOWN).map { "&7- &f${it.amount}x ${describe(it)}" } + listOf("", "&aLeft-click: add the item in your main hand", "&cRight-click: remove the last | Shift-right: all"),
+        )) { p, click, _ ->
+            if (click.isRightClick) change(p) { it.copy(items = if (click.isShiftClick) [] else it.items.dropLast(1)) }
+            else held(p)?.let { item -> change(p) { it.copy(items = it.items + plugin.items.fromItemStack(item)) } }
+        }
+        screen.put(23, listButton(Material.COMMAND_BLOCK, "Console Commands", reward.commands)) { p, click, _ ->
+            editList(p, id, reopen, click, "the console command to add (without /)", { it.rewards[rewardId]?.commands.orEmpty() }, { it.removePrefix("/") }) { c, commands ->
+                withReward(c) { it.copy(commands = commands) }
+            }
+        }
+        screen.put(24, listButton(Material.REPEATING_COMMAND_BLOCK, "Player Commands", reward.playerCommands)) { p, click, _ ->
+            editList(p, id, reopen, click, "the command the winner runs (without /)", { it.rewards[rewardId]?.playerCommands.orEmpty() }, { it.removePrefix("/") }) { c, commands ->
+                withReward(c) { it.copy(playerCommands = commands) }
+            }
+        }
+        screen.put(25, listButton(Material.LEAD, "Linked Rewards", reward.linkedRewards)) { p, click, _ ->
+            editList(p, id, reopen, click, "the id of a reward that is won with this one", { it.rewards[rewardId]?.linkedRewards.orEmpty() }, accept = { it != rewardId && it in crate.rewards }) { c, linked ->
+                withReward(c) { it.copy(linkedRewards = linked) }
+            }
+        }
+
+        val fallback = reward.fallback
+        screen.put(28, button(
+            Material.TOTEM_OF_UNDYING,
+            "&eFallback: &f${fallback?.let { "${it.reward} when the winner has ${it.permission}" } ?: "none"}",
+            ["&7Click to type: &f<permission> <reward id>", "&7or 'none'"],
+        )) { p, _, _ ->
+            ask(p, "'<permission> <reward id>' or 'none'", fallback?.let { "${it.permission} ${it.reward}" }) { r, input ->
+                val parts = input.split(' ').filter { it.isNotEmpty() }
+                when {
+                    optional(input) == null -> r.copy(fallback = null)
+                    parts.size == 2 && parts[1] in crate.rewards && parts[1] != rewardId ->
+                        r.copy(fallback = FallbackRewardConfig(permission = parts[0], reward = parts[1]))
+                    else -> null
+                }
+            }
+        }
+        screen.put(30, button(Material.FIREWORK_ROCKET, "&bGive Yourself This Reward", ["&cThe reward is real.", "&7Needs ${Permissions.ADMIN_GIVE}"])) { p, _, _ ->
+            if (!allowed(p, Permissions.ADMIN_GIVE)) return@put
+            plugin.openService.grant(p, id, rewardId)
+        }
+        screen.put(32, button(Material.SLIME_BALL, "&eDuplicate Reward")) { p, _, _ ->
+            var copy = rewardId
+            edit(p, id, { q -> openRewardDetail(q, id, copy) }) { latest ->
+                val source = latest.rewards[rewardId] ?: return@edit latest
+                copy = freeRewardId(latest, rewardId)
+                latest.copy(rewards = latest.rewards + (copy to source))
+            }
+        }
+        screen.put(34, button(Material.TNT, "&cDelete Reward", ["&cShift-right-click to delete this reward"])) { p, click, _ ->
+            if (click == ClickType.SHIFT_RIGHT) edit(p, id, { q -> openRewardsList(q, id) }) { it.copy(rewards = it.rewards - rewardId) }
+        }
+
+        screen.put(45, button(Material.ARROW, "&eBack to Rewards")) { p, _, _ -> openRewardsList(p, id) }
+        screen.put(49, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
+
+        player.openInventory(screen.inv)
+    }
+
+    // ---- Placed crates and confirmation
+
+    private fun openPlaced(player: Player, id: String, page: Int) {
+        val screen = screen(54, "&8Placed: &d$id &7(Page ${page + 1})")
+        val placed = plugin.placed.all().filter { it.crateId == id }.sortedWith(compareBy({ it.world }, { it.x }, { it.z }, { it.y }))
+        for ([index, record] in placed.drop(page * PAGE).take(PAGE).withIndex()) {
+            screen.put(contentSlot(index), button(Material.LODESTONE, "&d${record.world} &f${record.x}, ${record.y}, ${record.z}", ["&eLeft-click to teleport", "&cShift-right-click to remove the crate"])) { p, click, _ ->
+                val world = Bukkit.getWorld(record.world) ?: return@put
+                val block = Location(world, record.x.toDouble(), record.y.toDouble(), record.z.toDouble())
+                if (click == ClickType.SHIFT_RIGHT) {
+                    plugin.placed.removeAt(block, clearBlock = false)
+                    openPlaced(p, id, page)
+                } else if (click.isLeftClick) {
+                    p.closeInventory()
+                    p.teleportAsync(block.add(0.5, 1.0, 0.5))
+                }
+            }
+        }
+        if (page > 0) screen.put(45, button(Material.ARROW, "&aPrevious Page")) { p, _, _ -> openPlaced(p, id, page - 1) }
+        screen.put(48, button(Material.ARROW, "&eBack to Crate")) { p, _, _ -> openCrateDetail(p, id) }
+        screen.put(50, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
+        if ((page + 1) * PAGE < placed.size) screen.put(53, button(Material.ARROW, "&aNext Page")) { p, _, _ -> openPlaced(p, id, page + 1) }
+        player.openInventory(screen.inv)
+    }
+
+    private fun confirm(player: Player, title: String, lore: List<String>, no: (Player) -> Unit, yes: (Player) -> Unit) {
+        val screen = screen(27, title)
+        screen.put(11, button(Material.LIME_CONCRETE, "&aKeep It")) { p, _, _ -> no(p) }
+        screen.put(15, button(Material.RED_CONCRETE, "&cYes, Delete", lore)) { p, _, _ -> yes(p) }
+        player.openInventory(screen.inv)
+    }
+
+    // ---- Changes
+
+    /** Applies [change] to the crate's file, says what came of it, and shows [then] again. */
+    private fun edit(player: Player, id: String, then: (Player) -> Unit, change: (CrateConfig) -> CrateConfig) {
+        report(player, plugin.crateStore.modify(id, change))
+        then(player)
+    }
+
+    private fun report(player: Player, result: CrateSave): Boolean {
+        val msg = plugin.messageConfig.data.editor
+        when (result) {
+            is CrateSave.Saved -> player send msg.ingameSaved(plugin.filler, result.id)
+            CrateSave.Missing -> player fail msg.noFile
+            CrateSave.Exists -> player fail msg.exists
+            is CrateSave.BadId -> player fail msg.badInput(plugin.filler, result.id)
+            is CrateSave.Unreadable -> player fail msg.unreadable(plugin.filler, result.reason)
+            is CrateSave.Rejected -> player fail msg.rejected(plugin.filler, result.problems.joinToString("; "))
+            is CrateSave.Failed -> player fail msg.notSaved(plugin.filler, result.reason)
+        }
+        return result is CrateSave.Saved
+    }
+
+    /** The buttons of a list of texts: left-click adds one, right-click removes the last, shift-right-click all. */
+    private fun editList(
+        player: Player,
+        id: String,
+        then: (Player) -> Unit,
+        click: ClickType,
+        what: String,
+        read: (CrateConfig) -> List<String>,
+        clean: (String) -> String = { it },
+        accept: (String) -> Boolean = { it.isNotEmpty() },
+        write: (CrateConfig, List<String>) -> CrateConfig,
+    ) {
+        if (click.isRightClick) {
+            edit(player, id, then) { write(it, if (click.isShiftClick) [] else read(it).dropLast(1)) }
+        } else {
+            prompt(player, what) { input ->
+                val entry = clean(input.trim())
+                if (!accept(entry)) refuse(player, input, then)
+                else edit(player, id, then) { write(it, read(it) + entry) }
             }
         }
     }
 
-    private fun handleCrateDetailClick(player: Player, screen: Screen.CrateDetail, slot: Int, click: ClickType) {
-        val id = screen.crateId
-        val crate = plugin.crates[id] ?: return
-        when (slot) {
-            10 -> {
-                saveCrateAndRefresh(player, id, crate.copy(enabled = !crate.enabled))
-                openCrateDetail(player, id)
-            }
-            11 -> {
-                val values = ObtainMethod.entries
-                val next = values[(values.indexOf(crate.obtain) + 1) % values.size]
-                saveCrateAndRefresh(player, id, crate.copy(obtain = next))
-                openCrateDetail(player, id)
-            }
-            12 -> {
-                saveCrateAndRefresh(player, id, crate.copy(key = crate.key.copy(required = !crate.key.required)))
-                openCrateDetail(player, id)
-            }
-            13 -> {
-                if (click.isRightClick) {
-                    prompt(player, "the animation name (built-in or custom file id)") { input ->
-                        saveCrateAndRefresh(player, id, crate.copy(opening = crate.opening.copy(animation = input.trim().lowercase())))
-                        openCrateDetail(player, id)
-                    }
-                } else {
-                    val builtins = Validation.BUILTIN_ANIMATIONS.toList()
-                    val next = builtins[(builtins.indexOf(crate.opening.animation.lowercase()) + 1) % builtins.size]
-                    saveCrateAndRefresh(player, id, crate.copy(opening = crate.opening.copy(animation = next)))
-                    openCrateDetail(player, id)
-                }
-            }
-            14 -> prompt(player, "the cooldown duration (e.g. 0s, 30s, 5m, 1h)") { input ->
-                saveCrateAndRefresh(player, id, crate.copy(cooldown = crate.cooldown.copy(duration = input.trim())))
-                openCrateDetail(player, id)
-            }
-            15 -> prompt(player, "the Vault cost number (0 for free)") { input ->
-                val value = input.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
-                if (value == null) player fail "Not a valid number."
-                else saveCrateAndRefresh(player, id, crate.copy(cost = crate.cost.copy(amount = value)))
-                openCrateDetail(player, id)
-            }
-            16 -> {
-                saveCrateAndRefresh(player, id, crate.copy(opening = crate.opening.copy(allowSkip = !crate.opening.allowSkip)))
-                openCrateDetail(player, id)
-            }
-            19 -> {
-                val held = player.inventory.itemInMainHand
-                if (held.type.isAir) player fail "Hold an item in your main hand first."
-                else saveCrateAndRefresh(player, id, crate.copy(crateItem = plugin.items.fromItemStack(held)))
-                openCrateDetail(player, id)
-            }
-            20 -> {
-                val held = player.inventory.itemInMainHand
-                if (held.type.isAir) player fail "Hold an item in your main hand first."
-                else saveCrateAndRefresh(player, id, crate.copy(key = crate.key.copy(item = plugin.items.fromItemStack(held))))
-                openCrateDetail(player, id)
-            }
-            21 -> openRewardsList(player, id, 0)
-            22 -> prompt(player, "the new display name") { input ->
-                saveCrateAndRefresh(player, id, crate.copy(displayName = input))
-                openCrateDetail(player, id)
-            }
-            23 -> prompt(player, "the permission node (or 'none' to clear)") { input ->
-                val perm = input.trim().takeUnless { it.equals("none", ignoreCase = true) || it.isEmpty() }
-                saveCrateAndRefresh(player, id, crate.copy(permission = perm))
-                openCrateDetail(player, id)
-            }
-            25 -> if (click == ClickType.SHIFT_RIGHT) {
-                CrateRegistry.deleteCrateFile(plugin.dataPath.resolve("crates"), id)
-                plugin.placed.removeAllOf(id, clearBlock = false)
-                plugin.reload()
-                player pass "Deleted crate '$id'."
-                openCrateList(player, 0)
-            }
-            36 -> openCrateList(player, 0)
-            40 -> player.closeInventory()
-            44 -> {
-                player.closeInventory()
-                plugin.startWebEditor(player, initialCrate = id, autoReload = true)
-            }
-        }
+    private fun refuse(player: Player, input: String, then: (Player) -> Unit) {
+        player fail plugin.messageConfig.data.editor.badInput(plugin.filler, input)
+        then(player)
     }
 
-    private fun handleRewardsListClick(player: Player, screen: Screen.RewardsList, slot: Int, cursor: ItemStack?) {
-        val id = screen.crateId
-        val crate = plugin.crates[id] ?: return
-        when (slot) {
-            45 -> if (screen.page > 0) openRewardsList(player, id, screen.page - 1)
-            48 -> openCrateDetail(player, id)
-            49 -> {
-                if (cursor != null && !cursor.type.isAir) {
-                    val base = cursor.type.key.key
-                    var rewardId = base
-                    var suffix = 2
-                    while (rewardId in crate.rewards) rewardId = "${base}_${suffix++}"
-                    val itemSpec = plugin.items.fromItemStack(cursor)
-                    val newReward = RewardConfig(
-                        weight = 10.0,
-                        displayItem = itemSpec,
-                        giveItem = mc.xalitoria.crates.paper.data.model.GiveItemConfig(enabled = true),
-                    )
-                    val updated = crate.copy(rewards = crate.rewards + (rewardId to newReward))
-                    saveCrateAndRefresh(player, id, updated)
-                    player pass "Added reward '$rewardId' to crate '$id'."
-                    openRewardsList(player, id, screen.page)
-                }
-            }
-            50 -> player.closeInventory()
-            53 -> openRewardsList(player, id, screen.page + 1)
-            else -> {
-                val idx = contentIndex(slot) ?: return
-                val rewardId = crate.rewards.keys.toList().getOrNull(screen.page * 28 + idx) ?: return
-                openRewardDetail(player, id, rewardId)
-            }
-        }
-    }
-
-    private fun handleRewardDetailClick(player: Player, screen: Screen.RewardDetail, slot: Int, click: ClickType) {
-        val id = screen.crateId
-        val rewardId = screen.rewardId
-        val crate = plugin.crates[id] ?: return
-        val reward = crate.rewards[rewardId] ?: return
-
-        fun updateReward(next: RewardConfig) {
-            saveCrateAndRefresh(player, id, crate.copy(rewards = crate.rewards + (rewardId to next)))
-            openRewardDetail(player, id, rewardId)
-        }
-
-        when (slot) {
-            10 -> {
-                if (click.isShiftClick) {
-                    prompt(player, "the new numeric weight") { input ->
-                        val w = input.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
-                        if (w == null) player fail "Not a valid number." else updateReward(reward.copy(weight = w))
-                    }
-                } else {
-                    val delta = if (click.isLeftClick) 5.0 else -5.0
-                    updateReward(reward.copy(weight = (reward.weight + delta).coerceAtLeast(0.0)))
-                }
-            }
-            11 -> prompt(player, "the rarity tier id (e.g. default, rare, legendary)") { input ->
-                updateReward(reward.copy(rarity = input.trim().lowercase().ifEmpty { "default" }))
-            }
-            12 -> updateReward(reward.copy(giveItem = reward.giveItem.copy(enabled = !reward.giveItem.enabled)))
-            13 -> updateReward(reward.copy(guaranteed = !reward.guaranteed))
-            14 -> updateReward(reward.copy(fallbackOnly = !reward.fallbackOnly))
-            15 -> {
-                val modes = RedeemDeliveryMode.entries
-                val next = modes[(modes.indexOf(reward.redeem.mode) + 1) % modes.size]
-                updateReward(reward.copy(redeem = reward.redeem.copy(mode = next)))
-            }
-            16 -> {
-                if (click.isRightClick) {
-                    updateReward(reward.copy(commands = []))
-                } else {
-                    prompt(player, "the console command to add (without leading /)") { input ->
-                        updateReward(reward.copy(commands = reward.commands + input.trim().removePrefix("/")))
-                    }
-                }
-            }
-            20 -> {
-                val held = player.inventory.itemInMainHand
-                if (held.type.isAir) player fail "Hold an item in your main hand first."
-                else updateReward(reward.copy(displayItem = plugin.items.fromItemStack(held)))
-            }
-            24 -> if (click == ClickType.SHIFT_RIGHT) {
-                saveCrateAndRefresh(player, id, crate.copy(rewards = crate.rewards - rewardId))
-                player pass "Deleted reward '$rewardId'."
-                openRewardsList(player, id, 0)
-            }
-            36 -> openRewardsList(player, id, 0)
-            40 -> player.closeInventory()
-        }
-    }
-
-    private fun saveCrateAndRefresh(player: Player, id: String, updated: CrateConfig) {
-        CrateRegistry.saveCrate(plugin.dataPath.resolve("crates"), id, updated)
-        plugin.updateCrateInMemory(id, updated)
-        player send plugin.messageConfig.data.editor.ingameSaved(plugin.filler, id)
-    }
-
-    private fun prompt(player: Player, what: String, onAnswer: (String) -> Unit) {
+    private fun prompt(player: Player, what: String, current: String? = null, onAnswer: (String) -> Unit) {
         player.closeInventory()
         val id = player.uniqueId
         chatPrompts[id] = onAnswer
         player send plugin.messageConfig.data.editor.promptChat(plugin.filler, what)
+        if (!current.isNullOrEmpty()) {
+            player.sendMessage(
+                plugin.messageConfig.data.editor.promptCurrent(plugin.filler, current).toComponent()
+                    .clickEvent(ClickEvent.suggestCommand(current.take(256))),
+            )
+        }
         player.runTaskLater(plugin, 20L * 60L) {
             if (chatPrompts.remove(id, onAnswer) && player.isOnline) {
                 player send plugin.messageConfig.data.editor.promptCancelled
@@ -557,34 +586,94 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         }
     }
 
-    private fun fillBorder(inv: Inventory) {
+    private fun allowed(player: Player, node: String): Boolean {
+        if (player.hasPermission(node)) return true
+        player fail plugin.messageConfig.data.commands.noPermission
+        return false
+    }
+
+    private fun held(player: Player): ItemStack? {
+        val stack = player.inventory.itemInMainHand
+        if (!stack.type.isAir && !GuiGuard.isGuiItem(stack)) return stack.clone()
+        player fail plugin.messageConfig.data.editor.holdItem
+        return null
+    }
+
+    private fun animationIds(): List<String> = (Validation.BUILTIN_ANIMATIONS + plugin.animationConfigs.keys).toList()
+
+    private fun problemLines(id: String): List<String> =
+        plugin.problems["crates/$id"].orEmpty().take(LIST_SHOWN).map { "&7${it.toString().take(80).verbatim()}" } +
+            "&8/xalicrates errors shows them in full"
+
+    // ---- Items
+
+    private fun screen(size: Int, title: String, takesItems: Boolean = false): Screen {
+        val screen = Screen(takesItems)
+        screen.inv = Bukkit.createInventory(screen, size, title.toComponent())
         val pane = button(Material.GRAY_STAINED_GLASS_PANE, " ")
-        val rows = inv.size / 9
-        for (i in 0 until inv.size) {
-            val r = i / 9
-            val c = i % 9
-            if (r == 0 || r == rows - 1 || c == 0 || c == 8) inv.setItem(i, pane)
+        val rows = size / 9
+        for (slot in 0 until size) {
+            if (slot / 9 == 0 || slot / 9 == rows - 1 || slot % 9 == 0 || slot % 9 == 8) screen.inv.setItem(slot, pane)
         }
+        return screen
     }
 
     private fun contentSlot(index: Int): Int = ((index / 7) + 1) * 9 + (index % 7) + 1
 
-    private fun contentIndex(slot: Int): Int? {
-        val r = slot / 9
-        val c = slot % 9
-        if (r !in 1..4 || c !in 1..7) return null
-        return (r - 1) * 7 + (c - 1)
+    private fun lines(text: List<String>): List<Component> =
+        text.map { it.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) }
+
+    private fun decorated(stack: ItemStack, name: String, lore: List<String>): ItemStack {
+        stack.editMeta { meta ->
+            meta.customName(name.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
+            if (lore.isNotEmpty()) meta.lore(lines(lore))
+        }
+        return GuiGuard.mark(stack)
     }
 
-    private fun button(material: Material, name: String, lore: List<String> = []): ItemStack =
-        GuiGuard.mark(
-            ItemStack(material).apply {
-                editMeta { meta ->
-                    meta.customName(name.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
-                    if (lore.isNotEmpty()) {
-                        meta.lore(lore.map { it.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) })
-                    }
-                }
-            },
-        )
+    private fun button(material: Material, name: String, lore: List<String> = []): ItemStack = decorated(ItemStack(material), name, lore)
+
+    private fun toggle(name: String, on: Boolean, material: Material? = null, note: String? = null): ItemStack = button(
+        material ?: if (on) Material.LIME_DYE else Material.GRAY_DYE,
+        "&e$name: ${if (on) "&aYES" else "&cNO"}",
+        listOfNotNull(note, "&7Click to toggle"),
+    )
+
+    /** A button listing [entries] as they are written, color codes and all. */
+    private fun listButton(material: Material, name: String, entries: List<String>): ItemStack = button(
+        material,
+        "&e$name &7(${entries.size})",
+        entries.takeLast(LIST_SHOWN).map { "&7- &f${it.take(60).verbatim()}" } +
+            listOf("", "&aLeft-click: add | &cRight-click: remove last", "&cShift-right-click: remove all"),
+    )
+
+    private fun describe(item: CrateItem): String = (item.name ?: item.material).take(40)
+
+    internal companion object {
+        /** Content slots of a 54 slot screen. */
+        const val PAGE = 28
+        const val LIST_SHOWN = 8
+
+        fun number(input: String): Double? = input.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+
+        fun optional(input: String): String? = input.takeUnless { it.equals("none", ignoreCase = true) || it.isEmpty() }
+
+        /** [base], or `base_2`, `base_3` and so on: a reward id [crate] does not use. */
+        fun freeRewardId(crate: CrateConfig, base: String): String {
+            var id = base
+            var suffix = 2
+            while (id in crate.rewards) id = "${base}_${suffix++}"
+            return id
+        }
+
+        /** [crate] with the reward moved [by] places among its rewards. */
+        fun move(crate: CrateConfig, rewardId: String, by: Int): CrateConfig {
+            val order = crate.rewards.keys.toMutableList()
+            val from = order.indexOf(rewardId)
+            if (from < 0) return crate
+            order.removeAt(from)
+            order.add((from + by).coerceIn(0, order.size), rewardId)
+            return crate.copy(rewards = order.associateWith { crate.rewards.getValue(it) })
+        }
+    }
 }

@@ -9,6 +9,7 @@
 - [Commands](#commands)
 - [Permissions](#permissions)
 - [Configuration](#configuration)
+- [In-game editor](#in-game-editor)
 - [Physical keys](#physical-keys)
 - [XaliMenu integration](#xalimenu-integration)
 - [XaliRedeem integration](#xaliredeem-integration)
@@ -138,6 +139,30 @@ crates, keys and rewards keep their colors.
 > crates alike; each now has a `-keys` and a `-crates` text (`gave-all-keys`, `nothing-to-take-self-crates`). A `{0}` now shows as written
 > and the old keys are ignored. Edit the language file, or rename it and reload to get a fresh one.
 
+## In-game editor
+
+`/xalicrates editor [crate]` edits crates in a fixed inventory (it is not a XaliMenu menu). Every click changes the crate's
+file as it is at that moment and takes effect at once, holograms and blocks of placed crates included. A change that
+would leave a crate that does not load is refused with the reason, and a file that cannot be read is never written over.
+Values are typed in chat (`cancel` cancels; the current value can be clicked into the chat box). A saved file is written
+anew: comments in it are lost, and the file as it was is kept as `.bak`.
+
+| Screen | What it does |
+|---|---|
+| Crate list | Opens or creates a crate. Crates that did not load show as barriers with their problems. |
+| Crate | Switches, obtain method, key and money rules, cooldown, animation, items from your hand, name, permission, full-inventory policy and free slots, hologram and its lines, a key or crate item for yourself, preview, test open, duplicate, delete (asks first, keeps `.bak`). |
+| Rewards | Opens a reward, moves it (shift-click), or makes one from the item on your cursor. |
+| Reward | Weight and chance, rarity, amount, name, lore, display item, extra items, console and player commands, linked rewards, fallback, XaliRedeem mode, duplicate, delete, or get the reward yourself. |
+| Placed crates | Teleport to or remove each placed instance. |
+
+An item taken from your hand keeps everything. What the item fields cannot write (a head's skin, a filled shulker box,
+attributes, another plugin's data) is stored whole in `data` (the server's own item bytes in Base64), with `amount`,
+`name` and `lore` still applied on top. Tiers, sounds, particles and fireworks are edited in the [web editor](editor/README.md)
+or the file.
+
+Buttons that give something need that permission too: keys, crate items and rewards `xalicrates.admin.give`, test
+openings `xalicrates.admin`.
+
 ## Physical keys
 
 Every physical key has its own serial, recorded in the database (`<prefix>keys`) before the item exists. Using one takes
@@ -252,6 +277,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/ConfigFilesTest.kt` | `config.yml` and `language/en-us.yml` are written on the first start and an edited language file is read back. |
 | `crates/paper/test/Messages.kt` | The language file: values filled by name, plurals and durations, player text made harmless. |
 | `crates/paper/test/CratesDatabaseTest.kt` | Guarded virtual key/crate updates, concurrent consumption, transfers, cooldowns, history pruning. |
+| `crates/paper/test/CrateEditingTest.kt` | In-game changes: made to the file as it is now, refused when the crate would not load, never over a broken file, copy and delete, reward order and ids. |
 | `crates/paper/test/KeyLedgerTest.kt` | Physical key serials: one use under concurrency, copies in one batch, forged, edited and revoked keys, giving back, deposit and claim in one transaction, conversion to virtual keys at most once, lookup. |
 | `crates/paper/test/SpecializedCratesMigratorTest.kt` | Full migration of crates, multi-crates, animations, menus, and flatfile data. |
 | `crates/paper/test/HologramTest.kt` | Provider choice (`AUTO` order, PacketEvents over ProtocolLib, fallback), tick period, host-safe names, the plugin's own colors per line, text-display metadata, and the packet hologram's viewers (range, edge margin, offline and forgotten players, text updates, removal). |

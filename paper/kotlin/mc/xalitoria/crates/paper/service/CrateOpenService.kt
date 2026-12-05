@@ -256,6 +256,18 @@ class CrateOpenService(private val plugin: XaliCrates) {
         return ok
     }
 
+    /**
+     * Gives [player] the reward [rewardId] of a crate as if they had won it, without a key, a roll, effects or a history
+     * entry: for testing a reward and for making up a lost one. On the player's thread.
+     */
+    fun grant(player: Player, crateId: String, rewardId: String): Boolean {
+        val id = crateId.lowercase()
+        val crate = plugin.crates[id] ?: return false
+        val reward = crate.rewards[rewardId] ?: return false
+        deliverSingleReward(player, id, crate, NamedReward(rewardId, reward), mutableListOf(), HashSet())
+        return true
+    }
+
     private fun tellMissingKey(player: Player, crateId: String, crate: CrateConfig) {
         val msg = plugin.messageConfig.data
         player send when {

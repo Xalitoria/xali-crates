@@ -263,47 +263,59 @@ class ItemFactory(private val plugin: XaliCrates) {
         return true
     }
 
-    /** Captures a live Bukkit [ItemStack] into a [CrateItem] config object (used by the in-game admin editor). */
-    fun fromItemStack(stack: ItemStack): CrateItem {
-        val customId = CustomItemHook.identify(stack)
+    /**
+     * Captures a live item as a [CrateItem], for the in-game editor. What the fields can say is written in them; an item
+     * with anything else (a head's skin, a filled shulker box, attributes, another plugin's data) is also saved whole as
+     * `data`, so the copy is the item that was held. A crate or key mark on it is not copied.
+     */
+    fun fromItemStack(held: ItemStack): CrateItem {
+        val customId = CustomItemHook.identify(held)
+        val stack = withoutMarks(held)
         val meta = stack.itemMeta
-        val legacy = LegacyComponentSerializer.legacyAmpersand()
-        val name = meta?.customName()?.let { legacy.serialize(it) }
-        val lore = meta?.lore()?.map { legacy.serialize(it) } ?: []
-        val enchants = meta?.enchants?.entries?.associate { it.key.key.key to it.value } ?: emptyMap()
-        val flags = meta?.itemFlags?.map { it.name } ?: []
-        val damage = (meta as? Damageable)?.damage ?: 0
-        val cmd = stack.getData(DataComponentTypes.CUSTOM_MODEL_DATA)?.floats()?.firstOrNull()?.toInt() ?: 0
-        val model = meta?.itemModel?.asString()
-        val color = when (meta) {
-            is LeatherArmorMeta -> String.format("#%02X%02X%02X", meta.color.red, meta.color.green, meta.color.blue)
-            is PotionMeta -> meta.color?.let { String.format("#%02X%02X%02X", it.red, it.green, it.blue) }
-            else -> null
+        val name = meta?.customName()?.let { LEGACY.serialize(it) }
+        val amount = stack.amount.coerceIn(1, 99)
+        val material = customId ?: stack.type.key.key
+        val lore = meta?.lore()?.map { LEGACY.serialize(it) } ?: []
+        if (customId != null) return CrateItem(material = material, amount = amount, name = name, lore = lore)
+        if (!describedByFields(stack)) {
+            val whole = stack.clone().also { it.amount = 1 }
+            return CrateItem(material = material, amount = amount, name = name, data = Base64.getEncoder().encodeToString(whole.serializeAsBytes()))
         }
-        val potions = (meta as? PotionMeta)?.customEffects?.map {
-            PotionEffectSpec(it.type.key.key, it.duration, it.amplifier)
-        } ?: []
-        val patRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.BANNER_PATTERN)
-        val patterns = (meta as? BannerMeta)?.patterns?.mapNotNull { pat ->
-            val key = patRegistry.getKey(pat.pattern)?.key ?: return@mapNotNull null
-            BannerPatternSpec(key, pat.color.name)
-        } ?: []
         return CrateItem(
-            material = customId ?: stack.type.key.key,
-            amount = stack.amount.coerceIn(1, 99),
+            material = material,
+            amount = amount,
             name = name,
             lore = lore,
             glow = meta?.hasEnchantmentGlintOverride() == true && meta.enchantmentGlintOverride,
-            damage = damage,
-            customModelData = cmd,
-            itemModel = model,
+            damage = (meta as? Damageable)?.damage ?: 0,
+            customModelData = stack.getData(DataComponentTypes.CUSTOM_MODEL_DATA)?.floats()?.firstOrNull()?.toInt() ?: 0,
+            itemModel = meta?.itemModel?.asString(),
             unbreakable = meta?.isUnbreakable == true,
-            enchantments = enchants,
-            flags = flags,
-            color = color,
-            potionEffects = potions,
-            patterns = patterns,
+            enchantments = meta?.enchants?.entries?.associate { it.key.key.asString().removePrefix("minecraft:") to it.value } ?: emptyMap(),
         )
+    }
+
+    private fun withoutMarks(held: ItemStack): ItemStack {
+        val stack = held.clone()
+        val serial = keySerialOf(stack) != null
+        stack.editMeta { meta ->
+            for (key in listOf(crateTagKey, keyTagKey, keySerialTagKey, rewardTagKey)) meta.persistentDataContainer.remove(key)
+        }
+        if (serial) stack.resetData(DataComponentTypes.MAX_STACK_SIZE)
+        return stack
+    }
+
+    /** Whether nothing of [stack] is left once the components [CrateItem]'s fields write are put back to the material's own. */
+    private fun describedByFields(stack: ItemStack): Boolean {
+        val rest = stack.clone().also { it.amount = 1 }
+        for (type in DESCRIBED) rest.resetData(type)
+        val model = rest.getData(DataComponentTypes.CUSTOM_MODEL_DATA)
+        if (model != null && model.floats().size == 1 && model.floats()[0] % 1f == 0f && model.floats()[0] > 0f &&
+            model.flags().isEmpty() && model.strings().isEmpty() && model.colors().isEmpty()
+        ) {
+            rest.resetData(DataComponentTypes.CUSTOM_MODEL_DATA)
+        }
+        return rest.isSimilar(ItemStack(rest.type))
     }
 
     private fun resolveBaseStack(spec: String): ItemStack {
@@ -346,6 +358,18 @@ class ItemFactory(private val plugin: XaliCrates) {
     }
 
     companion object {
+        private val LEGACY = LegacyComponentSerializer.builder().character('&').hexColors().build()
+
+        private val DESCRIBED = listOf(
+            DataComponentTypes.CUSTOM_NAME,
+            DataComponentTypes.LORE,
+            DataComponentTypes.ENCHANTMENTS,
+            DataComponentTypes.DAMAGE,
+            DataComponentTypes.UNBREAKABLE,
+            DataComponentTypes.ITEM_MODEL,
+            DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE,
+        )
+
         /** The item saved as [data] (Base64 of the server's own item bytes), or null when it cannot be read. */
         fun decodeItem(data: String): ItemStack? =
             runCatching { ItemStack.deserializeBytes(Base64.getDecoder().decode(data)) }.getOrNull()
