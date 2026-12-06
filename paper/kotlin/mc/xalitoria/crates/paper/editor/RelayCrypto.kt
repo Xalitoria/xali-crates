@@ -21,6 +21,7 @@ object RelayCrypto {
     private const val PBKDF2_ITERATIONS = 100_000
     private val PBKDF2_SALT = "xalicrates:session:v1".toByteArray(Charsets.UTF_8)
 
+    /** PBKDF2-derived relay [sessionId] and AES-256-GCM encryption [key] for one share code. */
     data class Derived(val sessionId: String, val key: SecretKeySpec)
 
     fun newCode(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(9).also(random::nextBytes))

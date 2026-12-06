@@ -47,7 +47,10 @@ internal class EditorApi(
     val pending: PendingEdits,
 ) {
     private val packs = EditorPacks(plugin)
+    @Volatile
+    private var cachedRegistries: Reply? = null
 
+    /** Incoming HTTP or relay API request dispatched to [EditorApi.handle]. */
     data class Call(
         val method: String,
         val path: String,
@@ -56,6 +59,7 @@ internal class EditorApi(
         val range: String? = null,
     )
 
+    /** Authenticated editor session identity and permissions attached to a [Call]. */
     data class Caller(
         val owner: String,
         val shared: Boolean = false,
@@ -68,6 +72,7 @@ internal class EditorApi(
         val clientIp: String? = null,
     )
 
+    /** Outgoing HTTP or relay response returned by [EditorApi.handle]. */
     data class Reply(
         val status: Int,
         val body: ByteArray = ByteArray(0),
@@ -101,21 +106,27 @@ internal class EditorApi(
             val ip = runCatching { player.address?.address?.hostAddress }.getOrNull()
             EditorGuard.ipsMatch(ip, clientIp)
         }
-        return matches.firstOrNull { runCatching { it.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false) } ?: matches.firstOrNull()
+        return matches.singleOrNull()
     }
 
-    private fun onlineAdminIps(): List<String> = plugin.server.onlinePlayers.mapNotNull { player ->
-        runCatching {
-            if (player.hasPermission(Permissions.ADMIN_EDIT)) EditorGuard.normalizeIp(player.address?.address?.hostAddress) else null
-        }.getOrNull()
+    private fun onlineIpsByAdmin(): Pair<List<String>, List<String>> {
+        val admin = ArrayList<String>()
+        val nonAdmin = ArrayList<String>()
+        for (player in plugin.server.onlinePlayers) {
+            val ip = runCatching { EditorGuard.normalizeIp(player.address?.address?.hostAddress) }.getOrNull() ?: continue
+            val isAdmin = runCatching { player.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false)
+            if (isAdmin) admin.add(ip) else nonAdmin.add(ip)
+        }
+        return admin to nonAdmin
     }
 
     private fun evaluateAccess(caller: Caller): Pair<EditorGuard.SaveDecision, Player?> {
         val matched = onlinePlayerFor(caller.clientIp)
         val ownerStillAllowed = caller.ownerUuid?.let { uuid ->
             val player = plugin.server.getPlayer(uuid)
-            player == null || runCatching { player.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false)
+            player != null && runCatching { player.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false)
         } ?: true
+        val [adminIps, nonAdminIps] = onlineIpsByAdmin()
         val decision = EditorGuard.checkSave(
             policy = plugin.config.data.editor.verifyIp,
             shared = caller.shared,
@@ -123,7 +134,8 @@ internal class EditorApi(
             ownerIp = caller.ownerIp,
             ownerStillAllowed = ownerStillAllowed,
             clientIp = caller.clientIp,
-            onlineAdminIps = onlineAdminIps(),
+            onlineAdminIps = adminIps,
+            onlineNonAdminIps = nonAdminIps,
         )
         return decision to matched
     }
@@ -171,20 +183,21 @@ internal class EditorApi(
     }
 
     private fun registries(): Reply {
+        cachedRegistries?.let { return it }
         val access = RegistryAccess.registryAccess()
         val materials = Material.entries.filter { it.isItem && !it.isLegacy }.map { it.key.key }.sorted()
         val sounds = runCatching {
-            access.getRegistry(RegistryKey.SOUND_EVENT).map { it.key().value() }.sorted()
+            access.getRegistry(RegistryKey.SOUND_EVENT).keyStream().map { it.value() }.toList().sorted()
         }.getOrDefault([])
         val particles = Particle.entries.map { it.key.key }.sorted()
         val enchantments = runCatching {
-            access.getRegistry(RegistryKey.ENCHANTMENT).map { it.key().value() }.sorted()
+            access.getRegistry(RegistryKey.ENCHANTMENT).keyStream().map { it.value() }.toList().sorted()
         }.getOrDefault([])
         val entities = runCatching {
-            access.getRegistry(RegistryKey.ENTITY_TYPE).map { it.key().value() }.sorted()
+            access.getRegistry(RegistryKey.ENTITY_TYPE).keyStream().map { it.value() }.toList().sorted()
         }.getOrDefault([])
         val potionEffects = runCatching {
-            access.getRegistry(RegistryKey.MOB_EFFECT).map { it.key().value() }.sorted()
+            access.getRegistry(RegistryKey.MOB_EFFECT).keyStream().map { it.value() }.toList().sorted()
         }.getOrDefault([])
 
         return json(
@@ -200,7 +213,7 @@ internal class EditorApi(
                 ),
             ),
             cache = "private, max-age=300",
-        )
+        ).also { cachedRegistries = it }
     }
 
     private fun handlePack(call: Call): Reply {
@@ -285,7 +298,7 @@ internal class EditorApi(
                 }
                 if (decision is EditorGuard.SaveDecision.Hold) {
                     val senderLabel = matched?.name ?: caller.from
-                    val privileged = EditorGuard.privilegedCommands(crate)
+                    val scan = EditorGuard.scanPrivilegedCommands(crate)
                     val edit = pending.addCrate(
                         from = senderLabel,
                         name = id,
@@ -293,7 +306,9 @@ internal class EditorApi(
                         problems = problems.map { "${it.path}: ${it.message}" },
                         clientIp = caller.clientIp,
                         reason = decision.reason,
-                        privileged = privileged,
+                        privileged = scan.items,
+                        privilegedTotal = scan.total,
+                        sourceKey = caller.clientIp ?: caller.owner,
                     )
                     notifyPending(edit)
                     return json(202, HeldReply(dtos, held = true, id = edit.id, reason = decision.reason))
@@ -376,6 +391,7 @@ internal class EditorApi(
                         problems = problems.map { "${it.path}: ${it.message}" },
                         clientIp = caller.clientIp,
                         reason = decision.reason,
+                        sourceKey = caller.clientIp ?: caller.owner,
                     )
                     notifyPending(edit)
                     return json(202, HeldReply(dtos, held = true, id = edit.id, reason = decision.reason))
@@ -411,7 +427,7 @@ internal class EditorApi(
 
     private fun notifyPending(edit: PendingEdits.Edit) {
         val label = "${edit.kind.name.lowercase()}/${edit.name}"
-        val privSuffix = if (edit.privileged.isNotEmpty()) " &c[${edit.privileged.size} console cmd(s) — run /xcrates edits inspect ${edit.id}]" else ""
+        val privSuffix = if (edit.privilegedTotal > 0) " &c[${edit.privilegedTotal} privileged cmd(s) — run /xcrates edits inspect ${edit.id}]" else ""
         val msg = plugin.messageConfig.data.editor.pendingHeld(plugin.filler, edit.id, label, edit.from) + privSuffix
         plugin.runTask {
             Bukkit.getOnlinePlayers().filter { it.hasPermission(Permissions.ADMIN_EDIT) }.forEach { it.send(msg) }
@@ -449,10 +465,11 @@ internal class EditorApi(
         private const val MAX_SKIN = 256 * 1024
         private const val JSON = "application/json; charset=utf-8"
         private val SKIN_PATH = Regex("/texture/[0-9a-f]{16,128}")
+        private val BYTE_RANGE = Regex("bytes=(\\d+)-(\\d*)")
 
         /** Parses `Range: bytes=<first>-<last>` capped to [MAX_PART] and [size]. */
         fun byteRange(header: String, size: Long): LongRange? {
-            val match = Regex("bytes=(\\d+)-(\\d*)").matchEntire(header.trim()) ?: return null
+            val match = BYTE_RANGE.matchEntire(header.trim()) ?: return null
             val first = match.groupValues[1].toLongOrNull() ?: return null
             val last = match.groupValues[2].toLongOrNull() ?: (size - 1)
             if (first >= size || last < first) return null

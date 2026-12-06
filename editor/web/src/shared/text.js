@@ -76,7 +76,7 @@ export class Text {
     }
     const id = `${this.assets.versionBranch ?? ''}|${key}`
     if (!bucket.has(id)) {
-      bucket.set(id, (async () => {
+      const pending = (async () => {
         const list = []
         if (pack?.fontProviders.has(key)) list.push(await pack.font(key))
         const providers = await vanillaProvidersOf(this.assets, key)
@@ -95,7 +95,11 @@ export class Text {
           }))
         }
         return list
-      })())
+      })().catch((err) => {
+        if (bucket.get(id) === pending) bucket.delete(id)
+        throw err
+      })
+      bucket.set(id, pending)
     }
     return bucket.get(id)
   }
@@ -240,6 +244,10 @@ export class Text {
   }
 
   glyph(ctx, item, x, y, scale, color) {
+    if (!item.run.italic && item.font) {
+      item.font.draw(ctx, item.character, x, y, scale, color)
+      return
+    }
     ctx.save()
     if (item.run.italic) {
       ctx.translate(x, y + 8 * scale)
@@ -257,9 +265,10 @@ export class Text {
   }
 
   lines(ctx, placed, x, y, scale, color, shadow) {
-    for (const isShadow of shadow ? [true, false] : [false]) {
+    const hasCustomShadow = !shadow && placed.some((item) => typeof item.run.shadow === 'string')
+    for (const isShadow of (shadow || hasCustomShadow) ? [true, false] : [false]) {
       for (const item of placed) {
-        if (isShadow && item.run.shadow === false) continue
+        if (isShadow && (item.run.shadow === false || (!shadow && typeof item.run.shadow !== 'string'))) continue
         const tint = item.run.color ?? color
         ctx.fillStyle = isShadow
           ? (typeof item.run.shadow === 'string' ? item.run.shadow : shadowOf(tint))

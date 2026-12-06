@@ -492,13 +492,23 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         val screen = screen(54, "&8Placed: &d$id &7(Page ${page + 1})")
         val placed = plugin.placed.all().filter { it.crateId == id }.sortedWith(compareBy({ it.world }, { it.x }, { it.z }, { it.y }))
         for ([index, record] in placed.drop(page * PAGE).take(PAGE).withIndex()) {
-            screen.put(contentSlot(index), button(Material.LODESTONE, "&d${record.world} &f${record.x}, ${record.y}, ${record.z}", ["&eLeft-click to teleport", "&cShift-right-click to remove the crate"])) { p, click, _ ->
-                val world = Bukkit.getWorld(record.world) ?: return@put
-                val block = Location(world, record.x.toDouble(), record.y.toDouble(), record.z.toDouble())
+            val worldLoaded = Bukkit.getWorld(record.world) != null
+            val lore = if (worldLoaded) {
+                ["&eLeft-click to teleport", "&cShift-right-click to remove the crate"]
+            } else {
+                ["&7World is not currently loaded", "&cShift-right-click to remove the crate"]
+            }
+            screen.put(contentSlot(index), button(Material.LODESTONE, "&d${record.world} &f${record.x}, ${record.y}, ${record.z}", lore)) { p, click, _ ->
                 if (click == ClickType.SHIFT_RIGHT) {
-                    plugin.placed.removeAt(block, clearBlock = false)
+                    plugin.placed.removeAt(record.blockKey, clearBlock = false)
                     openPlaced(p, id, page)
                 } else if (click.isLeftClick) {
+                    val world = Bukkit.getWorld(record.world)
+                    if (world == null) {
+                        p fail plugin.messageConfig.data.commands.unknownWorld(plugin.filler, record.world)
+                        return@put
+                    }
+                    val block = Location(world, record.x.toDouble(), record.y.toDouble(), record.z.toDouble())
                     p.closeInventory()
                     p.teleportAsync(block.add(0.5, 1.0, 0.5))
                 }

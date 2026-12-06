@@ -18,8 +18,17 @@ import java.util.concurrent.ConcurrentHashMap
  * (`hidePlayer(plugin, ...)` is per plugin, so a vanish plugin is left alone).
  */
 class ProximityHider(private val plugin: XaliCrates) {
+    private class SpotsSnapshot(
+        val placedVersion: Long,
+        val cratesRef: Map<String, mc.xalitoria.crates.paper.data.model.CrateConfig>,
+        val byWorld: Map<String, List<ProximityRules.Spot>>,
+    )
+
     private val near = ConcurrentHashMap<UUID, Set<String>>()
+    private val byCrate = ConcurrentHashMap<String, MutableSet<UUID>>()
     private val hidden = ConcurrentHashMap<UUID, MutableSet<UUID>>()
+    @Volatile
+    private var cachedSpots: SpotsSnapshot? = null
     private var task: ScheduledTask? = null
 
     fun start() {
@@ -38,51 +47,87 @@ class ProximityHider(private val plugin: XaliCrates) {
             hidden.clear()
         }
         near.clear()
+        byCrate.clear()
     }
 
     /** A player has left: nothing of theirs is kept (the others drop them on their next look). */
     fun forget(uuid: UUID) {
-        near.remove(uuid)
+        val old = near.remove(uuid)
+        if (old != null) {
+            for (crateKey in old) {
+                byCrate.computeIfPresent(crateKey) { _, set ->
+                    set.remove(uuid)
+                    if (set.isEmpty()) null else set
+                }
+            }
+        }
         hidden.remove(uuid)
     }
 
     private fun step() {
-        val spots = spots()
+        val spotsByWorld = spotsByWorld()
+        val hasAnySpots = spotsByWorld.isNotEmpty()
         for (player in Bukkit.getOnlinePlayers()) {
-            if (spots.isEmpty() && near[player.uniqueId].isNullOrEmpty() && hidden[player.uniqueId].isNullOrEmpty()) continue
-            player.runTask(plugin) { update(player, spots) }
+            if (!hasAnySpots && near[player.uniqueId].isNullOrEmpty() && hidden[player.uniqueId].isNullOrEmpty()) continue
+            player.runTask(plugin) { update(player, spotsByWorld) }
         }
     }
 
-    private fun spots(): List<ProximityRules.Spot> {
-        val result = ArrayList<ProximityRules.Spot>()
+    private fun spotsByWorld(): Map<String, List<ProximityRules.Spot>> {
+        val ver = plugin.placed.version
+        val cratesRef = plugin.crates
+        cachedSpots?.let { if (it.placedVersion == ver && it.cratesRef === cratesRef) return it.byWorld }
+        val result = HashMap<String, MutableList<ProximityRules.Spot>>()
         for (rec in plugin.placed.all()) {
-            val crate = plugin.crates[rec.crateId] ?: continue
+            val crate = cratesRef[rec.crateId] ?: continue
             val radius = crate.display.hideRadius
             if (!crate.enabled || !ProximityRules.active(radius)) continue
-            result.add(ProximityRules.Spot(rec.blockKey.asKey(), rec.world, rec.x + 0.5, rec.y + 0.5, rec.z + 0.5, radius))
+            result.getOrPut(rec.world) { ArrayList(4) }
+                .add(ProximityRules.Spot(rec.blockKey.asKey(), rec.world, rec.x + 0.5, rec.y + 0.5, rec.z + 0.5, radius))
         }
+        cachedSpots = SpotsSnapshot(ver, cratesRef, result)
         return result
     }
 
     /** Runs on [viewer]'s own thread. */
-    private fun update(viewer: Player, spots: List<ProximityRules.Spot>) {
+    private fun update(viewer: Player, spotsByWorld: Map<String, List<ProximityRules.Spot>>) {
         val loc = viewer.location
-        val mine = ProximityRules.within(spots, loc.world.name, loc.x, loc.y, loc.z)
-        near[viewer.uniqueId] = mine
+        val worldSpots = spotsByWorld[loc.world.name].orEmpty()
+        val mine = if (worldSpots.isEmpty()) emptySet() else ProximityRules.within(worldSpots, loc.world.name, loc.x, loc.y, loc.z)
+        val viewerId = viewer.uniqueId
+        val prev = near.put(viewerId, mine).orEmpty()
+        if (prev != mine) {
+            for (removed in prev) {
+                if (removed !in mine) {
+                    byCrate.computeIfPresent(removed) { _, set ->
+                        set.remove(viewerId)
+                        if (set.isEmpty()) null else set
+                    }
+                }
+            }
+            for (added in mine) {
+                if (added !in prev) {
+                    byCrate.compute(added) { _, existing ->
+                        (existing ?: ConcurrentHashMap.newKeySet()).also { it.add(viewerId) }
+                    }
+                }
+            }
+        }
 
-        val current = hidden.computeIfAbsent(viewer.uniqueId) { ConcurrentHashMap.newKeySet() }
+        val current = hidden[viewerId]
+        if (mine.isEmpty() && current.isNullOrEmpty()) return
+        val hiddenSet = current ?: hidden.computeIfAbsent(viewerId) { ConcurrentHashMap.newKeySet() }
         val wanted = HashSet<UUID>()
-        if (mine.isNotEmpty()) {
-            for (other in Bukkit.getOnlinePlayers()) {
-                if (other.uniqueId == viewer.uniqueId) continue
-                if (ProximityRules.hidesFrom(mine, near[other.uniqueId] ?: emptySet())) wanted.add(other.uniqueId)
+        for (crateKey in mine) {
+            val others = byCrate[crateKey] ?: continue
+            for (otherId in others) {
+                if (otherId != viewerId) wanted.add(otherId)
             }
         }
         for (id in wanted) {
-            if (current.add(id)) Bukkit.getPlayer(id)?.let { viewer.hidePlayer(plugin, it) } ?: current.remove(id)
+            if (hiddenSet.add(id)) Bukkit.getPlayer(id)?.let { viewer.hidePlayer(plugin, it) } ?: hiddenSet.remove(id)
         }
-        val iterator = current.iterator()
+        val iterator = hiddenSet.iterator()
         while (iterator.hasNext()) {
             val id = iterator.next()
             if (id in wanted) continue

@@ -13,10 +13,18 @@ internal object EditorGuard {
     private val NUMERIC_IPV4 = Regex("\\d{1,3}(\\.\\d{1,3}){3}")
     private val NUMERIC_IPV6 = Regex("[0-9a-fA-F:]+(?:\\.\\d{1,3}){3}|[0-9a-fA-F:]+")
 
+    /** Authorization outcome for a web-editor save request. */
     sealed interface SaveDecision {
+        /** Apply the edit directly to disk. */
         data object Allow : SaveDecision
+
+        /** Reject because the session is read-only. */
         data object ReadOnly : SaveDecision
+
+        /** Reject because the session owner lost edit permission. */
         data object PermissionRevoked : SaveDecision
+
+        /** Queue the edit in [PendingEdits] for in-game admin approval. */
         data class Hold(val reason: String, val code: String) : SaveDecision
     }
 
@@ -35,8 +43,22 @@ internal object EditorGuard {
     /** Canonical string form of a numeric IP literal (e.g. `::ffff:1.2.3.4` -> `1.2.3.4`), or null if invalid. */
     fun normalizeIp(raw: String?): String? = parseIp(raw)?.hostAddress
 
-    /** Whether [raw] is a loopback address (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`, etc.). */
-    fun isLoopback(raw: String?): Boolean = parseIp(raw)?.isLoopbackAddress == true
+    /** Whether [raw] is a loopback address (`localhost`, `127.0.0.1`, `::1`, `::ffff:127.0.0.1`, etc.). */
+    fun isLoopback(raw: String?): Boolean {
+        val trimmed = raw?.trim() ?: return false
+        if (trimmed.equals("localhost", ignoreCase = true)) return true
+        return parseIp(trimmed)?.isLoopbackAddress == true
+    }
+
+    /** Whether [raw] is a private/link-local/loopback internal proxy hop. */
+    private fun isInternalProxyHop(raw: String?): Boolean {
+        val addr = parseIp(raw) ?: return false
+        if (addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress) return true
+        val bytes = addr.address
+        // Unique-local IPv6 (fc00::/7)
+        if (bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC) return true
+        return false
+    }
 
     /** Whether [a] and [b] refer to the same host (including IPv4-mapped IPv6 and loopback equivalence). */
     fun ipsMatch(a: String?, b: String?): Boolean {
@@ -47,13 +69,26 @@ internal object EditorGuard {
     }
 
     /**
-     * Determines the caller's IP for a direct HTTP request. Forwarding headers (`CF-Connecting-IP`, `X-Forwarded-For`)
-     * are honored only when [trustProxy] is enabled AND the direct socket [remoteIp] is loopback.
+     * Determines the caller's IP for a direct HTTP request. Forwarding headers (`X-Forwarded-For`, and `CF-Connecting-IP`
+     * when [trustCloudflare] is also enabled) are honored only when [trustProxy] is enabled AND [remoteIp] is loopback.
+     * `X-Forwarded-For` is scanned right-to-left past internal proxy hops so client-spoofed leftmost entries cannot win.
      */
-    fun resolveClientIp(remoteIp: String?, cfConnectingIp: String?, forwardedFor: String?, trustProxy: Boolean): String? {
+    fun resolveClientIp(
+        remoteIp: String?,
+        cfConnectingIp: String?,
+        forwardedFor: String?,
+        trustProxy: Boolean,
+        trustCloudflare: Boolean = false,
+    ): String? {
         if (trustProxy && isLoopback(remoteIp)) {
-            normalizeIp(cfConnectingIp)?.let { return it }
-            forwardedFor?.split(',')?.firstOrNull()?.let(::normalizeIp)?.let { return it }
+            if (trustCloudflare) normalizeIp(cfConnectingIp)?.let { return it }
+            val hops = forwardedFor?.split(',')?.mapNotNull { normalizeIp(it) }.orEmpty()
+            if (hops.isNotEmpty()) {
+                for (i in hops.lastIndex downTo 0) {
+                    if (!isInternalProxyHop(hops[i])) return hops[i]
+                }
+                return hops.last()
+            }
         }
         return normalizeIp(remoteIp)
     }
@@ -69,10 +104,14 @@ internal object EditorGuard {
         ownerStillAllowed: Boolean,
         clientIp: String?,
         onlineAdminIps: Collection<String>,
+        onlineNonAdminIps: Collection<String> = [],
     ): SaveDecision {
         if (readOnly) return SaveDecision.ReadOnly
         if (shared) return SaveDecision.Hold("shared link", "shared")
         if (!ownerStillAllowed) return SaveDecision.PermissionRevoked
+        if (policy != VerifyIp.OFF && clientIp != null && onlineNonAdminIps.any { ipsMatch(it, clientIp) }) {
+            return SaveDecision.Hold("IP shared with non-admin player ($clientIp)", "ip-shared")
+        }
         return when (policy) {
             VerifyIp.OFF -> SaveDecision.Allow
             VerifyIp.OWNER -> when {
@@ -90,20 +129,30 @@ internal object EditorGuard {
         }
     }
 
+    /** Result of scanning a crate edit for privileged commands and opaque item blobs. */
+    data class PrivilegedScan(val items: List<String>, val total: Int) {
+        val truncated: Boolean get() = total > items.size
+    }
+
     /**
-     * Summarizes every console command embedded in [crate] so admins see privileged operations before approving a
-     * pending edit (`reward.commands`, `COMMAND` open/reward/tier actions, and `key.commands`).
+     * Summarizes every console/player command and opaque Base64 `item.data` blob embedded in [crate] so admins see
+     * privileged operations before approving a pending edit.
      */
-    fun privilegedCommands(crate: CrateConfig, limit: Int = 25): List<String> {
+    fun scanPrivilegedCommands(crate: CrateConfig, limit: Int = 25): PrivilegedScan {
         val found = ArrayList<String>()
+        var total = 0
         fun record(label: String, command: String) {
-            if (found.size >= limit) return
             val cleaned = cleanValue(command)
-            if (cleaned.isNotEmpty()) found.add("$label: $cleaned")
+            if (cleaned.isEmpty()) return
+            total++
+            if (found.size < limit) found.add("$label: $cleaned")
         }
 
+        if (!crate.crateItem.data.isNullOrBlank()) record("crate-item.data", "[raw Base64 item blob (${crate.crateItem.data.length} chars)]")
+        if (!crate.key.item.data.isNullOrBlank()) record("key.item.data", "[raw Base64 item blob (${crate.key.item.data.length} chars)]")
         for (action in crate.effects.actions) {
             if (action.type == CrateActionType.COMMAND) record("open-effect", action.value)
+            else if (action.type == CrateActionType.PLAYER_COMMAND) record("open-effect[player]", action.value)
         }
         val clicks = crate.key.commands
         for (cmd in clicks.leftClick) record("key-left-click", cmd)
@@ -113,14 +162,29 @@ internal object EditorGuard {
         for ([tierId, tier] in crate.tiers) {
             for (action in tier.actions) {
                 if (action.type == CrateActionType.COMMAND) record("tier/$tierId", action.value)
+                else if (action.type == CrateActionType.PLAYER_COMMAND) record("tier/$tierId[player]", action.value)
             }
         }
         for ([rewardId, reward] in crate.rewards) {
             for (cmd in reward.commands) record("reward/$rewardId", cmd)
+            for (cmd in reward.playerCommands) record("reward/$rewardId[player]", cmd)
+            if (!reward.displayItem.data.isNullOrBlank()) {
+                record("reward/$rewardId.display-item.data", "[raw Base64 item blob (${reward.displayItem.data.length} chars)]")
+            }
+            reward.items.forEachIndexed { idx, item ->
+                if (!item.data.isNullOrBlank()) {
+                    record("reward/$rewardId.items[$idx].data", "[raw Base64 item blob (${item.data.length} chars)]")
+                }
+            }
         }
-        return found
+        return PrivilegedScan(found, total)
     }
 
-    private fun cleanValue(text: String): String =
-        text.filter { !it.isISOControl() && it != '§' }.trim().take(80)
+    fun privilegedCommands(crate: CrateConfig, limit: Int = 25): List<String> =
+        scanPrivilegedCommands(crate, limit).items
+
+    private fun cleanValue(text: String): String {
+        val cleaned = text.filter { !it.isISOControl() && it != '§' }.trim()
+        return if (cleaned.length > 80) cleaned.take(77) + "..." else cleaned
+    }
 }

@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Tokens are stored only as SHA-256 hashes and capped at [MAX_SESSIONS].
  */
 internal class EditorSessions(private val minutes: () -> Int, private val now: () -> Long = System::currentTimeMillis) {
+    /** Active direct-HTTP web editor token metadata. */
     data class Session(
         val owner: String,
         var expires: Long,

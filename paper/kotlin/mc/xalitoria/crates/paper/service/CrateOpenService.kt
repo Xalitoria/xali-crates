@@ -6,15 +6,19 @@ import com.xalitoria.util.kotlin.parseDuration
 import com.xalitoria.util.message.send
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.db.repository.CooldownRepository
 import mc.xalitoria.crates.paper.data.db.repository.HistoryRecord
 import mc.xalitoria.crates.paper.data.db.repository.HistoryRepository
 import mc.xalitoria.crates.paper.data.db.repository.KeyUser
+import mc.xalitoria.crates.paper.data.db.repository.PendingRewardRepository
 import mc.xalitoria.crates.paper.data.db.repository.PhysicalKeyRepository
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
+import mc.xalitoria.crates.paper.data.db.repository.RewardWinsRepository
 import mc.xalitoria.crates.paper.data.db.repository.VirtualBalanceRepository
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
@@ -40,26 +44,164 @@ import java.util.concurrent.atomic.AtomicInteger
 class CrateOpenService(private val plugin: XaliCrates) {
     private val cooldowns = ConcurrentHashMap<UUID, ConcurrentHashMap<Pair<String, String>, Long>>()
     private val historyCache = ConcurrentHashMap<UUID, MutableList<HistoryRecord>>()
+    private val playerRewardWins = ConcurrentHashMap<UUID, ConcurrentHashMap<Pair<String, String>, Int>>()
+    private val globalRewardWins = ConcurrentHashMap<Pair<String, String>, Int>()
     private val confirmUntil = ConcurrentHashMap<Pair<UUID, String>, Long>()
     private val lastClickMs = ConcurrentHashMap<UUID, Long>()
     private val openingInFlight = ConcurrentHashMap.newKeySet<UUID>()
+    private val pendingInFlight = ConcurrentHashMap.newKeySet<UUID>()
+    private val loadedPlayers = ConcurrentHashMap.newKeySet<UUID>()
     private val lastPlayerByCrate = ConcurrentHashMap<String, String>()
     private val lastRewardIdByCrate = ConcurrentHashMap<String, String>()
     private val lastRewardNameByCrate = ConcurrentHashMap<String, String>()
     private val activeOpenings = AtomicInteger(0)
 
+    /** Warms up `last_player` / `last_reward` placeholders and global reward win caps from SQL on startup. */
+    suspend fun warmupLastOpened() {
+        val crates = plugin.crates
+        val latest = HistoryRepository.latestByCrate(crates.keys)
+        for ([crateId, rec] in latest) {
+            lastPlayerByCrate.putIfAbsent(crateId, rec.playerName)
+            val primaryId = rec.rewards.firstOrNull() ?: continue
+            lastRewardIdByCrate.putIfAbsent(crateId, primaryId)
+            val display = crates[crateId]?.rewards?.get(primaryId)?.displayItem?.name ?: primaryId
+            lastRewardNameByCrate.putIfAbsent(crateId, display)
+        }
+        val globalWins = RewardWinsRepository.allGlobal()
+        globalRewardWins.clear()
+        globalRewardWins.putAll(globalWins)
+    }
+
+    /** Builds the per-player [RollContext] for [crateId] (win caps + permission luck multipliers). */
+    fun rollContextFor(player: Player, crateId: String): RollContext {
+        val id = crateId.lowercase()
+        val pMap = playerRewardWins[player.uniqueId]
+        val playerWins = if (pMap == null || pMap.isEmpty()) emptyMap() else buildMap {
+            for ([k, v] in pMap) if (k.first == id) put(k.second, v)
+        }
+        val globalWins = if (globalRewardWins.isEmpty()) emptyMap() else buildMap {
+            for ([k, v] in globalRewardWins) if (k.first == id) put(k.second, v)
+        }
+        val luckRules = plugin.config.data.luck
+        if (playerWins.isEmpty() && globalWins.isEmpty() && luckRules.isEmpty()) return RollContext.DEFAULT
+        val multiplierFn: (NamedReward) -> Double = if (luckRules.isEmpty()) {
+            { 1.0 }
+        } else {
+            { reward -> RewardRoller.resolveMultiplier(luckRules, reward.config.rarity) { perm -> player.hasPermission(perm) } }
+        }
+        return RollContext(playerWins = playerWins, globalWins = globalWins, weightMultiplier = multiplierFn)
+    }
+
+    /** Whether [rewardId] of [crateId] can still be won by [player] (not capped by `max-wins` / `global-max-wins`). */
+    fun isRewardObtainable(player: Player, crateId: String, rewardId: String): Boolean {
+        val id = crateId.lowercase()
+        val crate = plugin.crates[id] ?: return false
+        return RewardRoller.isObtainable(crate, rewardId, rollContextFor(player, id))
+    }
+
+    /** Resets cached & persisted per-player win counters for [player]. */
+    suspend fun resetPlayerWins(player: UUID, crateId: String? = null, rewardId: String? = null): Int {
+        val cleanCrate = crateId?.lowercase()
+        val removed = RewardWinsRepository.resetPlayer(player, cleanCrate, rewardId)
+        playerRewardWins[player]?.keys?.removeIf { (cleanCrate == null || it.first == cleanCrate) && (rewardId == null || it.second == rewardId) }
+        return removed
+    }
+
+    /** Resets cached & persisted player + global win counters across all players. */
+    suspend fun resetAllWins(crateId: String? = null, rewardId: String? = null): Int {
+        val cleanCrate = crateId?.lowercase()
+        val removed = RewardWinsRepository.resetAll(cleanCrate, rewardId)
+        for (map in playerRewardWins.values) {
+            map.keys.removeIf { (cleanCrate == null || it.first == cleanCrate) && (rewardId == null || it.second == rewardId) }
+        }
+        globalRewardWins.keys.removeIf { (cleanCrate == null || it.first == cleanCrate) && (rewardId == null || it.second == rewardId) }
+        return removed
+    }
+
+    /** Atomically claims and delivers any pending crate rewards saved when [player] disconnected, died, or during restart. */
+    fun deliverPending(player: Player) {
+        val playerId = player.uniqueId
+        if (!player.isOnline || player.isDead) return
+        if (!pendingInFlight.add(playerId)) return
+        plugin.scope.launch {
+            var handedOff = false
+            try {
+                val pending = runCatching { PendingRewardRepository.takeAll(playerId) }.getOrNull().orEmpty()
+                if (pending.isEmpty()) return@launch
+                val pairs = pending.map { it.crateId to it.rewardId }
+                val requeue = {
+                    plugin.scope.launch {
+                        try {
+                            withContext(NonCancellable) {
+                                runCatching { PendingRewardRepository.queuePairs(playerId, pairs) }
+                            }
+                        } finally {
+                            pendingInFlight.remove(playerId)
+                        }
+                    }
+                    Unit
+                }
+                val scheduled = runCatching {
+                    player.scheduler.run(plugin, {
+                        if (!player.isOnline || player.isDead) {
+                            requeue()
+                            return@run
+                        }
+                        try {
+                            var deliveredCount = 0
+                            for ([crateId, rewardId] in pairs) {
+                                val crate = plugin.crates[crateId.lowercase()] ?: continue
+                                val rewardCfg = crate.rewards[rewardId] ?: continue
+                                val delivered = mutableListOf<NamedReward>()
+                                deliverSingleReward(player, crateId.lowercase(), crate, NamedReward(rewardId, rewardCfg), delivered, HashSet())
+                                if (delivered.isNotEmpty()) deliveredCount++
+                            }
+                            if (deliveredCount > 0) {
+                                player send plugin.messageConfig.data.crate.pendingDelivered(plugin.filler, deliveredCount)
+                            }
+                        } finally {
+                            pendingInFlight.remove(playerId)
+                        }
+                    }, { requeue() })
+                }.getOrNull()
+                if (scheduled != null) {
+                    handedOff = true
+                } else {
+                    handedOff = true
+                    requeue()
+                }
+            } finally {
+                if (!handedOff) pendingInFlight.remove(playerId)
+            }
+        }
+    }
+
     suspend fun loadPlayer(player: UUID) {
-        val activeCooldowns = CooldownRepository.activeOf(player)
-        val recentHistory = HistoryRepository.recent(player, 50)
-        if (plugin.server.getPlayer(player) != null) {
-            cooldowns[player] = ConcurrentHashMap(activeCooldowns)
-            historyCache[player] = java.util.Collections.synchronizedList(recentHistory.toMutableList())
+        try {
+            val activeCooldowns = CooldownRepository.activeOf(player)
+            val recentHistory = HistoryRepository.recent(player, 50)
+            val wins = RewardWinsRepository.ofPlayer(player)
+            if (plugin.server.getPlayer(player) != null) {
+                val cdMap = cooldowns.computeIfAbsent(player) { ConcurrentHashMap() }
+                for ([k, exp] in activeCooldowns) {
+                    cdMap.merge(k, exp) { a, b -> maxOf(a, b) }
+                }
+                historyCache.putIfAbsent(player, java.util.Collections.synchronizedList(recentHistory.toMutableList()))
+                val winMap = playerRewardWins.computeIfAbsent(player) { ConcurrentHashMap() }
+                for ([k, count] in wins) {
+                    winMap.merge(k, count) { a, b -> maxOf(a, b) }
+                }
+            }
+        } finally {
+            if (plugin.server.getPlayer(player) != null) loadedPlayers.add(player)
         }
     }
 
     fun forgetPlayer(player: UUID) {
+        loadedPlayers.remove(player)
         cooldowns.remove(player)
         historyCache.remove(player)
+        playerRewardWins.remove(player)
         lastClickMs.remove(player)
         openingInFlight.remove(player)
         confirmUntil.keys.removeIf { it.first == player }
@@ -78,6 +220,52 @@ class CrateOpenService(private val plugin: XaliCrates) {
     fun lastOpenedBy(crateId: String): String? = lastPlayerByCrate[crateId.lowercase()]
     fun lastRewardId(crateId: String): String? = lastRewardIdByCrate[crateId.lowercase()]
     fun lastRewardName(crateId: String): String? = lastRewardNameByCrate[crateId.lowercase()]
+
+    private fun hasEffectiveCooldown(player: Player, crate: CrateConfig): Boolean {
+        val bypass = crate.cooldown.bypassPermission
+        if (!bypass.isNullOrBlank() && player.hasPermission(bypass)) return false
+        return runCatching { parseDuration("cooldown", crate.cooldown.duration).inWholeMilliseconds > 0L }.getOrDefault(false)
+    }
+
+    /**
+     * Atomically reserves one win slot for [reward] against both `max-wins` and `global-max-wins` before delivery.
+     * Prevents two players finishing animations/choose/reroll simultaneously from both claiming a `global-max-wins: 1`
+     * reward. Returns `true` when claimed (already incremented in memory), or `false` if a cap was reached.
+     */
+    private fun tryReserveWin(playerId: UUID, crateId: String, reward: NamedReward): Boolean {
+        val key = crateId to reward.id
+        val playerMax = reward.config.maxWins
+        val globalMax = reward.config.globalMaxWins
+        val pMap = playerRewardWins.computeIfAbsent(playerId) { ConcurrentHashMap() }
+
+        var playerClaimed = false
+        pMap.compute(key) { _, cur ->
+            val count = cur ?: 0
+            if (playerMax > 0 && count >= playerMax) {
+                cur
+            } else {
+                playerClaimed = true
+                count + 1
+            }
+        }
+        if (!playerClaimed) return false
+
+        var globalClaimed = false
+        globalRewardWins.compute(key) { _, cur ->
+            val count = cur ?: 0
+            if (globalMax > 0 && count >= globalMax) {
+                cur
+            } else {
+                globalClaimed = true
+                count + 1
+            }
+        }
+        if (!globalClaimed) {
+            pMap.computeIfPresent(key) { _, cur -> if (cur <= 1) null else cur - 1 }
+            return false
+        }
+        return true
+    }
 
     fun remainingCooldownSeconds(player: Player, crateId: String, placed: PlacedCrateRecord?): Long {
         val id = crateId.lowercase()
@@ -151,7 +339,15 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return false
         }
 
-        val isBatchMode = !force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll && crate.obtain == ObtainMethod.STATIC && crate.key.required
+        val hasCooldown = hasEffectiveCooldown(player, crate)
+        val hasWinCaps = crate.rewards.values.any { it.maxWins > 0 || it.globalMaxWins > 0 }
+        if (!force && (hasCooldown || hasWinCaps) && player.uniqueId !in loadedPlayers) {
+            plugin.scope.launch { runCatching { loadPlayer(player.uniqueId) } }
+            player send msg.crate.alreadyOpening
+            return false
+        }
+        val isBatchMode = !force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll &&
+            crate.obtain == ObtainMethod.STATIC && crate.key.required && !hasCooldown
         val effectiveSkipAnimation = skipAnimation || (!force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll && crate.obtain == ObtainMethod.STATIC && !crate.key.required)
 
         if (!force) {
@@ -162,6 +358,11 @@ class CrateOpenService(private val plugin: XaliCrates) {
             }
             if (!crate.permission.isNullOrBlank() && !player.hasPermission(crate.permission)) {
                 player send msg.crate.noPermission
+                pushBack(player, placed != null)
+                return false
+            }
+            if (!RewardRoller.hasAnyEligibleReward(crate, rollContextFor(player, id))) {
+                player send msg.crate.allRewardsWon(plugin.filler, crateDisplay)
                 pushBack(player, placed != null)
                 return false
             }
@@ -223,11 +424,11 @@ class CrateOpenService(private val plugin: XaliCrates) {
         }
 
         val singleUseClaimed = placed != null && crate.obtain != ObtainMethod.STATIC
-        if (singleUseClaimed && !plugin.placed.claimSingleUse(placed!!.blockKey)) {
+        if (singleUseClaimed && !plugin.placed.claimSingleUse(placed.blockKey)) {
             return false
         }
         val releaseClaim = {
-            if (singleUseClaimed) plugin.placed.releaseSingleUse(placed!!.blockKey)
+            if (singleUseClaimed) plugin.placed.releaseSingleUse(placed.blockKey)
         }
 
         val preEvent = CratePreOpenEvent(player, id, virtual, effectiveSkipAnimation || isBatchMode)
@@ -276,8 +477,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
     private fun tellMissingKey(player: Player, crateId: String, crate: CrateConfig) {
         val msg = plugin.messageConfig.data
         player send when {
-            plugin.keys.holdsUntrackedKey(player, crateId) -> msg.keys.untracked
-            !plugin.keys.mayUsePhysical(player) && plugin.keys.countPhysicalKeys(player, crateId) > 0 -> msg.keys.notInCreative
+            plugin.keys.holdsUntrackedAcceptedKey(player, crateId) -> msg.keys.untracked
+            !plugin.keys.mayUsePhysical(player) && plugin.keys.countAcceptedPhysicalKeys(player, crateId) > 0 -> msg.keys.notInCreative
             else -> msg.crate.missingKey(plugin.filler, plugin.displayNameOf(crateId, crate), crate.key.item.name ?: crate.key.item.material)
         }
     }
@@ -296,9 +497,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
     ): Boolean {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
-        val hasPhysical = plugin.keys.mayUsePhysical(player) && plugin.keys.countPhysicalKeys(player, crateId) > 0
-        val hasVirtual = plugin.keys.cachedBalance(player.uniqueId, crateId).keys > 0
-        val hasKey = hasPhysical || hasVirtual
+        val preferPhysical = plugin.config.data.keys.prioritizePhysical
+        val resolvedKey = plugin.keys.resolveSpendKey(player, crateId, preferPhysical)
+        val hasKey = resolvedKey != null
         val cost = crate.cost.amount.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val eco = plugin.economyHook
 
@@ -321,8 +522,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
             }
         }
 
-        val preferPhysical = plugin.config.data.keys.prioritizePhysical
-        val takeVirtualKey = useKey && (!preferPhysical && hasVirtual || !hasPhysical)
+        val spendKeyId = resolvedKey?.first ?: crateId
+        val takeVirtualKey = useKey && (resolvedKey?.second == true)
 
         if (useKey) {
             val keyEvent = KeyUseEvent(player, crateId, takeVirtualKey)
@@ -330,14 +531,24 @@ class CrateOpenService(private val plugin: XaliCrates) {
             if (keyEvent.isCancelled) return false
         }
 
+        val chargeWorld = player.world.name
+        val chargePlayerId = player.uniqueId
         if (useEco && !eco!!.withdraw(player, cost, crate.cost.currency)) {
             player send msg.crate.insufficientFunds(plugin.filler, eco.format(cost, crate.cost.currency), crateDisplay)
             return false
         }
-        val refundMoney = { if (useEco) runCatching { eco?.deposit(player, cost, crate.cost.currency) } }
+        val refundMoney = {
+            if (useEco) {
+                val depositAction = { runCatching { eco?.deposit(chargePlayerId, chargeWorld, cost, crate.cost.currency) }; Unit }
+                val scheduled = runCatching {
+                    player.scheduler.run(plugin, { depositAction() }, { plugin.runTask { depositAction() } })
+                }.getOrNull()
+                if (scheduled == null) plugin.runTask { depositAction() }
+            }
+        }
 
         // The item leaves the inventory here, before the ledger is asked, so a second click finds nothing to use.
-        val taken = if (useKey && !takeVirtualKey) plugin.keys.takePhysicalKeys(player, crateId, 1) else []
+        val taken = if (useKey && !takeVirtualKey) plugin.keys.takePhysicalKeys(player, spendKeyId, 1) else []
         if (useKey && !takeVirtualKey && taken.isEmpty()) {
             refundMoney()
             tellMissingKey(player, crateId, crate)
@@ -367,11 +578,11 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 var failed = false
                 try {
                     keyOk = when {
-                        takeVirtualKey -> VirtualBalanceRepository.consumeKeys(playerId, crateId, 1)
+                        takeVirtualKey -> VirtualBalanceRepository.consumeKeys(playerId, spendKeyId, 1)
                         taken.serials.isNotEmpty() -> {
-                            val result = PhysicalKeyRepository.spend(taken.serials, crateId, KeyUser(playerId, player.name))
+                            val result = PhysicalKeyRepository.spend(taken.serials, spendKeyId, KeyUser(playerId, player.name))
                             refused = result.rejected.isNotEmpty()
-                            plugin.keys.reportRejected(player, crateId, result.rejected)
+                            plugin.keys.reportRejected(player, spendKeyId, result.rejected)
                             result.spent.isNotEmpty()
                         }
                         else -> true
@@ -385,9 +596,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 suspend fun undo() {
                     onAbortClaim()
                     refundMoney()
-                    if (keyOk && takeVirtualKey) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, 1) }
+                    if (keyOk && takeVirtualKey) runCatching { VirtualBalanceRepository.giveKeys(playerId, spendKeyId, 1) }
                     // A refused item is gone for good; anything else goes back.
-                    if (!refused) plugin.keys.returnKeys(player, crateId, taken)
+                    if (!refused) plugin.keys.returnKeys(player, spendKeyId, taken)
                     runCatching { plugin.keys.load(playerId) }
                 }
 
@@ -434,9 +645,21 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
         val maxBatch = plugin.config.data.keys.maxShiftClickOpening
-        val physicalAvail = if (plugin.keys.mayUsePhysical(player)) plugin.keys.countPhysicalKeys(player, crateId) else 0
+        val keyIds = plugin.keys.acceptedKeyIds(crateId)
+        val allowPhysical = plugin.keys.mayUsePhysical(player)
+        val physicalAvailByKey = linkedMapOf<String, Int>()
+        val virtualAvailByKey = linkedMapOf<String, Int>()
+        var physicalAvail = 0
+        var virtualAvail = 0
+        for (keyId in keyIds) {
+            val phys = if (allowPhysical) plugin.keys.countPhysicalKeys(player, keyId) else 0
+            val virt = plugin.keys.cachedBalance(player.uniqueId, keyId).keys
+            if (phys > 0) physicalAvailByKey[keyId] = phys
+            if (virt > 0) virtualAvailByKey[keyId] = virt
+            physicalAvail += phys
+            virtualAvail += virt
+        }
         val cachedBal = plugin.keys.cachedBalance(player.uniqueId, crateId)
-        val virtualAvail = cachedBal.keys
         val openLoc = placed?.let { rec ->
             Bukkit.getWorld(rec.world)?.let { Location(it, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble()) }
         } ?: player.location
@@ -454,7 +677,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val consumeVirtualCrates = virtual && plugin.config.data.virtual.requireVirtualCrateAndKey
         var want = minOf(maxBatch, physicalAvail + virtualAvail)
         if (consumeVirtualCrates) want = minOf(want, cachedBal.crates)
-        val neededSlots = crate.opening.requiredSlots
+        val neededSlots = if (crate.opening.requiredSlots >= 0) crate.opening.requiredSlots else plugin.config.data.crates.requiredSlots
         if (effectiveFullInventoryPolicy(crate) == FullInventoryPolicy.DENY && neededSlots > 0) {
             want = minOf(want, freeSlots(player) / neededSlots)
             if (want <= 0) {
@@ -469,6 +692,13 @@ class CrateOpenService(private val plugin: XaliCrates) {
             pushBack(player, placed != null)
             return false
         }
+        val maxByWins = RewardRoller.maxBatchOpens(crate, rollContextFor(player, crateId), want)
+        if (maxByWins <= 0) {
+            player send msg.crate.allRewardsWon(plugin.filler, crateDisplay)
+            pushBack(player, placed != null)
+            return false
+        }
+        want = maxByWins
 
         val keyEvent = KeyUseEvent(player, crateId, physicalAvail <= 0)
         plugin.server.pluginManager.callEvent(keyEvent)
@@ -496,85 +726,165 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return false
         }
 
-        val taken = if (physicalAvail > 0) plugin.keys.takePhysicalKeys(player, crateId, minOf(want, physicalAvail)) else []
-        val takeVirtual = minOf(want - taken.size, virtualAvail)
+        var remainingWant = want
+        val takenByKey = linkedMapOf<String, List<TakenKey>>()
+        for ([keyId, avail] in physicalAvailByKey) {
+            if (remainingWant <= 0) break
+            val take = plugin.keys.takePhysicalKeys(player, keyId, minOf(remainingWant, avail))
+            if (take.isNotEmpty()) {
+                takenByKey[keyId] = take
+                remainingWant -= take.size
+            }
+        }
+        val takeVirtualByKey = linkedMapOf<String, Int>()
+        for ([keyId, avail] in virtualAvailByKey) {
+            if (remainingWant <= 0) break
+            val take = minOf(remainingWant, avail)
+            if (take > 0) {
+                takeVirtualByKey[keyId] = take
+                remainingWant -= take
+            }
+        }
         val playerId = player.uniqueId
 
         plugin.scope.launch {
             withContext(NonCancellable) {
-                var physical: List<TakenKey> = []
-                var virtTaken = 0
+                val physicalByKey = linkedMapOf<String, MutableList<TakenKey>>()
+                val virtTakenByKey = linkedMapOf<String, Int>()
                 var cratesTaken = 0
-                var checked = false
+                val checkedKeys = HashSet<String>()
 
                 suspend fun undo() {
-                    if (virtTaken > 0) runCatching { VirtualBalanceRepository.giveKeys(playerId, crateId, virtTaken) }
+                    for ([keyId, count] in virtTakenByKey) {
+                        if (count > 0) runCatching { VirtualBalanceRepository.giveKeys(playerId, keyId, count) }
+                    }
                     if (cratesTaken > 0) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken) }
-                    plugin.keys.returnKeys(player, crateId, physical)
+                    for ([keyId, list] in physicalByKey) {
+                        if (list.isNotEmpty()) plugin.keys.returnKeys(player, keyId, list)
+                    }
+                    for ([keyId, list] in takenByKey) {
+                        if (keyId !in checkedKeys && list.isNotEmpty()) plugin.keys.returnKeys(player, keyId, list)
+                    }
                     runCatching { plugin.keys.load(playerId) }
                 }
 
                 try {
                     try {
-                        if (taken.serials.isNotEmpty()) {
-                            val result = PhysicalKeyRepository.spend(taken.serials, crateId, KeyUser(playerId, player.name))
-                            plugin.keys.reportRejected(player, crateId, result.rejected)
-                            // Two items on one serial are one key.
-                            val good = result.spent.toMutableSet()
-                            physical = taken.filter { it.serial == null || good.remove(it.serial) }
-                        } else {
-                            physical = taken
+                        for ([keyId, taken] in takenByKey) {
+                            if (taken.serials.isNotEmpty()) {
+                                val result = PhysicalKeyRepository.spend(taken.serials, keyId, KeyUser(playerId, player.name))
+                                plugin.keys.reportRejected(player, keyId, result.rejected)
+                                val good = result.spent.toMutableSet()
+                                physicalByKey[keyId] = taken.filter { it.serial == null || good.remove(it.serial) }.toMutableList()
+                            } else {
+                                physicalByKey[keyId] = taken.toMutableList()
+                            }
+                            checkedKeys.add(keyId)
                         }
-                        checked = true
-                        if (takeVirtual > 0) virtTaken = VirtualBalanceRepository.takeKeys(playerId, crateId, takeVirtual)
-                        val keysTotal = physical.size + virtTaken
+                        for ([keyId, takeCount] in takeVirtualByKey) {
+                            if (takeCount > 0) {
+                                val took = VirtualBalanceRepository.takeKeys(playerId, keyId, takeCount)
+                                if (took > 0) virtTakenByKey[keyId] = took
+                            }
+                        }
+                        val keysTotal = physicalByKey.values.sumOf { it.size } + virtTakenByKey.values.sum()
                         if (consumeVirtualCrates && keysTotal > 0) {
                             cratesTaken = VirtualBalanceRepository.takeCrates(playerId, crateId, keysTotal)
                             var excess = keysTotal - cratesTaken
-                            val spare = minOf(excess, virtTaken)
-                            if (spare > 0) {
-                                VirtualBalanceRepository.giveKeys(playerId, crateId, spare)
-                                virtTaken -= spare
-                                excess -= spare
+                            for (keyId in virtTakenByKey.keys.toList().asReversed()) {
+                                if (excess <= 0) break
+                                val takenVirt = virtTakenByKey[keyId] ?: 0
+                                val spare = minOf(excess, takenVirt)
+                                if (spare > 0) {
+                                    VirtualBalanceRepository.giveKeys(playerId, keyId, spare)
+                                    virtTakenByKey[keyId] = takenVirt - spare
+                                    excess -= spare
+                                }
                             }
-                            if (excess > 0) {
-                                plugin.keys.returnKeys(player, crateId, physical.takeLast(excess))
-                                physical = physical.dropLast(excess)
+                            for (keyId in physicalByKey.keys.toList().asReversed()) {
+                                if (excess <= 0) break
+                                val list = physicalByKey[keyId] ?: continue
+                                val giveBack = minOf(excess, list.size)
+                                if (giveBack > 0) {
+                                    val slice = list.takeLast(giveBack)
+                                    plugin.keys.returnKeys(player, keyId, slice)
+                                    repeat(giveBack) { list.removeAt(list.lastIndex) }
+                                    excess -= giveBack
+                                }
                             }
                         }
                     } catch (e: Exception) {
                         plugin.logger.warning("Failed to use up keys for ${player.name}: ${e.message}")
-                        // Keys the ledger never answered about go back as they were taken.
-                        if (!checked) physical = taken
                         undo()
                         plugin.keys.onPlayer(player) { player send msg.keys.ledgerFailed }
                         return@withContext
                     }
                     runCatching { plugin.keys.load(playerId) }
 
-                    val opened = physical.size + virtTaken
+                    val opened = physicalByKey.values.sumOf { it.size } + virtTakenByKey.values.sum()
                     val started = plugin.keys.onPlayer(player) {
                         openingInFlight.remove(playerId)
                         if (opened <= 0) {
                             tellMissingKey(player, crateId, crate)
                             return@onPlayer true
                         }
+                        applyCooldown(player, crateId, crate, placed)
+                        val rollCtx = rollContextFor(player, crateId)
+                        val allWon = mutableListOf<NamedReward>()
+                        var actualOpened = 0
+                        repeat(opened) {
+                            val batch = RewardRoller.rollOpening(crate, rollCtx, alreadyWon = allWon)
+                            if (batch.isEmpty()) return@repeat
+                            allWon.addAll(batch)
+                            actualOpened++
+                        }
+                        if (actualOpened <= 0) {
+                            player send msg.crate.allRewardsWon(plugin.filler, crateDisplay)
+                            return@onPlayer false
+                        }
                         if (needEco) {
-                            val totalCost = crate.cost.amount * opened
+                            val totalCost = crate.cost.amount * actualOpened
                             if (!eco!!.withdraw(player, totalCost, crate.cost.currency)) {
                                 player send msg.crate.insufficientFunds(plugin.filler, eco.format(totalCost, crate.cost.currency), crateDisplay)
                                 return@onPlayer false
                             }
                         }
-                        applyCooldown(player, crateId, crate, placed)
-                        val allWon = mutableListOf<NamedReward>()
-                        repeat(opened) {
-                            RewardRoller.roll(crate)?.let { allWon.add(it) }
-                            allWon.addAll(RewardRoller.guaranteed(crate))
+                        // Refund any unspent keys/crates back to the exact consumed keyIds when win caps stop a batch early.
+                        val unspent = opened - actualOpened
+                        if (unspent > 0) {
+                            val keyRefunds = linkedMapOf<String, Int>()
+                            var rem = unspent
+                            for (keyId in virtTakenByKey.keys.toList().asReversed()) {
+                                if (rem <= 0) break
+                                val takeBack = minOf(rem, virtTakenByKey[keyId] ?: 0)
+                                if (takeBack > 0) {
+                                    keyRefunds[keyId] = (keyRefunds[keyId] ?: 0) + takeBack
+                                    rem -= takeBack
+                                }
+                            }
+                            for (keyId in physicalByKey.keys.toList().asReversed()) {
+                                if (rem <= 0) break
+                                val takeBack = minOf(rem, physicalByKey[keyId]?.size ?: 0)
+                                if (takeBack > 0) {
+                                    keyRefunds[keyId] = (keyRefunds[keyId] ?: 0) + takeBack
+                                    rem -= takeBack
+                                }
+                            }
+                            plugin.scope.launch {
+                                withContext(NonCancellable) {
+                                    for ([keyId, count] in keyRefunds) {
+                                        runCatching { VirtualBalanceRepository.giveKeys(playerId, keyId, count) }
+                                    }
+                                    if (consumeVirtualCrates) {
+                                        runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, unspent) }
+                                    }
+                                    runCatching { plugin.keys.load(playerId) }
+                                }
+                            }
                         }
                         activeOpenings.incrementAndGet()
-                        completeOpening(player, crateId, crate, placed, openLoc, allWon, opened, virtual)
-                        player send msg.crate.batchOpened(plugin.filler, opened, crateDisplay)
+                        completeOpening(player, crateId, crate, placed, openLoc, allWon, actualOpened, virtual)
+                        player send msg.crate.batchOpened(plugin.filler, actualOpened, crateDisplay)
                         true
                     }
                     if (started != true) undo()
@@ -605,17 +915,41 @@ class CrateOpenService(private val plugin: XaliCrates) {
             plugin.placed.removeAt(openLoc, clearBlock = true)
         }
 
+        val rollCtx = rollContextFor(player, crateId)
+        val allowReroll = !skipAnimation && !silent && crate.reroll.enabled &&
+            (crate.reroll.permission.isNullOrBlank() || player.hasPermission(crate.reroll.permission))
+
+        fun finishOrReroll(finalWon: List<NamedReward>, deferDelivery: Boolean) {
+            if (allowReroll && !deferDelivery && player.isOnline && !player.isDead && finalWon.isNotEmpty()) {
+                plugin.animations.startReroll(player, crateId, crate, openLoc, rollCtx, finalWon) { claimed, rerollDefer ->
+                    completeOpening(player, crateId, crate, placed, openLoc, claimed, 1, virtual, silent, rerollDefer)
+                }
+            } else {
+                completeOpening(player, crateId, crate, placed, openLoc, finalWon, 1, virtual, silent, deferDelivery)
+            }
+        }
+
         if (skipAnimation || animName == "instant") {
-            val rolled = listOfNotNull(RewardRoller.roll(crate)) + RewardRoller.guaranteed(crate)
-            completeOpening(player, crateId, crate, placed, openLoc, rolled, 1, virtual, silent)
+            val rolled = RewardRoller.rollOpening(crate, rollCtx)
+            finishOrReroll(rolled, deferDelivery = false)
             return
         }
 
-        plugin.animations.start(player, crateId, crate, placed, openLoc, virtual) { won ->
+        plugin.animations.start(player, crateId, crate, placed, openLoc, virtual, rollCtx) { won, deferDelivery ->
             if (placed != null && crate.obtain != ObtainMethod.STATIC && animName == "open-chest") {
                 plugin.placed.removeAt(openLoc, clearBlock = true)
             }
-            completeOpening(player, crateId, crate, placed, openLoc, won, 1, virtual, silent)
+            val finalWon = ArrayList(won)
+            val nonGuaranteed = finalWon.count { !it.config.guaranteed }
+            val extraBase = (crate.opening.rewardCount - nonGuaranteed).coerceAtLeast(0)
+            repeat(extraBase) {
+                RewardRoller.roll(crate, finalWon, context = rollCtx, bonus = false)?.let { finalWon.add(it) }
+            }
+            val bonusCount = RewardRoller.countBonus(crate.opening.bonusChances, crate.opening.bonusMode)
+            repeat(bonusCount) {
+                RewardRoller.roll(crate, finalWon, context = rollCtx, bonus = true)?.let { finalWon.add(it) }
+            }
+            finishOrReroll(finalWon, deferDelivery)
         }
     }
 
@@ -630,11 +964,62 @@ class CrateOpenService(private val plugin: XaliCrates) {
         openedCount: Int,
         virtual: Boolean,
         silent: Boolean = false,
+        deferDelivery: Boolean = false,
     ) {
         try {
+            val shouldDefer = deferDelivery || !player.isOnline || !player.isConnected || player.isDead
+            if (plugin.config.data.debug) {
+                plugin.logger.info("[Debug] completeOpening for ${player.name} crate=$crateId deferParam=$deferDelivery online=${player.isOnline} connected=${player.isConnected} dead=${player.isDead} shouldDefer=$shouldDefer")
+            }
+
+            // Resolve fallbacks before reserving win caps so a redirected reward doesn't burn the original reward's cap
+            // and respects its own max-wins / global-max-wins.
+            val reserved = mutableListOf<NamedReward>()
+            val reservedCounts = HashMap<String, Int>()
+            for (candidate in rewards) {
+                val [effective, _] = RewardRoller.resolveFallback(crate, candidate) { perm -> player.hasPermission(perm) }
+                val chosen = if (tryReserveWin(player.uniqueId, crateId, effective)) {
+                    effective
+                } else {
+                    val freshCtx = rollContextFor(player, crateId)
+                    val replacement = RewardRoller.roll(crate, reserved, context = freshCtx)
+                    val resolvedRep = replacement?.let { RewardRoller.resolveFallback(crate, it) { perm -> player.hasPermission(perm) }.first }
+                    if (resolvedRep != null && tryReserveWin(player.uniqueId, crateId, resolvedRep)) resolvedRep else null
+                }
+                if (chosen != null) {
+                    reserved.add(chosen)
+                    reservedCounts[chosen.id] = (reservedCounts[chosen.id] ?: 0) + 1
+                }
+            }
+
             val delivered = mutableListOf<NamedReward>()
-            for (reward in rewards) {
-                deliverSingleReward(player, crateId, crate, reward, delivered, HashSet())
+            if (shouldDefer) {
+                for (reward in reserved) {
+                    val [resolved, _] = RewardRoller.resolveFallback(crate, reward) { perm -> player.hasPermission(perm) }
+                    delivered.add(resolved)
+                }
+                val rewardIds = delivered.map { it.id }
+                if (rewardIds.isNotEmpty()) {
+                    if (plugin.isEnabled) {
+                        plugin.scope.launch {
+                            withContext(NonCancellable) {
+                                runCatching { PendingRewardRepository.queue(player.uniqueId, crateId, rewardIds) }
+                                    .onFailure { plugin.logger.warning("Failed to queue pending rewards for ${player.name}: ${it.message}") }
+                            }
+                        }
+                    } else {
+                        runBlocking {
+                            withTimeoutOrNull(2_000L) {
+                                runCatching { PendingRewardRepository.queue(player.uniqueId, crateId, rewardIds) }
+                                    .onFailure { plugin.logger.warning("Failed to queue pending rewards on shutdown for ${player.name}: ${it.message}") }
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (reward in reserved) {
+                    deliverSingleReward(player, crateId, crate, reward, delivered, HashSet())
+                }
             }
             if (delivered.isEmpty()) return
 
@@ -643,10 +1028,44 @@ class CrateOpenService(private val plugin: XaliCrates) {
             lastRewardIdByCrate[crateId] = primary.id
             lastRewardNameByCrate[crateId] = primary.config.displayItem.name ?: primary.id
 
-            plugin.effects.playOpenEffects(player, openLoc, crateId, crate, delivered, silent = silent)
-            if (placed != null && crate.obtain == ObtainMethod.STATIC && crate.hologram.rewardLine.isNotBlank()) {
-                val text = plugin.effects.fillPlaceholders(player, crateId, crate, delivered, crate.hologram.rewardLine)
-                plugin.placed.showRewardHologram(placed, crate, text)
+            // Persist the atomically reserved win counters (plus any fallback/linked reward ids not already reserved).
+            val dbWinCounts = HashMap(reservedCounts)
+            val extraCounts = HashMap<String, Int>()
+            for (r in delivered) {
+                if (r.id !in reservedCounts) {
+                    extraCounts[r.id] = (extraCounts[r.id] ?: 0) + 1
+                    dbWinCounts[r.id] = (dbWinCounts[r.id] ?: 0) + 1
+                }
+            }
+            if (extraCounts.isNotEmpty()) {
+                val pWins = playerRewardWins.computeIfAbsent(player.uniqueId) { ConcurrentHashMap() }
+                for ([rewardId, delta] in extraCounts) {
+                    pWins.merge(crateId to rewardId, delta, Int::plus)
+                    globalRewardWins.merge(crateId to rewardId, delta, Int::plus)
+                }
+            }
+            if (dbWinCounts.isNotEmpty()) {
+                if (plugin.isEnabled) {
+                    plugin.scope.launch {
+                        withContext(NonCancellable) {
+                            runCatching { RewardWinsRepository.increment(player.uniqueId, crateId, dbWinCounts) }
+                        }
+                    }
+                } else {
+                    runBlocking {
+                        withTimeoutOrNull(2_000L) {
+                            runCatching { RewardWinsRepository.increment(player.uniqueId, crateId, dbWinCounts) }
+                        }
+                    }
+                }
+            }
+
+            if (!shouldDefer) {
+                plugin.effects.playOpenEffects(player, openLoc, crateId, crate, delivered, silent = silent)
+                if (placed != null && crate.obtain == ObtainMethod.STATIC && crate.hologram.rewardLine.isNotBlank()) {
+                    val text = plugin.effects.fillPlaceholders(player, crateId, crate, delivered, crate.hologram.rewardLine)
+                    plugin.placed.showRewardHologram(placed, crate, text)
+                }
             }
 
             if (plugin.config.data.history.enabled) {
@@ -659,34 +1078,39 @@ class CrateOpenService(private val plugin: XaliCrates) {
                     list.add(0, rec)
                     while (list.size > maxCached) list.removeAt(list.lastIndex)
                 }
-                plugin.scope.launch(NonCancellable) {
-                    runCatching {
-                        HistoryRepository.record(
-                            player = player.uniqueId,
-                            playerName = player.name,
-                            crateId = crateId,
-                            rewards = rewardIds,
-                            openedAt = now,
-                            virtual = virtual,
-                            maxPerPlayer = plugin.config.data.history.maxPerPlayer,
-                        )
+                plugin.scope.launch {
+                    withContext(NonCancellable) {
+                        runCatching {
+                            HistoryRepository.record(
+                                player = player.uniqueId,
+                                playerName = player.name,
+                                crateId = crateId,
+                                rewards = rewardIds,
+                                openedAt = now,
+                                virtual = virtual,
+                                maxPerPlayer = plugin.config.data.history.maxPerPlayer,
+                            )
+                        }
                     }
                 }
+                plugin.leaderboards.recordOpen(player.uniqueId, crateId, openedCount.coerceAtLeast(1).toLong())
             }
 
-            val apiRewards = delivered.map { r ->
-                RewardInfo(
-                    id = r.id,
-                    displayName = r.config.displayItem.name ?: r.id,
-                    weight = r.config.weight,
-                    probabilityPercent = RewardRoller.probabilityPercent(crate, r.id),
-                    rarity = r.config.rarity,
-                    guaranteed = r.config.guaranteed,
-                    fallbackOnly = r.config.fallbackOnly,
-                    displayStack = plugin.items.buildRewardPreviewItem(crateId, r.id),
-                )
+            if (CrateOpenEvent.getHandlerList().registeredListeners.isNotEmpty()) {
+                val apiRewards = delivered.map { r ->
+                    RewardInfo(
+                        id = r.id,
+                        displayName = r.config.displayItem.name ?: r.id,
+                        weight = r.config.weight,
+                        probabilityPercent = RewardRoller.probabilityPercent(crate, r.id),
+                        rarity = r.config.rarity,
+                        guaranteed = r.config.guaranteed,
+                        fallbackOnly = r.config.fallbackOnly,
+                        displayStack = plugin.items.buildRewardPreviewItem(crateId, r.id),
+                    )
+                }
+                plugin.server.pluginManager.callEvent(CrateOpenEvent(player, crateId, apiRewards, openedCount, virtual))
             }
-            plugin.server.pluginManager.callEvent(CrateOpenEvent(player, crateId, apiRewards, openedCount, virtual))
         } finally {
             activeOpenings.updateAndGet { (it - 1).coerceAtLeast(0) }
         }
@@ -788,7 +1212,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
     private fun expandRewardCommand(player: Player, crateId: String, crate: CrateConfig, reward: NamedReward, raw: String): String {
         val withAmounts = RewardRoller.expandRandomAmounts(raw)
-        return plugin.effects.fillPlaceholders(player, crateId, crate, listOf(reward), withAmounts)
+        val expanded = plugin.effects.fillPlaceholders(player, crateId, crate, listOf(reward), withAmounts)
+        return expanded.filter { !it.isISOControl() }
     }
 
     private fun applyCooldown(player: Player, crateId: String, crate: CrateConfig, placed: PlacedCrateRecord?) {

@@ -2,6 +2,7 @@
 // a box made from the game's own sprites. What the editor knows of the item is only what the menu file says.
 
 import { nineSlice } from './ninepatch.js'
+import { flagOf } from './dynamic.js'
 
 const RARITY = { COMMON: '#ffffff', UNCOMMON: '#ffff55', RARE: '#55ffff', EPIC: '#ff55ff' }
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
@@ -22,12 +23,13 @@ export function level(value) {
  * @param {{itemName?: string}} [known]
  */
 export function tooltipLines(item, lang, known = {}) {
+  if (flagOf(item['hide-tooltip'], false) === true) return []
   const material = String(item.material ?? '').replace(/^minecraft:/, '')
   const base = material.includes(':') ? null : material
   const fallback = lang[`item.minecraft.${base}`] ?? lang[`block.minecraft.${base}`] ?? known.itemName ?? material
   const lines = [{ text: item.name ?? item['item-name'] ?? fallback, color: RARITY[item.rarity] ?? '#ffffff' }]
   const hidden = new Set((item.hide ?? []).map((h) => h.replace(/^minecraft:/, '')))
-  if (!hidden.has('enchantments') && !item['hide-tooltip']) {
+  if (!hidden.has('enchantments')) {
     for (const [key, value] of Object.entries({ ...item.enchants, ...item['stored-enchants'] })) {
       const id = key.replace(/^minecraft:/, '')
       const name = lang[`enchantment.minecraft.${id}`] ?? id
@@ -35,7 +37,7 @@ export function tooltipLines(item, lang, known = {}) {
     }
   }
   for (const text of item.lore ?? []) lines.push({ text, color: '#aa00aa' })
-  if (item.unbreakable && !hidden.has('unbreakable')) lines.push({ text: 'Unbreakable', color: '#5555ff' })
+  if (flagOf(item.unbreakable, false) === true && !hidden.has('unbreakable')) lines.push({ text: 'Unbreakable', color: '#5555ff' })
   return lines
 }
 
@@ -52,8 +54,8 @@ export async function drawTooltip(lines, text, assets, SCALE = 3, ratio = 1) {
   const textHeight = lines.length * 10 - (lines.length === 1 ? 2 : 0) + (lines.length > 1 ? 2 : 0)
   const pad = 3 + 9
   const canvas = document.createElement('canvas')
-  canvas.width = (textWidth + 2 * pad) * SCALE
-  canvas.height = (textHeight + 2 * pad) * SCALE
+  canvas.width = Math.min(4096, Math.max(1, (textWidth + 2 * pad) * SCALE))
+  canvas.height = Math.min(4096, Math.max(1, (textHeight + 2 * pad) * SCALE))
   canvas.style.width = `${canvas.width / ratio}px`
   canvas.style.height = `${canvas.height / ratio}px`
   const ctx = canvas.getContext('2d')

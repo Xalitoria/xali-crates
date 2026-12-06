@@ -9,6 +9,8 @@ import io.papermc.paper.event.player.AsyncChatEvent
 import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
+import mc.xalitoria.crates.paper.data.db.repository.PhysicalKeyRepository
+import mc.xalitoria.crates.paper.data.db.tables.KeyState
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
 import mc.xalitoria.crates.paper.gui.Clients
 import mc.xalitoria.crates.paper.gui.GuiGuard
@@ -16,6 +18,7 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.GameMode
 import org.bukkit.block.BlockFace
 import org.bukkit.block.Crafter
+import org.bukkit.entity.FallingBlock
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
@@ -25,6 +28,7 @@ import org.bukkit.event.block.BlockBreakEvent
 import org.bukkit.event.block.BlockBurnEvent
 import org.bukkit.event.block.BlockDispenseEvent
 import org.bukkit.event.block.BlockExplodeEvent
+import org.bukkit.event.block.BlockFadeEvent
 import org.bukkit.event.block.BlockFromToEvent
 import org.bukkit.event.block.BlockPistonExtendEvent
 import org.bukkit.event.block.BlockPistonRetractEvent
@@ -36,12 +40,17 @@ import org.bukkit.event.entity.EntityChangeBlockEvent
 import org.bukkit.event.entity.EntityDamageByEntityEvent
 import org.bukkit.event.entity.EntityExplodeEvent
 import org.bukkit.event.entity.EntityPickupItemEvent
+import org.bukkit.event.entity.EntityPortalEvent
+import org.bukkit.event.entity.EntityTargetEvent
+import org.bukkit.event.entity.EntityTransformEvent
 import org.bukkit.event.entity.ItemMergeEvent
 import org.bukkit.event.entity.PlayerDeathEvent
+import org.bukkit.event.entity.PlayerLeashEntityEvent
 import org.bukkit.event.inventory.BrewEvent
 import org.bukkit.event.inventory.CraftItemEvent
 import org.bukkit.event.inventory.FurnaceBurnEvent
 import org.bukkit.event.inventory.FurnaceSmeltEvent
+import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.event.inventory.InventoryCreativeEvent
@@ -58,14 +67,20 @@ import org.bukkit.event.player.PlayerArmorStandManipulateEvent
 import org.bukkit.event.player.PlayerDropItemEvent
 import org.bukkit.event.player.PlayerInteractEntityEvent
 import org.bukkit.event.player.PlayerInteractEvent
+import org.bukkit.event.player.PlayerItemConsumeEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
+import org.bukkit.event.player.PlayerRespawnEvent
 import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.event.player.PlayerTakeLecternBookEvent
+import org.bukkit.event.vehicle.VehicleEnterEvent
 import org.bukkit.event.world.ChunkLoadEvent
+import org.bukkit.event.world.StructureGrowEvent
+import org.bukkit.inventory.BeaconInventory
 import org.bukkit.inventory.CartographyInventory
 import org.bukkit.inventory.EquipmentSlot
 import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.LoomInventory
 import org.bukkit.inventory.MerchantInventory
 import org.bukkit.inventory.StonecutterInventory
 import java.util.UUID
@@ -76,6 +91,21 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class CrateListeners(private val plugin: XaliCrates) : Listener {
     private val resyncPending = ConcurrentHashMap<UUID, Boolean>()
+    private val interactGuard = ConcurrentHashMap.newKeySet<UUID>()
+
+    /** Guards placed-crate interactions against same-tick duplicate packets, releasing even on exception or retirement. */
+    private inline fun guardedInteract(player: Player, block: () -> Unit) {
+        val id = player.uniqueId
+        if (!interactGuard.add(id)) return
+        try {
+            block()
+        } finally {
+            val scheduled = runCatching {
+                player.scheduler.run(plugin, { interactGuard.remove(id) }, { interactGuard.remove(id) })
+            }.getOrNull()
+            if (scheduled == null) interactGuard.remove(id)
+        }
+    }
 
     private fun scheduleResync(player: Player, sweep: Boolean = false) {
         val id = player.uniqueId
@@ -105,6 +135,9 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     @EventHandler
     fun onChunkLoad(event: ChunkLoadEvent) {
         val chunk = event.chunk
+        val entities = chunk.entities
+        plugin.animations.sweepOrphanedRollItems(entities)
+        plugin.placed.sweepOrphanedDisplayEntities(entities)
         plugin.placed.onChunkLoad(chunk.world.name, chunk.x, chunk.z)
     }
 
@@ -117,7 +150,17 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             runCatching {
                 plugin.keys.load(uuid)
                 plugin.openService.loadPlayer(uuid)
+                plugin.leaderboards.loadPlayer(uuid)
             }
+            plugin.openService.deliverPending(player)
+        }
+    }
+
+    @EventHandler
+    fun onRespawn(event: PlayerRespawnEvent) {
+        val player = event.player
+        player.runTaskLater(plugin, 5L) {
+            if (player.isOnline && !player.isDead) plugin.openService.deliverPending(player)
         }
     }
 
@@ -125,11 +168,14 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     fun onQuit(event: PlayerQuitEvent) {
         val player = event.player
         resyncPending.remove(player.uniqueId)
+        interactGuard.remove(player.uniqueId)
+        keyCommandLastMs.remove(player.uniqueId)
         plugin.animations.handleQuit(player)
         plugin.proximity.forget(player.uniqueId)
         plugin.editorGui.forget(player.uniqueId)
         plugin.keys.forget(player.uniqueId)
         plugin.openService.forgetPlayer(player.uniqueId)
+        plugin.leaderboards.forgetPlayer(player.uniqueId)
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = false)
@@ -144,7 +190,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onInventoryClick(event: InventoryClickEvent) {
         val player = event.whoClicked as? Player
-        if (player != null && (!player.isOnline || player.isDead)) {
+        if (player != null && (!player.isOnline || !player.isConnected || player.isDead)) {
             if (plugin.animations.isAnimationInventory(event.inventory) ||
                 plugin.editorGui.isEditorInventory(event.inventory) ||
                 GuiGuard.hasMarkedInClick(event)
@@ -355,13 +401,41 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         if (GuiGuard.isGuiItem(event.item) || isProtectedCrateOrKey(event.item)) event.isCancelled = true
     }
 
-    /** Stops physical keys and crates from being traded to villagers or processed in stonecutters/cartography tables. */
+    /** Stops physical keys and crates from being traded to villagers, paid to beacons, or processed in looms/stonecutters/cartography tables. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onWorkstationResultClick(event: InventoryClickEvent) {
         val top = event.view.topInventory
-        if (top !is MerchantInventory && top !is StonecutterInventory && top !is CartographyInventory) return
+        if (top is BeaconInventory) {
+            val hotbarItem = if (event.click == ClickType.NUMBER_KEY && event.hotbarButton in 0..8) {
+                event.whoClicked.inventory.getItem(event.hotbarButton)
+            } else {
+                null
+            }
+            val offhandItem = if (event.click == ClickType.SWAP_OFFHAND) {
+                event.whoClicked.inventory.itemInOffHand
+            } else {
+                null
+            }
+            if (isProtectedCrateOrKey(event.currentItem) ||
+                isProtectedCrateOrKey(event.cursor) ||
+                isProtectedCrateOrKey(hotbarItem) ||
+                isProtectedCrateOrKey(offhandItem)
+            ) {
+                event.isCancelled = true
+            }
+            return
+        }
+        if (top !is MerchantInventory && top !is StonecutterInventory && top !is CartographyInventory && top !is LoomInventory) return
         if (event.slotType != InventoryType.SlotType.RESULT) return
         if (top.contents.any { GuiGuard.isGuiItem(it) || isProtectedCrateOrKey(it) }) {
+            event.isCancelled = true
+        }
+    }
+
+    /** Prevents eating/drinking edible physical keys or crates (e.g. golden apples, potions). */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onItemConsume(event: PlayerItemConsumeEvent) {
+        if (GuiGuard.isGuiItem(event.item) || isProtectedCrateOrKey(event.item)) {
             event.isCancelled = true
         }
     }
@@ -376,6 +450,10 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onArmorStandManipulate(event: PlayerArmorStandManipulateEvent) {
+        if (plugin.placed.byEntity(event.rightClicked) != null) {
+            event.isCancelled = true
+            return
+        }
         if (GuiGuard.isGuiItem(event.playerItem) || GuiGuard.isGuiItem(event.armorStandItem) || hasCratesGuiOpen(event.player)) {
             event.isCancelled = true
             scheduleResync(event.player, sweep = true)
@@ -392,7 +470,8 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onPickup(event: EntityPickupItemEvent) {
-        if (plugin.animations.isFloatingItem(event.item.uniqueId) || GuiGuard.isGuiItem(event.item.itemStack)) {
+        val roll = plugin.animations.isRollItem(event.item)
+        if (roll || GuiGuard.isGuiItem(event.item.itemStack)) {
             event.isCancelled = true
             if (!plugin.animations.isFloatingItem(event.item.uniqueId)) event.item.remove()
         }
@@ -400,7 +479,8 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onInventoryPickupItem(event: InventoryPickupItemEvent) {
-        if (plugin.animations.isFloatingItem(event.item.uniqueId) || GuiGuard.isGuiItem(event.item.itemStack)) {
+        val roll = plugin.animations.isRollItem(event.item)
+        if (roll || GuiGuard.isGuiItem(event.item.itemStack)) {
             event.isCancelled = true
             if (!plugin.animations.isFloatingItem(event.item.uniqueId)) event.item.remove()
         }
@@ -408,9 +488,9 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onItemMerge(event: ItemMergeEvent) {
-        val srcFloating = plugin.animations.isFloatingItem(event.entity.uniqueId)
-        val dstFloating = plugin.animations.isFloatingItem(event.target.uniqueId)
-        if (srcFloating || dstFloating || GuiGuard.isGuiItem(event.entity.itemStack) || GuiGuard.isGuiItem(event.target.itemStack)) {
+        val srcRoll = plugin.animations.isRollItem(event.entity)
+        val dstRoll = plugin.animations.isRollItem(event.target)
+        if (srcRoll || dstRoll || GuiGuard.isGuiItem(event.entity.itemStack) || GuiGuard.isGuiItem(event.target.itemStack)) {
             event.isCancelled = true
         }
     }
@@ -457,31 +537,35 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             val placed = plugin.placed.at(block.location)
             if (placed != null) {
                 event.isCancelled = true
-                if (action == Action.RIGHT_CLICK_BLOCK) {
-                    plugin.openService.open(
-                        player = player,
-                        crateId = placed.crateId,
-                        placed = placed,
-                        force = false,
-                        skipAnimation = false,
-                        virtual = false,
-                        openAllShiftClick = player.isSneaking,
-                    )
-                } else {
-                    val crate = plugin.crates[placed.crateId]
-                    if (crate != null && !crate.isMultiCrate) {
-                        plugin.menuHook.openPreview(player, placed.crateId)
+                guardedInteract(player) {
+                    if (action == Action.RIGHT_CLICK_BLOCK) {
+                        plugin.openService.open(
+                            player = player,
+                            crateId = placed.crateId,
+                            placed = placed,
+                            force = false,
+                            skipAnimation = false,
+                            virtual = false,
+                            openAllShiftClick = player.isSneaking,
+                        )
+                    } else {
+                        val crate = plugin.crates[placed.crateId]
+                        if (crate != null && !crate.isMultiCrate) {
+                            plugin.menuHook.openPreview(player, placed.crateId)
+                        }
                     }
                 }
                 return
             }
         }
 
-        // Open physical crate in hand (right-click air)
-        if (action == Action.RIGHT_CLICK_AIR && item != null && plugin.config.data.crates.openInHand) {
-            if (!plugin.config.data.crates.sneakForOpenInHand || player.isSneaking) {
-                val crateId = plugin.items.crateIdOf(item)
-                if (crateId != null) {
+        // Open physical crate in hand (right-click air), and prevent throwing/consuming non-block physical crate items
+        if ((action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK) && item != null) {
+            val crateId = plugin.items.crateIdOf(item)
+            if (crateId != null) {
+                if (action == Action.RIGHT_CLICK_AIR && plugin.config.data.crates.openInHand &&
+                    (!plugin.config.data.crates.sneakForOpenInHand || player.isSneaking)
+                ) {
                     event.isCancelled = true
                     val crate = plugin.crates[crateId] ?: return
                     if (crate.isMultiCrate) {
@@ -497,6 +581,10 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
                             onConfirmedStart = { plugin.keys.consumePhysicalCrate(player, crateId) },
                         )
                     }
+                    return
+                }
+                if (!item.type.isBlock) {
+                    event.isCancelled = true
                     return
                 }
             }
@@ -515,10 +603,10 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
                         plugin.menuHook.openPreview(player, keyCrateId)
                     }
                     val cmds = if (player.isSneaking) crate.key.commands.shiftLeftClick else crate.key.commands.leftClick
-                    runKeyCommands(player, cmds)
+                    runVerifiedKeyCommands(player, item, keyCrateId, cmds)
                 } else if (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK) {
                     val cmds = if (player.isSneaking) crate.key.commands.shiftRightClick else crate.key.commands.rightClick
-                    runKeyCommands(player, cmds)
+                    runVerifiedKeyCommands(player, item, keyCrateId, cmds)
                 }
             }
         }
@@ -539,15 +627,17 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         }
         if (event.hand == EquipmentSlot.OFF_HAND) return
         event.isCancelled = true
-        plugin.openService.open(
-            player = event.player,
-            crateId = placed.crateId,
-            placed = placed,
-            force = false,
-            skipAnimation = false,
-            virtual = false,
-            openAllShiftClick = event.player.isSneaking,
-        )
+        guardedInteract(event.player) {
+            plugin.openService.open(
+                player = event.player,
+                crateId = placed.crateId,
+                placed = placed,
+                force = false,
+                skipAnimation = false,
+                virtual = false,
+                openAllShiftClick = event.player.isSneaking,
+            )
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -621,6 +711,16 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         val placed = plugin.placed.at(block.location)
         if (placed != null) {
             event.isCancelled = true
+            val player = event.player
+            if (player.hasPermission(Permissions.ADMIN)) {
+                if (player.isSneaking) {
+                    plugin.placed.removeAt(block.location, clearBlock = true)
+                    val display = plugin.crates[placed.crateId]?.let { plugin.displayNameOf(placed.crateId, it) } ?: placed.crateId
+                    player send plugin.messageConfig.data.crate.removedSuccess(plugin.filler, display)
+                } else {
+                    player send plugin.messageConfig.data.crate.cannotBreakCrate
+                }
+            }
             return
         }
         if (plugin.luckyChests.handleBlockBreak(event.player, block)) {
@@ -631,6 +731,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onEntityExplode(event: EntityExplodeEvent) {
+        if (plugin.placed.count() == 0) return
         val iter = event.blockList().iterator()
         while (iter.hasNext()) {
             val block = iter.next()
@@ -646,6 +747,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onBlockExplode(event: BlockExplodeEvent) {
+        if (plugin.placed.count() == 0) return
         val iter = event.blockList().iterator()
         while (iter.hasNext()) {
             val block = iter.next()
@@ -661,7 +763,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onPistonExtend(event: BlockPistonExtendEvent) {
-        if (event.blocks.any { plugin.placed.at(it.location) != null }) {
+        if (plugin.placed.count() > 0 && event.blocks.any { plugin.placed.at(it.location) != null }) {
             event.isCancelled = true
             return
         }
@@ -670,7 +772,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onPistonRetract(event: BlockPistonRetractEvent) {
-        if (event.blocks.any { plugin.placed.at(it.location) != null }) {
+        if (plugin.placed.count() > 0 && event.blocks.any { plugin.placed.at(it.location) != null }) {
             event.isCancelled = true
             return
         }
@@ -680,24 +782,102 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     /** Protects placed crate blocks (especially player heads) from being washed away by liquids. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onLiquidFlow(event: BlockFromToEvent) {
-        if (plugin.placed.at(event.toBlock.location) != null) event.isCancelled = true
+        if (plugin.placed.count() > 0 && plugin.placed.at(event.toBlock.location) != null) event.isCancelled = true
     }
 
-    /** Protects placed crate blocks from Endermen, Withers, and falling-block gravity conversions. */
+    /** Protects placed crate blocks from Endermen, Withers, and falling-block gravity conversions, and tracks falling-block landings against lucky-chest farming. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onEntityChangeBlock(event: EntityChangeBlockEvent) {
-        if (plugin.placed.at(event.block.location) != null) event.isCancelled = true
+        if (plugin.placed.count() > 0 && plugin.placed.at(event.block.location) != null) {
+            event.isCancelled = true
+            return
+        }
+        if (event.entity is FallingBlock && event.to.isSolid) {
+            plugin.luckyChests.recordPlacedBlock(event.block)
+        }
     }
 
     /** Protects flammable placed crate blocks from fire destruction. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onBlockBurn(event: BlockBurnEvent) {
-        if (plugin.placed.at(event.block.location) != null) event.isCancelled = true
+        if (plugin.placed.count() > 0 && plugin.placed.at(event.block.location) != null) event.isCancelled = true
+    }
+
+    /** Protects ice/coral/snow placed crate blocks from melting or fading. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onBlockFade(event: BlockFadeEvent) {
+        if (plugin.placed.count() > 0 && plugin.placed.at(event.block.location) != null) event.isCancelled = true
+    }
+
+    /** Protects placed crate blocks from being overwritten by growing trees or giant mushrooms. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onStructureGrow(event: StructureGrowEvent) {
+        if (plugin.placed.count() == 0) return
+        event.blocks.removeIf { plugin.placed.at(it.location) != null }
+    }
+
+    /** Protects entity-display crates from being abducted by boats or minecarts. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onVehicleEnter(event: VehicleEnterEvent) {
+        if (plugin.placed.byEntity(event.entered) != null) event.isCancelled = true
+    }
+
+    /** Protects entity-display crates from being leashed. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onLeashEntity(event: PlayerLeashEntityEvent) {
+        if (plugin.placed.byEntity(event.entity) != null) event.isCancelled = true
+    }
+
+    /** Protects entity-display crates from lightning/zombification/cure transformations. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onEntityTransform(event: EntityTransformEvent) {
+        if (plugin.placed.byEntity(event.entity) != null) event.isCancelled = true
+    }
+
+    /** Protects entity-display crates from being pushed through portals. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onEntityPortal(event: EntityPortalEvent) {
+        if (plugin.placed.byEntity(event.entity) != null) event.isCancelled = true
+    }
+
+    /** Prevents hostile mobs from targeting entity-display crates (e.g. villagers). */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onEntityTarget(event: EntityTargetEvent) {
+        val target = event.target ?: return
+        if (plugin.placed.byEntity(target) != null) event.isCancelled = true
+    }
+
+    /**
+     * Runs `key.commands` only when the held key is usable in the player's gamemode and—for serialized keys—still
+     * `ACTIVE` in [PhysicalKeyRepository], so copied, used, revoked, or creative-cloned keys cannot trigger key commands.
+     */
+    private val keyCommandLastMs = ConcurrentHashMap<UUID, Long>()
+
+    private fun runVerifiedKeyCommands(player: Player, stack: ItemStack, crateId: String, commands: List<String>) {
+        if (commands.isEmpty()) return
+        if (!plugin.keys.mayUsePhysical(player)) return
+        if (plugin.keys.usableKeyCrate(stack) != crateId) return
+        val now = System.currentTimeMillis()
+        val prev = keyCommandLastMs.put(player.uniqueId, now) ?: 0L
+        if (now - prev < 500L) return
+        val serial = plugin.items.keySerialOf(stack)
+        if (serial == null) {
+            runKeyCommands(player, commands)
+            return
+        }
+        plugin.scope.launch {
+            val rec = runCatching { PhysicalKeyRepository.find(serial) }.getOrNull()
+            if (rec != null && rec.crateId == crateId && rec.state == KeyState.ACTIVE) {
+                player.runTask(plugin) {
+                    if (player.isOnline && !player.isDead) runKeyCommands(player, commands)
+                }
+            }
+        }
     }
 
     private fun runKeyCommands(player: Player, commands: List<String>) {
         for (raw in commands) {
-            val expanded = raw.replace("%player%", player.name).replace("{player}", player.name)
+            val expanded = raw.replace("%player%", player.name).replace("{player}", player.name).filter { !it.isISOControl() }
             if (expanded.startsWith("player:", ignoreCase = true)) {
                 val cmd = expanded.substringAfter(':').trim().removePrefix("/")
                 player.runTask(plugin) { player.performCommand(cmd) }

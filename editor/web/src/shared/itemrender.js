@@ -3,6 +3,7 @@
 // `models/item/*.json` + `overrides` predicates, without clipping oversized `display.gui` models!
 
 import { numberOf, flagOf } from './dynamic.js'
+import { colorOf } from './mctext.js'
 import { Assets, split } from './assets.js'
 import { Model, loadModel, bakeElements, bakeLayers, transformQuads } from './bake.js'
 import { chooseModels, matchLegacyOverrides } from './itemdef.js'
@@ -75,7 +76,13 @@ export function skinSpec(item) {
 }
 
 export function fireworkColor(item) {
-  const colors = (item.firework?.effects?.[0]?.colors ?? []).filter((c) => /^#[0-9a-f]{6}$/i.test(String(c))).map((c) => parseInt(c.slice(1), 16))
+  const rawColors = Array.isArray(item.firework?.effects?.[0]?.colors)
+    ? item.firework.effects[0].colors
+    : (Array.isArray(item.firework?.colors) ? item.firework.colors : [])
+  const colors = rawColors
+    .map((c) => colorOf(String(c)))
+    .filter((hex) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex))
+    .map((hex) => parseInt(hex.slice(1), 16))
   if (colors.length === 0) return null
   const mean = (shift) => Math.trunc(colors.reduce((sum, c) => sum + ((c >> shift) & 255), 0) / colors.length)
   return (mean(16) << 16) | (mean(8) << 8) | mean(0)
@@ -134,7 +141,6 @@ export class ItemRenderer {
   }
 
   async draw({ material, itemModel, state, glint, skin, banner, baseColor }, scale, smooth) {
-    const oversample = smooth ? 4 : 1
     const { entries, hasDefinition, oversizedInGui } = await this.resolveEntries(material, itemModel, state)
     const layers = []
     const needed = new Set()
@@ -147,6 +153,8 @@ export class ItemRenderer {
       }
     }
     if (layers.length === 0) return null
+    const allFlat2d = layers.every((l) => l.flat2d === true)
+    const oversample = (smooth && !allFlat2d) ? 4 : 1
     const textures = new Map()
     await Promise.all([...needed].map(async (key) => {
       if (key.startsWith('url:')) { textures.set(key, await this.assets.fromUrl(key.slice(4))); return }
@@ -247,8 +255,20 @@ export class ItemRenderer {
     else quads = bakeElements(model)
     if (quads.length === 0) return null
     if (entry.transformation) quads = transformQuads(quads, entry.transformation)
-    return { quads, display: model.display.gui, guiLight: model.guiLight ?? 'side', tints: entry.tints, alpha: translucent(key) ? 'translucent' : undefined }
+    const flat2d = model.builtin === 'generated' && !entry.transformation && isFlatAxisAlignedDisplay(model.display.gui)
+    return { quads, display: model.display.gui, guiLight: model.guiLight ?? 'side', tints: entry.tints, alpha: translucent(key) ? 'translucent' : undefined, flat2d }
   }
+}
+
+function isFlatAxisAlignedDisplay(gui) {
+  if (!gui) return true
+  const rot = gui.rotation
+  if (rot && (rot[0] !== 0 || rot[1] !== 0 || rot[2] !== 0)) return false
+  const tr = gui.translation
+  if (tr && (tr[0] !== 0 || tr[1] !== 0)) return false
+  const sc = gui.scale
+  if (sc && (sc[0] !== 1 || sc[1] !== 1)) return false
+  return true
 }
 
 function legacyTints(itemName, state) {

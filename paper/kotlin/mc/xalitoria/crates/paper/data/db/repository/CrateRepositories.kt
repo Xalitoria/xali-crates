@@ -1,30 +1,44 @@
 package mc.xalitoria.crates.paper.data.db.repository
 
+import com.xalitoria.util.time.Period
+import com.xalitoria.util.time.PeriodClock
+import com.xalitoria.util.time.Window
 import kotlinx.serialization.json.Json
 import mc.xalitoria.crates.paper.data.db.DatabaseManager.dbTransaction
 import mc.xalitoria.crates.paper.data.db.tables.CooldownTable
 import mc.xalitoria.crates.paper.data.db.tables.HistoryTable
+import mc.xalitoria.crates.paper.data.db.tables.PendingRewardTable
 import mc.xalitoria.crates.paper.data.db.tables.PlacedCrateTable
+import mc.xalitoria.crates.paper.data.db.tables.RewardWinsTable
 import mc.xalitoria.crates.paper.data.db.tables.VirtualBalanceTable
+import org.jetbrains.exposed.v1.core.Op
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
+import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
+import org.jetbrains.exposed.v1.core.inList
+import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.max
 import org.jetbrains.exposed.v1.core.minus
+import org.jetbrains.exposed.v1.core.neq
 import org.jetbrains.exposed.v1.core.plus
 import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
+import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insertAndGetId
 import org.jetbrains.exposed.v1.jdbc.insertIgnore
+import org.jetbrains.exposed.v1.jdbc.select
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.UUID
 import kotlin.uuid.toJavaUuid
 import kotlin.uuid.toKotlinUuid
 
+/** Stored world location and expiry record for a placed crate block. */
 data class PlacedCrateRecord(
     val id: Long,
     val world: String,
@@ -38,16 +52,19 @@ data class PlacedCrateRecord(
     val blockKey: BlockPos get() = BlockPos(world, x, y, z)
 }
 
+/** World-qualified integer block coordinates used as a lookup key for placed crates. */
 data class BlockPos(val world: String, val x: Int, val y: Int, val z: Int) {
     fun asKey(): String = "$world:$x:$y:$z"
 }
 
+/** A player's virtual [keys] and virtual [crates] counts for one crate id. */
 data class VirtualBalance(val keys: Int = 0, val crates: Int = 0) {
     companion object {
         val ZERO = VirtualBalance()
     }
 }
 
+/** One persisted crate-opening history entry. */
 data class HistoryRecord(
     val id: Long,
     val player: UUID,
@@ -58,6 +75,7 @@ data class HistoryRecord(
     val virtual: Boolean,
 )
 
+/** Database operations for placed crate block records. */
 object PlacedCrateRepository {
     private fun ResultRow.toRecord() = PlacedCrateRecord(
         id = this[PlacedCrateTable.id].value,
@@ -120,6 +138,7 @@ object PlacedCrateRepository {
 /**
  * Guarded atomic updates for virtual keys & crates (never read-modify-write, safe under concurrent servers & InnoDB).
  */
+/** Database operations for atomic player virtual key and crate balances. */
 object VirtualBalanceRepository {
     private fun ResultRow.toBalance() = VirtualBalance(this[VirtualBalanceTable.keys], this[VirtualBalanceTable.crates])
 
@@ -291,6 +310,7 @@ object VirtualBalanceRepository {
     }
 }
 
+/** Database operations for per-player crate and reward cooldown timestamps. */
 object CooldownRepository {
     suspend fun activeOf(player: UUID, now: Long = System.currentTimeMillis()): Map<Pair<String, String>, Long> = dbTransaction {
         CooldownTable.selectAll()
@@ -330,6 +350,7 @@ object CooldownRepository {
     }
 }
 
+/** Database operations for recording and querying crate-opening history. */
 object HistoryRepository {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -361,7 +382,7 @@ object HistoryRepository {
             it[HistoryTable.virtual] = virtual
         }.value
         if (maxPerPlayer > 0) {
-            val cutoff = HistoryTable.selectAll()
+            val cutoff = HistoryTable.select(HistoryTable.id)
                 .where { HistoryTable.player eq player.toKotlinUuid() }
                 .orderBy(HistoryTable.id, SortOrder.DESC)
                 .limit(1)
@@ -380,5 +401,258 @@ object HistoryRepository {
             .orderBy(HistoryTable.id, SortOrder.DESC)
             .limit(limit.coerceIn(1, 200))
             .map { it.toRecord() }
+    }
+
+    /** Returns the most recent history entry per crate id, for warming up last-winner placeholders on startup. */
+    suspend fun latestByCrate(crateIds: Collection<String>): Map<String, HistoryRecord> = dbTransaction {
+        if (crateIds.isEmpty()) return@dbTransaction emptyMap()
+        val result = LinkedHashMap<String, HistoryRecord>(crateIds.size)
+        for (crateId in crateIds) {
+            val clean = crateId.lowercase()
+            val row = HistoryTable.selectAll()
+                .where { HistoryTable.crateId eq clean }
+                .orderBy(HistoryTable.id, SortOrder.DESC)
+                .limit(1)
+                .singleOrNull()
+            if (row != null) result[clean] = row.toRecord()
+        }
+        result
+    }
+
+    /** One place on a crate opening leaderboard. */
+    data class TopOpener(val player: UUID, val playerName: String, val opens: Long)
+
+    private fun windowCondition(crateId: String?, window: Window): Op<Boolean> {
+        var cond: Op<Boolean> = Op.TRUE
+        if (crateId != null) cond = cond and (HistoryTable.crateId eq crateId.lowercase())
+        if (window.from > Long.MIN_VALUE) cond = cond and (HistoryTable.openedAt greaterEq window.from)
+        if (window.until < Long.MAX_VALUE) cond = cond and (HistoryTable.openedAt less window.until)
+        return cond
+    }
+
+    /** Top openers for [crateId] (or all crates when null) inside [window], ordered by opens descending. */
+    suspend fun topOpeners(crateId: String?, window: Window, limit: Int): List<TopOpener> = dbTransaction {
+        val opensExpr = HistoryTable.id.count()
+        val nameExpr = HistoryTable.playerName.max()
+        val cond = windowCondition(crateId, window)
+        HistoryTable.select(HistoryTable.player, nameExpr, opensExpr)
+            .where { cond }
+            .groupBy(HistoryTable.player)
+            .orderBy(opensExpr to SortOrder.DESC, nameExpr to SortOrder.ASC)
+            .limit(limit.coerceIn(1, 200))
+            .map { row ->
+                TopOpener(
+                    player = row[HistoryTable.player].toJavaUuid(),
+                    playerName = row[nameExpr] ?: "Unknown",
+                    opens = row[opensExpr],
+                )
+            }
+    }
+
+    /** Top openers for every [Period] on [clock] at [now]. */
+    suspend fun allTops(
+        crateId: String?,
+        limit: Int,
+        clock: PeriodClock,
+        now: Long = System.currentTimeMillis(),
+    ): Map<Period, List<TopOpener>> = dbTransaction {
+        val opensExpr = HistoryTable.id.count()
+        val nameExpr = HistoryTable.playerName.max()
+        val cap = limit.coerceIn(1, 200)
+        Period.entries.associateWith { period ->
+            val cond = windowCondition(crateId, clock.window(period, now))
+            HistoryTable.select(HistoryTable.player, nameExpr, opensExpr)
+                .where { cond }
+                .groupBy(HistoryTable.player)
+                .orderBy(opensExpr to SortOrder.DESC, nameExpr to SortOrder.ASC)
+                .limit(cap)
+                .map { row ->
+                    TopOpener(
+                        player = row[HistoryTable.player].toJavaUuid(),
+                        playerName = row[nameExpr] ?: "Unknown",
+                        opens = row[opensExpr],
+                    )
+                }
+        }
+    }
+
+    /** Total opens by [player] for [crateId] (or all crates when null) within [window]. */
+    suspend fun playerOpens(player: UUID, crateId: String?, window: Window): Long = dbTransaction {
+        val cond = (HistoryTable.player eq player.toKotlinUuid()) and windowCondition(crateId, window)
+        HistoryTable.select(HistoryTable.id).where { cond }.count()
+    }
+}
+
+/** Database operations for per-player and global reward win limits (`max-wins` / `global-max-wins`). */
+object RewardWinsRepository {
+    /** Sentinel UUID storing server-wide win totals in [RewardWinsTable]. */
+    val GLOBAL_PLAYER: UUID = UUID(0L, 0L)
+
+    suspend fun ofPlayer(player: UUID): Map<Pair<String, String>, Int> = dbTransaction {
+        RewardWinsTable.selectAll()
+            .where { RewardWinsTable.player eq player.toKotlinUuid() }
+            .associate { (it[RewardWinsTable.crateId] to it[RewardWinsTable.rewardId]) to it[RewardWinsTable.wins] }
+    }
+
+    suspend fun allGlobal(): Map<Pair<String, String>, Int> = ofPlayer(GLOBAL_PLAYER)
+
+    private fun JdbcTransaction.addWins(player: UUID, crateId: String, rewardId: String, delta: Int) {
+        if (delta <= 0) return
+        val id = player.toKotlinUuid()
+        // Try atomic UPDATE first to avoid InnoDB insertIgnore S->X gap-lock deadlocks on existing rows.
+        val updated = RewardWinsTable.update({
+            (RewardWinsTable.player eq id) and
+                (RewardWinsTable.crateId eq crateId) and
+                (RewardWinsTable.rewardId eq rewardId) and
+                (RewardWinsTable.wins lessEq Int.MAX_VALUE - delta)
+        }) {
+            it[wins] = wins + delta
+        }
+        if (updated > 0) return
+
+        val inserted = RewardWinsTable.insertIgnore {
+            it[RewardWinsTable.player] = id
+            it[RewardWinsTable.crateId] = crateId
+            it[RewardWinsTable.rewardId] = rewardId
+            it[wins] = delta
+        }.insertedCount
+        if (inserted > 0) return
+
+        val retried = RewardWinsTable.update({
+            (RewardWinsTable.player eq id) and
+                (RewardWinsTable.crateId eq crateId) and
+                (RewardWinsTable.rewardId eq rewardId) and
+                (RewardWinsTable.wins lessEq Int.MAX_VALUE - delta)
+        }) {
+            it[wins] = wins + delta
+        }
+        if (retried == 0) {
+            RewardWinsTable.update({
+                (RewardWinsTable.player eq id) and
+                    (RewardWinsTable.crateId eq crateId) and
+                    (RewardWinsTable.rewardId eq rewardId)
+            }) {
+                it[wins] = Int.MAX_VALUE
+            }
+        }
+    }
+
+    /** Atomically increments both [player]'s win counters and the server-wide [GLOBAL_PLAYER] counters for [rewardCounts]. */
+    suspend fun increment(player: UUID, crateId: String, rewardCounts: Map<String, Int>) {
+        if (rewardCounts.isEmpty()) return
+        val cleanCrate = crateId.lowercase()
+        dbTransaction {
+            for ([rewardId, delta] in rewardCounts) {
+                if (delta <= 0) continue
+                addWins(player, cleanCrate, rewardId, delta)
+                addWins(GLOBAL_PLAYER, cleanCrate, rewardId, delta)
+            }
+        }
+    }
+
+    /** Clears per-player win counters for [player] (does not alter global server-wide caps). */
+    suspend fun resetPlayer(player: UUID, crateId: String? = null, rewardId: String? = null): Int = dbTransaction {
+        var cond: Op<Boolean> = RewardWinsTable.player eq player.toKotlinUuid()
+        if (crateId != null) cond = cond and (RewardWinsTable.crateId eq crateId.lowercase())
+        if (rewardId != null) cond = cond and (RewardWinsTable.rewardId eq rewardId)
+        RewardWinsTable.deleteWhere { cond }
+    }
+
+    /** Clears all player and global win counters matching optional [crateId] and [rewardId]. */
+    suspend fun resetAll(crateId: String? = null, rewardId: String? = null): Int = dbTransaction {
+        var cond: Op<Boolean> = Op.TRUE
+        if (crateId != null) cond = cond and (RewardWinsTable.crateId eq crateId.lowercase())
+        if (rewardId != null) cond = cond and (RewardWinsTable.rewardId eq rewardId)
+        RewardWinsTable.deleteWhere { cond }
+    }
+
+    /** Clears only non-global player rows (useful if resetting player caps while preserving global counts). */
+    suspend fun resetAllPlayersOnly(crateId: String? = null, rewardId: String? = null): Int = dbTransaction {
+        var cond: Op<Boolean> = RewardWinsTable.player neq GLOBAL_PLAYER.toKotlinUuid()
+        if (crateId != null) cond = cond and (RewardWinsTable.crateId eq crateId.lowercase())
+        if (rewardId != null) cond = cond and (RewardWinsTable.rewardId eq rewardId)
+        RewardWinsTable.deleteWhere { cond }
+    }
+}
+
+/** One persisted reward waiting to be delivered when a player joins or respawns. */
+data class PendingRewardRecord(
+    val id: Long,
+    val player: UUID,
+    val crateId: String,
+    val rewardId: String,
+    val createdAt: Long,
+)
+
+/** Database operations for disconnect/death/shutdown-safe pending crate rewards. */
+object PendingRewardRepository {
+    private fun ResultRow.toRecord() = PendingRewardRecord(
+        id = this[PendingRewardTable.id].value,
+        player = this[PendingRewardTable.player].toJavaUuid(),
+        crateId = this[PendingRewardTable.crateId],
+        rewardId = this[PendingRewardTable.rewardId],
+        createdAt = this[PendingRewardTable.createdAt],
+    )
+
+    /** Persists [rewardIds] won from [crateId] for [player] to be delivered on next join or respawn. */
+    suspend fun queue(
+        player: UUID,
+        crateId: String,
+        rewardIds: List<String>,
+        now: Long = System.currentTimeMillis(),
+    ): Int {
+        if (rewardIds.isEmpty()) return 0
+        val playerUuid = player.toKotlinUuid()
+        val cleanCrate = crateId.lowercase()
+        return dbTransaction {
+            PendingRewardTable.batchInsert(rewardIds, shouldReturnGeneratedValues = false) { rewardId ->
+                this[PendingRewardTable.player] = playerUuid
+                this[PendingRewardTable.crateId] = cleanCrate
+                this[PendingRewardTable.rewardId] = rewardId.take(128)
+                this[PendingRewardTable.createdAt] = now
+            }.size
+        }
+    }
+
+    /** Re-queues already constructed `(crateId, rewardId)` pairs (e.g. if the player disconnected again before delivery). */
+    suspend fun queuePairs(
+        player: UUID,
+        entries: List<Pair<String, String>>,
+        now: Long = System.currentTimeMillis(),
+    ): Int {
+        if (entries.isEmpty()) return 0
+        val playerUuid = player.toKotlinUuid()
+        return dbTransaction {
+            PendingRewardTable.batchInsert(entries, shouldReturnGeneratedValues = false) { [crateId, rewardId] ->
+                this[PendingRewardTable.player] = playerUuid
+                this[PendingRewardTable.crateId] = crateId.lowercase()
+                this[PendingRewardTable.rewardId] = rewardId.take(128)
+                this[PendingRewardTable.createdAt] = now
+            }.size
+        }
+    }
+
+    /**
+     * Atomically reads and removes all pending rewards for [player].
+     * Each row is deleted individually by primary key and included only when `DELETE` affected 1 row, so concurrent
+     * joins across servers sharing a MariaDB/MySQL database cannot double-deliver the same row.
+     */
+    suspend fun takeAll(player: UUID): List<PendingRewardRecord> = dbTransaction {
+        val playerUuid = player.toKotlinUuid()
+        val rows = PendingRewardTable.selectAll()
+            .where { PendingRewardTable.player eq playerUuid }
+            .orderBy(PendingRewardTable.id, SortOrder.ASC)
+            .map { it.toRecord() }
+        if (rows.isEmpty()) return@dbTransaction emptyList()
+        rows.filter { row ->
+            PendingRewardTable.deleteWhere { PendingRewardTable.id eq row.id } == 1
+        }
+    }
+
+    suspend fun count(player: UUID): Int = dbTransaction {
+        PendingRewardTable.selectAll()
+            .where { PendingRewardTable.player eq player.toKotlinUuid() }
+            .count()
+            .toInt()
     }
 }

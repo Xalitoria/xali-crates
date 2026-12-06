@@ -24,8 +24,12 @@ internal data class HoldingOptions(
     val virtual: Boolean = false,
     val silent: Boolean = false,
 ) {
+    /** Parse outcome for [HoldingOptions.parse]. */
     sealed interface Result {
+        /** Valid parsed [options]. */
         data class Ok(val options: HoldingOptions) : Result
+
+        /** Parse failure with player-facing [message]. */
         data class Invalid(val message: String) : Result
     }
 
@@ -183,6 +187,10 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             sender fail msg.commands.unknownCrate(plugin.filler, opts.crateId)
             return
         }
+        if (!opts.virtual && opts.amount > MAX_PHYSICAL) {
+            sender fail msg.admin.tooManyPhysical(plugin.filler, MAX_PHYSICAL)
+            return
+        }
         val crateDisplay = plugin.displayNameOf(id, crate)
         val kindWord = if (opts.virtual) "virtual" else "physical"
 
@@ -193,10 +201,6 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
         val resolved = resolveOffline(targetArg) ?: run {
             sender fail msg.commands.playerNotFound(plugin.filler, targetArg)
-            return
-        }
-        if (!opts.virtual && opts.amount > MAX_PHYSICAL) {
-            sender fail msg.admin.tooManyPhysical(plugin.filler, MAX_PHYSICAL)
             return
         }
         val online = Bukkit.getPlayer(resolved.first)

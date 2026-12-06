@@ -70,9 +70,11 @@ interface XaliCratesApi {
     fun reload(): Int
 
     companion object {
+        /** Returns the registered [XaliCratesApi] service, or null if XaliCrates is not enabled. */
         @JvmStatic
         fun find(): XaliCratesApi? = Bukkit.getServicesManager().load(XaliCratesApi::class.java)
 
+        /** Returns the registered [XaliCratesApi] service, throwing if XaliCrates is not enabled. */
         @JvmStatic
         fun get(): XaliCratesApi = find()
             ?: error("XaliCrates is not enabled; add it as a dependency of your plugin")

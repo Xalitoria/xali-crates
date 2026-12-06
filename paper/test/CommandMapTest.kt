@@ -25,7 +25,7 @@ class CommandMapTest {
     private val everything: Set<String> = Permissions.DEFAULTS.keys
     private val players = setOf(
         Permissions.USE, Permissions.KEYS, Permissions.KEYS_SEND, Permissions.CLAIM, Permissions.PREVIEW, Permissions.HISTORY,
-        Permissions.LUCKY_CHEST_TOGGLE,
+        Permissions.TOP, Permissions.LUCKY_CHEST_TOGGLE,
     )
 
     private val dispatcher = CommandDispatcher<CommandSourceStack>().also {
@@ -81,6 +81,10 @@ class CommandMapTest {
             luckychest
             luckychest on
             luckychest off
+            top
+            top <scope>
+            top <scope> <period>
+            top <scope> <period> <page>
             give <player> <crate>
             give <player> <crate> <options>
             take <player> <crate>
@@ -110,6 +114,12 @@ class CommandMapTest {
             placed <crate> <page>
             reset cooldown <player>
             reset cooldown <player> <crate>
+            reset wins all
+            reset wins all <crate>
+            reset wins all <crate> <reward>
+            reset wins <player>
+            reset wins <player> <crate>
+            reset wins <player> <crate> <reward>
             lookup
             lookup key <serial>
             lookup player <player>
@@ -144,6 +154,10 @@ class CommandMapTest {
             particles off
             migrate specializedcrates
             migrate specializedcrates <options>
+            migrate crazycrates
+            migrate crazycrates <options>
+            migrate excellentcrates
+            migrate excellentcrates <options>
             """.trimIndent().lines(),
             usage(everything),
         )
@@ -160,6 +174,7 @@ class CommandMapTest {
                 "deposit", "deposit all", "deposit <crate>", "deposit <crate> all", "deposit <crate> <amount>",
                 "history", "history <limit>",
                 "luckychest", "luckychest on", "luckychest off",
+                "top", "top <scope>", "top <scope> <period>", "top <scope> <period> <page>",
             ],
             seen,
         )
@@ -192,7 +207,17 @@ class CommandMapTest {
         assertTrue("set <crate>" in edit && "unset all <crate>" in edit && "editor" in edit && "web" in edit && "edits" in edit)
         assertFalse(edit.any { it.startsWith("enable") || it == "reload" || it.startsWith("migrate") })
 
-        assertEquals(["migrate specializedcrates", "migrate specializedcrates <options>"], usage(players + Permissions.ADMIN_MIGRATE).filter { it.startsWith("migrate") })
+        assertEquals(
+            [
+                "migrate specializedcrates",
+                "migrate specializedcrates <options>",
+                "migrate crazycrates",
+                "migrate crazycrates <options>",
+                "migrate excellentcrates",
+                "migrate excellentcrates <options>",
+            ],
+            usage(players + Permissions.ADMIN_MIGRATE).filter { it.startsWith("migrate") },
+        )
     }
 
     @Test
@@ -244,6 +269,8 @@ class CommandMapTest {
             "errors", "reload", "menus reset", "menus reset history",
             "debug", "debug on", "debug off", "particles", "particles on", "particles off",
             "migrate specializedcrates", "migrate specializedcrates --dry-run /srv/old",
+            "migrate crazycrates", "migrate crazycrates --dry-run /srv/cc",
+            "migrate excellentcrates", "migrate excellentcrates --overwrite /srv/ec",
         )) {
             assertTrue(runnable(everything, input), "/xalicrates $input should run")
         }

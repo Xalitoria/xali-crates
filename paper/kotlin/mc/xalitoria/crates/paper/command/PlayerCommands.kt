@@ -1,9 +1,12 @@
 package mc.xalitoria.crates.paper.command
 
+import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.bukkit.suggestMatching
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
+import com.xalitoria.util.time.Period
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
@@ -61,6 +64,23 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             .executes { run(it) { sender -> withPlayer(sender) { p -> plugin.luckyChests.togglePlayer(p) } } }
             .then(Commands.literal("on").executes { run(it) { sender -> withPlayer(sender) { p -> plugin.luckyChests.setPlayer(p, true) } } })
             .then(Commands.literal("off").executes { run(it) { sender -> withPlayer(sender) { p -> plugin.luckyChests.setPlayer(p, false) } } }),
+        Commands.literal("top").permission(Permissions.TOP)
+            .executes { run(it) { sender -> showTop(sender, null, Period.ALL, 1) } }
+            .then(
+                Commands.argument("scope", StringArgumentType.word())
+                    .suggests { _, b -> b.suggestMatching(listOf("all") + plugin.crates.keys + Period.entries.map { it.name.lowercase() }) }
+                    .executes { run(it) { sender -> showTopFlexible(sender, str(it, "scope"), null, 1) } }
+                    .then(
+                        Commands.argument("period", StringArgumentType.word())
+                            .suggests { _, b -> b.suggestMatching(Period.entries.map { it.name.lowercase() }) }
+                            .executes { run(it) { sender -> showTopFlexible(sender, str(it, "scope"), str(it, "period"), 1) } }
+                            .then(
+                                amountArg("page").executes {
+                                    run(it) { sender -> showTopFlexible(sender, str(it, "scope"), str(it, "period"), num(it, "page")) }
+                                },
+                            ),
+                    ),
+            ),
     ]
 
     /** The standalone `/xkeys`. */
@@ -232,6 +252,63 @@ internal class PlayerCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                     }
                 }
             }
+        }
+    }
+
+    private fun showTopFlexible(sender: CommandSender, scope: String, periodArg: String?, page: Int) {
+        val cleanScope = scope.lowercase()
+        // Allow `/xcrates top week` or `/xcrates top 2` as shorthand for all crates.
+        if (periodArg == null) {
+            cleanScope.toIntOrNull()?.takeIf { it >= 1 }?.let {
+                showTop(sender, null, Period.ALL, it)
+                return
+            }
+            if (cleanScope == "all") {
+                showTop(sender, null, Period.ALL, page)
+                return
+            }
+            Period.parse(cleanScope)?.let { period ->
+                showTop(sender, null, period, page)
+                return
+            }
+            if (cleanScope !in plugin.crates) {
+                sender fail msg.commands.unknownCrate(plugin.filler, scope)
+                return
+            }
+            showTop(sender, cleanScope, Period.ALL, page)
+            return
+        }
+        val crateId = if (cleanScope == "all") null else {
+            if (cleanScope !in plugin.crates) {
+                sender fail msg.commands.unknownCrate(plugin.filler, scope)
+                return
+            }
+            cleanScope
+        }
+        val period = Period.parse(periodArg) ?: run {
+            sender fail msg.tools.unknownPeriod(plugin.filler, periodArg)
+            return
+        }
+        showTop(sender, crateId, period, page)
+    }
+
+    private fun showTop(sender: CommandSender, crateId: String?, period: Period, page: Int) {
+        val entries = plugin.leaderboards.top(crateId, period)
+        val targetLabel = if (crateId == null) "All Crates" else {
+            plugin.crates[crateId]?.let { plugin.displayNameOf(crateId, it) } ?: crateId
+        }
+        val pageSize = 10
+        val totalPages = ((entries.size + pageSize - 1) / pageSize).coerceAtLeast(1)
+        val p = page.coerceIn(1, totalPages)
+        sender send msg.tools.topHeader(plugin.filler, targetLabel, period.name.lowercase(), p, totalPages)
+        val slice = entries.drop((p - 1) * pageSize).take(pageSize)
+        if (slice.isEmpty()) {
+            sender send msg.tools.topEmpty
+            return
+        }
+        for ([idx, entry] in slice.withIndex()) {
+            val rank = (p - 1) * pageSize + idx + 1
+            sender send msg.tools.topEntry(plugin.filler, rank, entry.playerName, entry.opens)
         }
     }
 }

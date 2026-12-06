@@ -7,32 +7,56 @@ import { renderEnv, renderItemIcon } from './renderer.js'
 import { starterAnimation } from './schema.js'
 import { mcTextCanvas } from './shared/textpreview.js'
 
-const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
+const ID_RE = /^[a-z0-9_-]{1,64}$/
 
-const SPECIAL_COLORS = {
-  A: '#555a66',
-  R: '#e2b453',
-  RF: '#607d8b',
-  RS: '#5fc27b',
-  OS: '#4dd0e1',
-  RR: '#ff9800',
-  SR: '#f06292',
-  NS: '#5b9dff',
+const ROLE_COLORS = {
+  air: '#555a66',
+  reward: '#e2b453',
+  'random-filler': '#607d8b',
+  'closed-select': '#5fc27b',
+  'open-select': '#4dd0e1',
+  'reveal-reward': '#ff9800',
+  'selected-reward': '#f06292',
+  'next-stage': '#5b9dff',
 }
 
-const SPECIAL_PREVIEW_ITEMS = {
-  R: { material: 'diamond' },
-  RS: { material: 'ender_chest' },
-  OS: { material: 'chest' },
-  RR: { material: 'nether_star' },
-  SR: { material: 'emerald' },
-  NS: { material: 'arrow' },
+const ROLE_PREVIEW_ITEMS = {
+  reward: { material: 'diamond' },
+  'closed-select': { material: 'ender_chest' },
+  'open-select': { material: 'chest' },
+  'reveal-reward': { material: 'nether_star' },
+  'selected-reward': { material: 'emerald' },
+  'next-stage': { material: 'arrow' },
 }
 
-function colorForSymbol(sym, fillers) {
-  if (SPECIAL_COLORS[sym]) return SPECIAL_COLORS[sym]
-  if (sym.startsWith('R')) return '#c89bff'
-  const mat = String(fillers?.[sym]?.material ?? '').toLowerCase()
+function symbolRoles(anim) {
+  const s = anim?.symbols ?? {}
+  return {
+    air: s.air ?? 'A',
+    reward: s.reward ?? 'R',
+    'random-filler': s['random-filler'] ?? 'RF',
+    'closed-select': s['closed-select'] ?? 'RS',
+    'open-select': s['open-select'] ?? 'OS',
+    'reveal-reward': s['reveal-reward'] ?? 'RR',
+    'selected-reward': s['selected-reward'] ?? 'SR',
+    'next-stage': s['next-stage'] ?? 'NS',
+  }
+}
+
+function roleForSymbol(sym, anim) {
+  const roles = symbolRoles(anim)
+  for (const [role, code] of Object.entries(roles)) {
+    if (sym === code) return role
+  }
+  return null
+}
+
+function colorForSymbol(sym, anim) {
+  const role = roleForSymbol(sym, anim)
+  if (role && ROLE_COLORS[role]) return ROLE_COLORS[role]
+  const rewardSym = symbolRoles(anim).reward
+  if (sym.startsWith(rewardSym) && sym.length > rewardSym.length) return '#c89bff'
+  const mat = String(anim?.fillers?.[sym]?.material ?? '').toLowerCase()
   if (mat.includes('purple')) return '#8e44ad'
   if (mat.includes('magenta')) return '#c2185b'
   if (mat.includes('red')) return '#c62828'
@@ -46,9 +70,14 @@ function colorForSymbol(sym, fillers) {
 }
 
 function previewItemForSymbol(sym, anim) {
-  if (anim.fillers?.[sym]) return anim.fillers[sym]
-  if (SPECIAL_PREVIEW_ITEMS[sym]) return SPECIAL_PREVIEW_ITEMS[sym]
-  if (sym.startsWith('R') && sym.length > 1) return { material: 'gold_ingot' }
+  if (anim?.fillers?.[sym]) return anim.fillers[sym]
+  const role = roleForSymbol(sym, anim)
+  if (role === 'closed-select' && anim?.['closed-select-item']) return anim['closed-select-item']
+  if (role === 'reveal-reward' && anim?.['reveal-item']) return anim['reveal-item']
+  if (role === 'next-stage' && anim?.['next-stage-item']) return anim['next-stage-item']
+  if (role && ROLE_PREVIEW_ITEMS[role]) return ROLE_PREVIEW_ITEMS[role]
+  const rewardSym = symbolRoles(anim).reward
+  if (sym.startsWith(rewardSym) && sym.length > rewardSym.length) return { material: 'gold_ingot' }
   return null
 }
 
@@ -66,6 +95,17 @@ export class AnimationsTab {
     this.playTimer = null
 
     window.addEventListener('pointerup', () => { this.paintSym = null })
+    window.addEventListener('pointercancel', () => { this.paintSym = null })
+  }
+
+  jumpToPath(path) {
+    const m = String(path ?? '').match(/^stages\[(\d+)\]/)
+    if (m) {
+      const idx = Number(m[1])
+      const stages = this.store.activeDocument()?.stages ?? []
+      if (idx >= 0 && idx < stages.length) this.stageIndex = idx
+    }
+    this.store.emit()
   }
 
   stopPlayback() {
@@ -303,7 +343,7 @@ export class AnimationsTab {
           ))
         }
 
-        const chestTitle = anim['inventory-title'] || `Stage ${this.stageIndex + 1}`
+        const chestTitle = `Stage ${this.stageIndex + 1} · ${id}`
         const chest = el('div', { class: 'mc-chest' },
           el('div', { class: 'mc-chest-title' }, mcTextCanvas(renderEnv.text, chestTitle, { scale: 2, color: '#3f3f3f', shadow: false })),
         )
@@ -311,6 +351,7 @@ export class AnimationsTab {
 
         const paintSlot = (r, c, sym, shiftKey) => {
           if (readOnly) return
+          if (!shiftKey && normalizedGrid[r][c] === sym) return
           const coord = `${r + 1},${c + 1}`
           mutate((a) => {
             const st = a.stages[this.stageIndex]
@@ -333,7 +374,7 @@ export class AnimationsTab {
             const coord = `${r + 1},${c + 1}`
             const isWin = winSet.has(coord)
             const previewItem = sym === air ? null : previewItemForSymbol(sym, anim)
-            const bg = sym === air ? '#8b8b8b' : (previewItem ? '#8b8b8b' : colorForSymbol(sym, anim.fillers))
+            const bg = sym === air ? '#8b8b8b' : (previewItem ? '#8b8b8b' : colorForSymbol(sym, anim))
             const slot = el('div', {
               class: `mc-slot${isWin ? ' win-slot' : ''}`,
               style: `background:${bg}`,
@@ -402,7 +443,7 @@ export class AnimationsTab {
     },
       item
         ? el('span', { class: 'palette-chip', style: 'background:#313643' }, renderItemIcon(item, 1.25, { contain: true }))
-        : el('span', { class: 'palette-chip', style: `background:${colorForSymbol(sym, anim.fillers)}` }, sym),
+        : el('span', { class: 'palette-chip', style: `background:${colorForSymbol(sym, anim)}` }, sym),
       el('span', { style: 'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, `${sym} · ${label}`),
     )
   }
@@ -413,17 +454,27 @@ export class AnimationsTab {
       this.store.emit()
       return
     }
+    const animId = this.store.active.kind === 'animation' ? this.store.active.id : null
     const stages = anim.stages ?? []
     if (stages.length === 0) return
     this.playing = true
     const step = () => {
       if (!this.playing) return
-      const st = stages[this.stageIndex]
-      const ticks = Math.max(2, st?.['stay-ticks'] > 0 ? st['stay-ticks'] : (anim['default-frame-ticks'] ?? 4))
+      const currentAnim = (animId && this.store.animations[animId]) || anim
+      const currentStages = currentAnim?.stages ?? []
+      if (currentStages.length === 0) {
+        this.stopPlayback()
+        this.store.emit()
+        return
+      }
+      if (this.stageIndex >= currentStages.length) this.stageIndex = 0
+      const st = currentStages[this.stageIndex]
+      const ticks = Math.max(2, st?.['stay-ticks'] > 0 ? st['stay-ticks'] : (currentAnim['default-frame-ticks'] ?? 4))
       this.store.emit()
       this.playTimer = setTimeout(() => {
         if (!this.playing) return
-        this.stageIndex = (this.stageIndex + 1) % stages.length
+        const latestStages = ((animId && this.store.animations[animId]) || currentAnim)?.stages ?? currentStages
+        this.stageIndex = latestStages.length > 0 ? (this.stageIndex + 1) % latestStages.length : 0
         step()
       }, ticks * 50)
     }

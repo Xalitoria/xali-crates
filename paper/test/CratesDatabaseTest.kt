@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import mc.xalitoria.crates.paper.data.db.DatabaseManager
 import mc.xalitoria.crates.paper.data.db.repository.CooldownRepository
 import mc.xalitoria.crates.paper.data.db.repository.HistoryRepository
+import mc.xalitoria.crates.paper.data.db.repository.PendingRewardRepository
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRepository
 import mc.xalitoria.crates.paper.data.db.repository.VirtualBalanceRepository
 import org.junit.jupiter.api.AfterEach
@@ -108,5 +109,45 @@ class CratesDatabaseTest {
         val recent = HistoryRepository.recent(player, 10)
         assertEquals(3, recent.size)
         assertEquals(listOf("r4"), recent.first().rewards)
+    }
+
+    @Test
+    fun pendingRewardsQueueTakeAllAtomicallyAndRequeue() = runBlocking<Unit> {
+        val alice = UUID.randomUUID()
+        val bob = UUID.randomUUID()
+
+        assertEquals(2, PendingRewardRepository.queue(alice, "Starter", ["diamond", "bonus_apple"], now = 1000L))
+        assertEquals(1, PendingRewardRepository.queue(bob, "legendary", ["sword"], now = 2000L))
+        assertEquals(2, PendingRewardRepository.count(alice))
+
+        // Concurrent claims (e.g. rapid join + respawn) must deliver each reward at most once.
+        val claimed = (1..8).map {
+            async { PendingRewardRepository.takeAll(alice) }
+        }.awaitAll().flatten()
+
+        assertEquals(2, claimed.size)
+        assertEquals(["starter" to "diamond", "starter" to "bonus_apple"], claimed.map { it.crateId to it.rewardId })
+        assertEquals(0, PendingRewardRepository.count(alice))
+        assertEquals(1, PendingRewardRepository.count(bob))
+
+        // Re-queuing pairs preserves order and crate ids.
+        assertEquals(2, PendingRewardRepository.queuePairs(alice, claimed.map { it.crateId to it.rewardId }))
+        assertEquals(["diamond", "bonus_apple"], PendingRewardRepository.takeAll(alice).map { it.rewardId })
+    }
+
+    @Test
+    fun historyLatestByCrateReturnsMostRecentPerCrate() = runBlocking<Unit> {
+        val alice = UUID.randomUUID()
+        val bob = UUID.randomUUID()
+
+        HistoryRepository.record(alice, "Alice", "starter", ["coal"], openedAt = 1000L, virtual = false)
+        HistoryRepository.record(bob, "Bob", "starter", ["diamond", "bonus"], openedAt = 2000L, virtual = true)
+        HistoryRepository.record(alice, "Alice", "legendary", ["netherite"], openedAt = 1500L, virtual = false)
+
+        val latest = HistoryRepository.latestByCrate(["starter", "legendary", "never_opened"])
+        assertEquals(setOf("starter", "legendary"), latest.keys)
+        assertEquals("Bob", latest.getValue("starter").playerName)
+        assertEquals(["diamond", "bonus"], latest.getValue("starter").rewards)
+        assertEquals("Alice", latest.getValue("legendary").playerName)
     }
 }

@@ -82,7 +82,7 @@ internal object Wire {
 
 @Serializable internal data class RelayCreateRequest(val ttl: Int, val id: String? = null)
 
-@Serializable internal data class RelaySession(val id: String, val secret: String, val ws: Boolean = false)
+@Serializable internal data class RelaySession(val id: String, val secret: String, val ws: Boolean = false, val ttl: Long? = null)
 
 @Serializable internal data class RelayCall(
     val id: String? = null,

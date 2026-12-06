@@ -4,8 +4,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
 
+/** Extracted class-level KDoc and per-field documentation map for one model class. */
 data class ClassDocs(val doc: String, val fields: Map<String, FieldDocs>)
 
+/** Extracted KDoc text and optional source-literal default for a single model field. */
 data class FieldDocs(val doc: String, val default: String?)
 
 /**

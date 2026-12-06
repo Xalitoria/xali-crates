@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { defaultObject } from '../src/schema.js'
-import { renderMcHtml, stripMc } from '../src/mctext.js'
+import { runs, plain } from '../src/shared/mctext.js'
 
 const schema = JSON.parse(readFileSync(new URL('../schema.json', import.meta.url), 'utf8'))
 
@@ -21,9 +21,8 @@ test('schema.json defines CrateConfig and AnimationConfig with defaults', () => 
 })
 
 test('mctext renders legacy colors, hex, and Xali gradients', () => {
-  assert.equal(stripMc('{#a0a>}&lXALI{#fff<}&f&lCRATES'), 'XALICRATES')
-  const html = renderMcHtml('&d&lStarter &#55ff55Crate')
-  assert.ok(html.includes('#ff55ff'))
-  assert.ok(html.includes('#55ff55'))
-  assert.ok(html.includes('font-weight:700'))
+  assert.equal(plain('{#a0a>}&lXALI{#fff<}&f&lCRATES'), 'XALICRATES')
+  const parsed = runs('&d&lStarter &#55ff55Crate')
+  assert.ok(parsed.some((r) => r.color === '#ff55ff' && r.bold && r.text.includes('Starter')))
+  assert.ok(parsed.some((r) => r.color === '#55ff55' && r.text.includes('Crate')))
 })

@@ -17,6 +17,7 @@ class RewardInfo(
     val fallbackOnly: Boolean,
     private val displayStack: ItemStack?,
 ) {
+    /** Returns a defensive copy of the reward's display item, or null if none is configured. */
     fun getDisplayItem(): ItemStack? = displayStack?.clone()
 }
 
@@ -51,5 +52,6 @@ class PlacedCrateInfo(
     val expiresAt: Long,
     private val loc: Location?,
 ) {
+    /** Returns a defensive copy of the placed crate's world location, or null if its world is unloaded. */
     fun getLocation(): Location? = loc?.clone()
 }

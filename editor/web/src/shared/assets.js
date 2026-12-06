@@ -9,7 +9,7 @@
 
 import { LATEST_VERSION, resolveVersion } from './versions.js'
 
-const SKIN_PATH = /^\/texture\/[0-9a-f]{16,128}$/
+const SKIN_PATH = /^\/texture\/[0-9a-f]{16,128}$/i
 const SAFE_GAME_FILE = /^assets\/minecraft\/[a-z0-9_./-]+$/
 const SAFE_BRANCH = /^[A-Za-z0-9._-]+$/
 const ALLOWED_ASSET_HOSTS = new Set(['raw.githubusercontent.com'])
@@ -166,7 +166,19 @@ export class Assets {
         const blob = this.packHas(file)
           ? new Blob([await this.packBytes(file)], { type: 'image/png' })
           : await this.fetchGame(ns, file, (response) => response.blob())
-        if (blob) return decode(blob, await this.meta(ns, candidate))
+        if (blob) {
+          const bitmap = await createImageBitmap(blob)
+          try {
+            // Only fetch .png.mcmeta when the texture is a vertical animation strip or the pack actually includes one.
+            const mcmetaPath = `assets/${ns}/textures/${candidate}.png.mcmeta`
+            const meta = (bitmap.height > bitmap.width || this.packHas(mcmetaPath))
+              ? await this.meta(ns, candidate)
+              : null
+            return decodeBitmap(bitmap, meta)
+          } finally {
+            bitmap.close?.()
+          }
+        }
       }
       return this.permuted(ns, path)
     })
@@ -308,16 +320,31 @@ export function skin(texture) {
   return new Texture(width, height, data)
 }
 
+let _decodeCanvas = null
+let _decodeCtx = null
+
+function decodeBitmap(bitmap, meta) {
+  if (!_decodeCanvas) {
+    _decodeCanvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    _decodeCtx = _decodeCanvas.getContext('2d', { willReadFrequently: true })
+  } else {
+    if (_decodeCanvas.width < bitmap.width) _decodeCanvas.width = bitmap.width
+    if (_decodeCanvas.height < bitmap.height) _decodeCanvas.height = bitmap.height
+  }
+  const animation = meta?.animation
+  const rawHeight = animation ? Math.min(bitmap.height, animation.height ?? animation.width ?? bitmap.width) : bitmap.height
+  const rawWidth = animation ? Math.min(bitmap.width, animation.width ?? bitmap.width) : bitmap.width
+  const height = Math.max(1, Number.isFinite(rawHeight) ? Math.floor(rawHeight) : bitmap.height)
+  const width = Math.max(1, Number.isFinite(rawWidth) ? Math.floor(rawWidth) : bitmap.width)
+  _decodeCtx.clearRect(0, 0, width, height)
+  _decodeCtx.drawImage(bitmap, 0, 0)
+  return new Texture(width, height, _decodeCtx.getImageData(0, 0, width, height).data)
+}
+
 async function decode(blob, meta) {
   const bitmap = await createImageBitmap(blob)
   try {
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })
-    ctx.drawImage(bitmap, 0, 0)
-    const animation = meta?.animation
-    const height = animation ? Math.min(bitmap.height, animation.height ?? animation.width ?? bitmap.width) : bitmap.height
-    const width = animation ? Math.min(bitmap.width, animation.width ?? bitmap.width) : bitmap.width
-    return new Texture(width, height, ctx.getImageData(0, 0, width, height).data)
+    return decodeBitmap(bitmap, meta)
   } finally {
     bitmap.close?.()
   }

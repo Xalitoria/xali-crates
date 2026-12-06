@@ -9,7 +9,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 export function defaultRelay() {
   const origin = globalThis.location?.origin
-  if (origin && /^https?:\/\//.test(origin) && !/localhost|127\.0\.0\.1/.test(origin)) {
+  if (origin && /^https?:\/\//.test(origin)) {
     return `${origin}/relay`
   }
   return 'https://crate.xali.to/relay'
@@ -152,7 +152,7 @@ export class DirectSource {
   }
   async skin(url) {
     const res = await this.requestRaw(`/skin?url=${encodeURIComponent(url)}`)
-    return new Uint8Array(await res.arrayBuffer())
+    return res.blob()
   }
   async loadCrate(id) { return (await this.request(`/crates/${encodeURIComponent(id)}`)).crate }
   async saveCrate(id, crate) {
@@ -188,7 +188,7 @@ export class LocalSource {
       initialCrate: 'starter',
       crates: Object.keys(this.crates),
       animations: Object.keys(this.animations),
-      builtinAnimations: ['csgo', 'discover', 'discover-eula', 'enclose', 'instant', 'menu', 'open-chest', 'roulette'],
+      builtinAnimations: ['choose', 'csgo', 'discover', 'discover-eula', 'enclose', 'instant', 'match', 'menu', 'open-chest', 'roulette', 'slot-machine'],
       redeemAvailable: true,
       economyAvailable: true,
       ipVerified: true,

@@ -31,6 +31,7 @@ enum class HologramProvider(
 /** A hologram host chosen by [HologramProviders.choose]; [from] is what was asked for when it could not be had. */
 data class HologramChoice(val provider: HologramProvider, val from: HologramProvider? = null)
 
+/** Provider selection and tick-scheduling helpers for crate holograms. */
 object HologramProviders {
     /**
      * Picks the provider for [preferred] given the [installed] ones ([HologramProvider.NATIVE] needs nothing, so it is

@@ -1,7 +1,9 @@
 package mc.xalitoria.crates.paper.external
 
+import com.xalitoria.util.time.Period
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.service.RewardRoller
+import mc.xalitoria.crates.paper.service.RollContext
 import me.clip.placeholderapi.PlaceholderAPI
 import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import org.bukkit.OfflinePlayer
@@ -103,14 +105,61 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
             lower.startsWith("reward_chance_") -> {
                 val [crateId, rewardId] = splitCrateReward(params.substring("reward_chance_".length)) ?: return ""
                 val crate = plugin.crates[crateId] ?: return ""
-                RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
+                val ctx = if (player != null) plugin.openService.rollContextFor(player, crateId) else RollContext.DEFAULT
+                RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId, ctx))
             }
+            lower.startsWith("opens_") -> resolveOpensPlaceholder(offline, lower.removePrefix("opens_"))
+            lower.startsWith("top_") -> resolveTopPlaceholder(lower.removePrefix("top_"))
             else -> null
         }
     }
 
+    private fun resolveOpensPlaceholder(offline: OfflinePlayer?, rest: String): String? {
+        val playerId = offline?.uniqueId ?: return "0"
+        Period.parse(rest)?.let { period ->
+            return plugin.leaderboards.opensOf(playerId, null, period).toString()
+        }
+        val crateId = sortedCrateIds().firstOrNull { rest.startsWith("${it}_") } ?: return null
+        val period = Period.parse(rest.substring(crateId.length + 1)) ?: return null
+        return plugin.leaderboards.opensOf(playerId, crateId, period).toString()
+    }
+
+    private fun resolveTopPlaceholder(rest: String): String? {
+        // Forms: top_<period>_<n>_player|opens OR top_<crate>_<period>_<n>_player|opens
+        var crateId: String? = null
+        var split = Period.split(rest)
+        if (split == null) {
+            val matched = sortedCrateIds().firstOrNull { rest.startsWith("${it}_") } ?: return null
+            crateId = matched
+            split = Period.split(rest.substring(matched.length + 1)) ?: return null
+        }
+        val tail = split.rest
+        val sep = tail.indexOf('_')
+        if (sep <= 0) return null
+        val rank = tail.substring(0, sep).toIntOrNull()?.takeIf { it >= 1 } ?: return null
+        val field = tail.substring(sep + 1)
+        val entry = plugin.leaderboards.top(crateId, split.period).getOrNull(rank - 1)
+        return when (field) {
+            "player", "name" -> entry?.playerName ?: "-"
+            "opens", "count" -> (entry?.opens ?: 0L).toString()
+            else -> null
+        }
+    }
+
+    @Volatile
+    private var sortedIdsRef: Pair<Map<String, mc.xalitoria.crates.paper.data.model.CrateConfig>, List<String>>? = null
+
+    private fun sortedCrateIds(): List<String> {
+        val current = plugin.crates
+        sortedIdsRef?.let { if (it.first === current) return it.second }
+        val sorted = current.keys.sortedByDescending { it.length }
+        sortedIdsRef = current to sorted
+        return sorted
+    }
+
     private fun splitCrateReward(rest: String): Pair<String, String>? {
-        val exactCrate = plugin.crates.keys.sortedByDescending { it.length }.firstOrNull { rest.lowercase().startsWith("${it}_") }
+        val restLower = rest.lowercase()
+        val exactCrate = sortedCrateIds().firstOrNull { restLower.startsWith("${it}_") }
         if (exactCrate != null) return exactCrate to rest.substring(exactCrate.length + 1)
         val idx = rest.indexOf('_')
         if (idx <= 0) return null
@@ -118,6 +167,7 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
     }
 
     companion object {
-        fun parse(player: Player, text: String): String = PlaceholderAPI.setPlaceholders(player, text)
+        fun parse(player: Player, text: String): String =
+            if ('%' !in text) text else PlaceholderAPI.setPlaceholders(player, text)
     }
 }

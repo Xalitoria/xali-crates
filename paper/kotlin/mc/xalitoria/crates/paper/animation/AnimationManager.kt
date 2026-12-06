@@ -2,6 +2,7 @@ package mc.xalitoria.crates.paper.animation
 
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.bukkit.runTaskLater
+import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.db.repository.BlockPos
@@ -10,10 +11,12 @@ import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.AnimationItem
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
+import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.data.model.StageInventoryChange
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.NamedReward
 import mc.xalitoria.crates.paper.service.RewardRoller
+import mc.xalitoria.crates.paper.service.RollContext
 import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.Bukkit
 import org.bukkit.EntityEffect
@@ -21,6 +24,7 @@ import org.bukkit.Location
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
 import org.bukkit.block.Lidded
+import org.bukkit.entity.Entity
 import org.bukkit.entity.Item
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.InventoryClickEvent
@@ -28,6 +32,7 @@ import org.bukkit.event.inventory.InventoryCloseEvent
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
+import org.bukkit.persistence.PersistentDataType
 import org.bukkit.potion.PotionEffect
 import org.bukkit.util.Vector
 import java.util.UUID
@@ -44,19 +49,39 @@ class CrateAnimationHolder(val playerId: UUID) : InventoryHolder {
 }
 
 /**
- * Folia-safe engine for all built-in animations (`open-chest`, `roulette`, `csgo`, `menu`, `enclose`, `discover`,
- * `discover-eula`) and custom stage-based animations from `animations/<id>.yml`.
+ * Folia-safe engine for all built-in animations (`open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`,
+ * `menu`, `enclose`, `discover`, `discover-eula`), post-roll Claim/Reroll GUIs, and custom stage-based animations from
+ * `animations/<id>.yml`.
  */
 class AnimationManager(private val plugin: XaliCrates) {
     private val sessions = ConcurrentHashMap<UUID, ActiveSession>()
     private val floatingItems = ConcurrentHashMap.newKeySet<UUID>()
     private val openLids = ConcurrentHashMap<BlockPos, AtomicInteger>()
 
+    /** Persistent entity tag stamped on world-dropped animation items so crash orphans are swept on chunk load. */
+    val rollItemMarkerKey = NamespacedKey(plugin, "roll_item")
+
     fun isInAnimation(playerId: UUID): Boolean = sessions.containsKey(playerId)
 
     fun isAnimationInventory(inventory: Inventory?): Boolean = inventory?.getHolder(false) is CrateAnimationHolder
 
     fun isFloatingItem(entityId: UUID): Boolean = entityId in floatingItems
+
+    /** True for any active floating animation item OR a crash-orphaned entity carrying [rollItemMarkerKey]. */
+    fun isRollItem(entity: Entity): Boolean =
+        entity.uniqueId in floatingItems || entity.persistentDataContainer.has(rollItemMarkerKey, PersistentDataType.BYTE)
+
+    /** Removes any [rollItemMarkerKey]-tagged entity in [entities] that is not owned by an active animation session. */
+    fun sweepOrphanedRollItems(entities: Array<Entity>): Int {
+        var removed = 0
+        for (entity in entities) {
+            if (entity.uniqueId !in floatingItems && entity.persistentDataContainer.has(rollItemMarkerKey, PersistentDataType.BYTE)) {
+                entity.remove()
+                removed++
+            }
+        }
+        return removed
+    }
 
     fun start(
         player: Player,
@@ -65,21 +90,44 @@ class AnimationManager(private val plugin: XaliCrates) {
         placed: PlacedCrateRecord?,
         openLoc: Location,
         virtual: Boolean,
-        onComplete: (List<NamedReward>) -> Unit,
+        rollContext: RollContext = RollContext.DEFAULT,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
     ) {
         val animId = crate.opening.animation.lowercase()
         val custom = plugin.animationConfigs[animId]
         val session: ActiveSession = when {
-            custom != null -> CustomStageSession(plugin, player, crateId, crate, openLoc, custom, onComplete)
-            animId == "open-chest" -> OpenChestSession(plugin, player, crateId, crate, placed, openLoc, floatingItems, openLids, onComplete)
-            animId == "roulette" -> RouletteSession(plugin, player, crateId, crate, openLoc, onComplete)
-            animId == "csgo" -> CsgoSession(plugin, player, crateId, crate, openLoc, onComplete)
-            animId == "menu" -> MenuSession(plugin, player, crateId, crate, openLoc, onComplete)
-            animId == "enclose" -> EncloseSession(plugin, player, crateId, crate, openLoc, onComplete)
-            animId == "discover" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = false, onComplete)
-            animId == "discover-eula" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = true, onComplete)
-            else -> CsgoSession(plugin, player, crateId, crate, openLoc, onComplete)
+            custom != null -> CustomStageSession(plugin, player, crateId, crate, openLoc, custom, rollContext, onComplete)
+            animId == "open-chest" -> OpenChestSession(plugin, player, crateId, crate, placed, openLoc, floatingItems, openLids, rollItemMarkerKey, rollContext, onComplete)
+            animId == "roulette" -> RouletteSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
+            animId == "csgo" -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
+            animId == "slot-machine" -> SlotMachineSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
+            animId == "match" -> MatchSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
+            animId == "choose" -> ChooseSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
+            animId == "menu" -> MenuSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
+            animId == "enclose" -> EncloseSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
+            animId == "discover" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = false, rollContext, onComplete)
+            animId == "discover-eula" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = true, rollContext, onComplete)
+            else -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
         }
+        sessions[player.uniqueId] = session
+        session.onCleanup = { sessions.remove(player.uniqueId, session) }
+        session.start()
+    }
+
+    /**
+     * Opens the post-roll Claim / Reroll confirmation GUI holding [initialRewards].
+     * Disconnect, death, reload, or server shutdown safely delivers (or persists) the currently held rewards.
+     */
+    fun startReroll(
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        openLoc: Location,
+        rollContext: RollContext,
+        initialRewards: List<NamedReward>,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) {
+        val session = RerollSession(plugin, player, crateId, crate, openLoc, rollContext, initialRewards, onComplete)
         sessions[player.uniqueId] = session
         session.onCleanup = { sessions.remove(player.uniqueId, session) }
         session.start()
@@ -94,32 +142,67 @@ class AnimationManager(private val plugin: XaliCrates) {
         if (event.clickedInventory !== event.view.topInventory) return
         if (!GuiGuard.isHandledClick(event.click)) return
         val slot = event.slot
-        val expectedRevision = sessions[holder.playerId]?.revision ?: return
+        val activeSession = sessions[holder.playerId] ?: return
+        if (!activeSession.ownsInventory(event.inventory)) return
+        val expectedRevision = activeSession.revision
         // Defer click handling out of InventoryClickEvent so stage close/open or reward delivery never runs mid-click (B1).
         player.runTask(plugin) {
             if (!player.isOnline || player.isDead || player.openInventory.topInventory.getHolder(false) !== holder) return@runTask
             val session = sessions[holder.playerId] ?: return@runTask
-            if (session.revision != expectedRevision) return@runTask
+            if (!session.ownsInventory(event.inventory) || session.revision != expectedRevision) return@runTask
             session.onClick(slot)
         }
     }
 
     fun handleClose(event: InventoryCloseEvent) {
         val holder = event.inventory.getHolder(false) as? CrateAnimationHolder ?: return
-        sessions[holder.playerId]?.onClose(event.player as? Player ?: return)
+        val viewer = event.player as? Player ?: return
+        val defer = event.reason == InventoryCloseEvent.Reason.DISCONNECT ||
+            event.reason == InventoryCloseEvent.Reason.DEATH ||
+            event.reason == InventoryCloseEvent.Reason.UNLOADED ||
+            event.reason == InventoryCloseEvent.Reason.CANT_USE ||
+            !viewer.isOnline ||
+            !viewer.isConnected ||
+            viewer.isDead
+        if (plugin.config.data.debug) {
+            plugin.logger.info("[Debug] Animation close for ${viewer.name}: reason=${event.reason} online=${viewer.isOnline} connected=${viewer.isConnected} dead=${viewer.isDead} defer=$defer")
+        }
+        val session = sessions[holder.playerId] ?: return
+        if (!session.ownsInventory(event.inventory)) return
+        session.onClose(viewer, defer)
     }
 
     fun handleQuit(player: Player) {
-        sessions.remove(player.uniqueId)?.finishImmediately(closeInv = false)
+        if (plugin.config.data.debug) {
+            plugin.logger.info("[Debug] Animation quit for ${player.name}: hasSession=${sessions.containsKey(player.uniqueId)}")
+        }
+        sessions.remove(player.uniqueId)?.finishImmediately(closeInv = false, deferDelivery = true)
     }
 
     fun handleDeath(player: Player) {
-        sessions.remove(player.uniqueId)?.finishImmediately(closeInv = false)
+        sessions.remove(player.uniqueId)?.finishImmediately(closeInv = false, deferDelivery = true)
+    }
+
+    /** Finalizes in-flight animations cleanly before `/xcrates reload` swaps crate catalogs. */
+    fun finishAllOnReload() {
+        for ([playerId, session] in sessions.entries.toList()) {
+            if (!sessions.remove(playerId, session)) continue
+            runCatching {
+                val player = Bukkit.getPlayer(playerId)
+                if (player != null && player.isOnline) {
+                    player.runTask(plugin) {
+                        runCatching { session.finishImmediately(closeInv = true, deferDelivery = player.isDead) }
+                    }
+                } else {
+                    session.finishImmediately(closeInv = false, deferDelivery = true)
+                }
+            }
+        }
     }
 
     fun shutdown() {
         for (session in sessions.values.toList()) {
-            runCatching { session.finishImmediately(closeInv = true) }
+            runCatching { session.finishImmediately(closeInv = false, deferDelivery = true) }
         }
         sessions.clear()
         for (itemId in floatingItems.toList()) {
@@ -132,13 +215,15 @@ class AnimationManager(private val plugin: XaliCrates) {
         }
     }
 
+    /** Base lifecycle state for one in-flight crate opening animation session. */
     internal abstract class ActiveSession(
         protected val plugin: XaliCrates,
         protected val player: Player,
         protected val crateId: String,
         protected val crate: CrateConfig,
         protected val openLoc: Location,
-        private val onComplete: (List<NamedReward>) -> Unit,
+        protected val rollContext: RollContext,
+        private val onComplete: (List<NamedReward>, Boolean) -> Unit,
     ) {
         var onCleanup: () -> Unit = {}
         private val finishedFlag = AtomicBoolean(false)
@@ -149,28 +234,34 @@ class AnimationManager(private val plugin: XaliCrates) {
             protected set
         protected var inventory: Inventory? = null
         protected val won = mutableListOf<NamedReward>()
+        private val rewardStackCache = HashMap<String, ItemStack>()
+        private val fillerStackCache = HashMap<Pair<String, String>, ItemStack>()
 
         abstract fun start()
         open fun onClick(slot: Int) {}
 
-        open fun onClose(viewer: Player) {
+        open fun onClose(viewer: Player, deferDelivery: Boolean = false) {
             if (finished) {
                 onCleanup()
                 return
             }
-            if (crate.opening.allowSkip || viewer.isDead || !viewer.isOnline) {
-                finishImmediately(closeInv = false)
+            if (deferDelivery || viewer.isDead || !viewer.isOnline) {
+                finishImmediately(closeInv = false, deferDelivery = true)
+            } else if (crate.opening.allowSkip) {
+                finishImmediately(closeInv = false, deferDelivery = false)
             } else {
                 val inv = inventory ?: return
                 viewer.runTaskLater(plugin, 1L) {
                     if (!finished && viewer.isOnline && !viewer.isDead) {
                         if (viewer.openInventory(inv) == null) finishImmediately(closeInv = false)
                     } else if (!finished) {
-                        finishImmediately(closeInv = false)
+                        finishImmediately(closeInv = false, deferDelivery = true)
                     }
                 }
             }
         }
+
+        internal fun ownsInventory(inv: Inventory): Boolean = inventory === inv
 
         protected fun openInventoryChecked(inv: Inventory): Boolean {
             if (!player.isOnline || player.isDead || player.openInventory(inv) == null) {
@@ -180,23 +271,23 @@ class AnimationManager(private val plugin: XaliCrates) {
             return true
         }
 
-        open fun finishImmediately(closeInv: Boolean) {
+        open fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean = false) {
             if (!markFinished()) return
             if (won.isEmpty()) {
-                RewardRoller.roll(crate)?.let { won.add(it) }
+                RewardRoller.roll(crate, context = rollContext)?.let { won.add(it) }
             }
-            deliverOnce()
+            deliverOnce(deferDelivery)
             if (closeInv && player.isOnline && inventory != null && player.openInventory.topInventory == inventory) {
                 player.closeInventory()
             }
             onCleanup()
         }
 
-        protected fun createInventory(size: Int): Inventory {
+        protected fun createInventory(size: Int, customTitle: String? = null): Inventory {
             val holder = CrateAnimationHolder(player.uniqueId)
-            val title = crate.opening.inventoryTitle
+            val title = (customTitle ?: crate.opening.inventoryTitle
                 .replace("%crate%", plugin.displayNameOf(crateId, crate))
-                .replace("%cratename%", plugin.displayNameOf(crateId, crate))
+                .replace("%cratename%", plugin.displayNameOf(crateId, crate)))
                 .toComponent()
             val inv = Bukkit.createInventory(holder, size.coerceIn(9, 54), title)
             holder.attach(inv)
@@ -205,14 +296,17 @@ class AnimationManager(private val plugin: XaliCrates) {
         }
 
         protected fun rewardStack(reward: NamedReward): ItemStack =
-            GuiGuard.mark(plugin.items.buildRewardPreviewItem(crateId, reward.id) ?: ItemStack(Material.DIAMOND))
+            rewardStackCache.getOrPut(reward.id) {
+                GuiGuard.mark(plugin.items.buildRewardPreviewItem(crateId, reward.id) ?: ItemStack(Material.DIAMOND))
+            }
 
-        protected fun fillerStack(materialName: String, name: String = " "): ItemStack {
-            val mat = Material.matchMaterial(materialName.substringBefore(';')) ?: Material.GRAY_STAINED_GLASS_PANE
-            val stack = ItemStack(if (mat.isItem) mat else Material.GRAY_STAINED_GLASS_PANE)
-            stack.editMeta { it.customName(name.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
-            return GuiGuard.mark(stack)
-        }
+        protected fun fillerStack(materialName: String, name: String = " "): ItemStack =
+            fillerStackCache.getOrPut(materialName to name) {
+                val mat = Material.matchMaterial(materialName.substringBefore(';')) ?: Material.GRAY_STAINED_GLASS_PANE
+                val stack = ItemStack(if (mat.isItem) mat else Material.GRAY_STAINED_GLASS_PANE)
+                stack.editMeta { it.customName(name.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
+                GuiGuard.mark(stack)
+            }
 
         protected fun buildAnimItem(item: AnimationItem, slot: Int = 0): ItemStack {
             val spec = CrateItem(
@@ -227,10 +321,12 @@ class AnimationManager(private val plugin: XaliCrates) {
             return GuiGuard.mark(plugin.items.build(spec))
         }
 
-        protected fun deliverOnce() {
+        protected open val includeGuaranteedOnDeliver: Boolean = true
+
+        protected fun deliverOnce(deferDelivery: Boolean = false) {
             if (!awardedFlag.compareAndSet(false, true)) return
-            val total = won + RewardRoller.guaranteed(crate)
-            onComplete(total)
+            val total = if (includeGuaranteedOnDeliver) won + RewardRoller.guaranteed(crate, rollContext) else won.toList()
+            onComplete(total, deferDelivery)
         }
 
         protected fun scheduleAutoClose(delayTicks: Long) {
@@ -257,16 +353,23 @@ class AnimationManager(private val plugin: XaliCrates) {
         openLoc: Location,
         private val floatingItems: MutableSet<UUID>,
         private val openLids: ConcurrentHashMap<BlockPos, AtomicInteger>,
-        onComplete: (List<NamedReward>) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, onComplete) {
+        private val rollItemMarkerKey: NamespacedKey,
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         private var itemId: UUID? = null
         private var lidPos: BlockPos? = null
 
         override fun start() {
-            val picked = RewardRoller.roll(crate) ?: run { finishImmediately(false); return }
+            val picked = RewardRoller.roll(crate, context = rollContext) ?: run { finishImmediately(false); return }
             won.add(picked)
             val cfg = plugin.config.data.animations.openChest
             val duration = cfg.openDurationTicks.coerceAtLeast(10).toLong()
+            val earlyHoloText = if (cfg.earlyRewardHologram && placed != null && crate.hologram.rewardLine.isNotBlank()) {
+                plugin.effects.fillPlaceholders(player, crateId, crate, won, crate.hologram.rewardLine)
+            } else {
+                null
+            }
 
             openLoc.runTask(plugin) {
                 if (finished) return@runTask
@@ -295,12 +398,12 @@ class AnimationManager(private val plugin: XaliCrates) {
                 drop.velocity = Vector(0.0, 0.08, 0.0)
                 drop.customName((picked.config.displayItem.name ?: picked.id).toComponent())
                 drop.isCustomNameVisible = true
+                drop.persistentDataContainer.set(rollItemMarkerKey, PersistentDataType.BYTE, 1)
                 itemId = drop.uniqueId
                 floatingItems.add(drop.uniqueId)
 
-                if (cfg.earlyRewardHologram && placed != null && crate.hologram.rewardLine.isNotBlank()) {
-                    val text = plugin.effects.fillPlaceholders(player, crateId, crate, won, crate.hologram.rewardLine)
-                    plugin.placed.showRewardHologram(placed, crate, text)
+                if (earlyHoloText != null && placed != null) {
+                    plugin.placed.showRewardHologram(placed, crate, earlyHoloText)
                 }
 
                 openLoc.runTaskLater(plugin, duration) {
@@ -309,16 +412,16 @@ class AnimationManager(private val plugin: XaliCrates) {
                         floatingItems.remove(id)
                         Bukkit.getEntity(id)?.remove()
                     }
-                    val finishAction = {
+                    val finishAction = { defer: Boolean ->
                         if (markFinished()) {
-                            deliverOnce()
+                            deliverOnce(defer)
                             onCleanup()
                         }
                     }
                     val scheduled = runCatching {
-                        player.scheduler.run(plugin, { finishAction() }, { finishAction() })
+                        player.scheduler.run(plugin, { finishAction(!player.isOnline || player.isDead) }, { finishAction(true) })
                     }.getOrNull()
-                    if (scheduled == null) finishAction()
+                    if (scheduled == null) finishAction(true)
                 }
             }
         }
@@ -334,7 +437,7 @@ class AnimationManager(private val plugin: XaliCrates) {
             }
         }
 
-        override fun finishImmediately(closeInv: Boolean) {
+        override fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean) {
             if (lidPos != null && plugin.isEnabled) {
                 runCatching { openLoc.runTask(plugin) { releaseLid() } }
             }
@@ -344,7 +447,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                     Bukkit.getEntity(id)?.let { entity -> runCatching { entity.runTask(plugin) { entity.remove() } } }
                 }
             }
-            super.finishImmediately(closeInv)
+            super.finishImmediately(closeInv, deferDelivery)
         }
     }
 
@@ -355,8 +458,9 @@ class AnimationManager(private val plugin: XaliCrates) {
         crateId: String,
         crate: CrateConfig,
         openLoc: Location,
-        onComplete: (List<NamedReward>) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, onComplete) {
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         private val cfg = plugin.config.data.animations.roulette
         private var currentDelay = cfg.tileUpdateTicks.coerceAtLeast(1)
         private var stepsAtSpeed = 0
@@ -375,7 +479,7 @@ class AnimationManager(private val plugin: XaliCrates) {
             for (slot in 0 until 27) {
                 if (slot != 13) inv.setItem(slot, fillerStack(fillers.random()))
             }
-            val next = RewardRoller.roll(crate)
+            val next = RewardRoller.roll(crate, context = rollContext)
             if (next != null) {
                 currentShown = next
                 inv.setItem(13, rewardStack(next))
@@ -405,8 +509,9 @@ class AnimationManager(private val plugin: XaliCrates) {
         crateId: String,
         crate: CrateConfig,
         openLoc: Location,
-        onComplete: (List<NamedReward>) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, onComplete) {
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         private val cfg = plugin.config.data.animations.csgo
         private val reel = ArrayDeque<NamedReward>()
         private var currentDelay = cfg.tileUpdateTicks.coerceAtLeast(1)
@@ -417,7 +522,8 @@ class AnimationManager(private val plugin: XaliCrates) {
             val indicator = fillerStack(cfg.indicatorMaterial, "&e▼ Winner ▼")
             inv.setItem(4, indicator)
             inv.setItem(22, fillerStack(cfg.indicatorMaterial, "&e▲ Winner ▲"))
-            repeat(9) { RewardRoller.roll(crate)?.let { reel.addLast(it) } }
+            repeat(9) { RewardRoller.roll(crate, context = rollContext)?.let { reel.addLast(it) } }
+            reel.forEachIndexed { idx, reward -> inv.setItem(9 + idx, rewardStack(reward)) }
             if (!openInventoryChecked(inv)) return
             step()
         }
@@ -432,8 +538,12 @@ class AnimationManager(private val plugin: XaliCrates) {
             }
             if (reel.isNotEmpty()) {
                 reel.removeFirst()
-                RewardRoller.roll(crate)?.let { reel.addLast(it) }
-                reel.forEachIndexed { idx, reward -> inv.setItem(9 + idx, rewardStack(reward)) }
+                val next = RewardRoller.roll(crate, context = rollContext)
+                if (next != null) reel.addLast(next)
+                for (i in 0 until 8) {
+                    inv.setItem(9 + i, inv.getItem(10 + i))
+                }
+                inv.setItem(17, next?.let(::rewardStack))
             }
             plugin.effects.playSound(player, player.location, cfg.tickSound)
 
@@ -460,8 +570,9 @@ class AnimationManager(private val plugin: XaliCrates) {
         crateId: String,
         crate: CrateConfig,
         openLoc: Location,
-        onComplete: (List<NamedReward>) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, onComplete) {
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         override fun start() {
             val cfg = plugin.config.data.animations.menu
             val rows = cfg.rows.coerceIn(1, 6)
@@ -471,7 +582,7 @@ class AnimationManager(private val plugin: XaliCrates) {
             val count = if (min == max) min else Random.nextInt(min, max + 1)
             val slots = (0 until inv.size).shuffled().take(count)
             for (slot in slots) {
-                val r = RewardRoller.roll(crate, won) ?: continue
+                val r = RewardRoller.roll(crate, won, context = rollContext) ?: continue
                 won.add(r)
                 inv.setItem(slot, rewardStack(r))
             }
@@ -489,8 +600,9 @@ class AnimationManager(private val plugin: XaliCrates) {
         crateId: String,
         crate: CrateConfig,
         openLoc: Location,
-        onComplete: (List<NamedReward>) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, onComplete) {
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         private val cfg = plugin.config.data.animations.enclose
         private val openSlots = mutableListOf<Int>()
         private val slotRewards = HashMap<Int, NamedReward>()
@@ -499,7 +611,7 @@ class AnimationManager(private val plugin: XaliCrates) {
             val rows = cfg.rows.coerceIn(1, 6)
             val inv = createInventory(rows * 9)
             for (slot in 0 until inv.size) {
-                val r = RewardRoller.roll(crate) ?: continue
+                val r = RewardRoller.roll(crate, context = rollContext) ?: continue
                 slotRewards[slot] = r
                 inv.setItem(slot, rewardStack(r))
                 openSlots.add(slot)
@@ -526,12 +638,12 @@ class AnimationManager(private val plugin: XaliCrates) {
             player.runTaskLater(plugin, cfg.updateTicks.coerceAtLeast(1).toLong()) { step() }
         }
 
-        override fun finishImmediately(closeInv: Boolean) {
+        override fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean) {
             if (!finished && won.isEmpty() && openSlots.isNotEmpty()) {
                 val keep = cfg.rewardAmount.coerceIn(1, openSlots.size)
                 for (slot in openSlots.take(keep)) slotRewards[slot]?.let { won.add(it) }
             }
-            super.finishImmediately(closeInv)
+            super.finishImmediately(closeInv, deferDelivery)
         }
     }
 
@@ -543,8 +655,9 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         private val eulaFriendly: Boolean,
-        onComplete: (List<NamedReward>) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, onComplete) {
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         private val cfg = plugin.config.data.animations.discover
         private val rows = cfg.rows.coerceIn(1, 6)
         private val targetPicks = run {
@@ -589,7 +702,7 @@ class AnimationManager(private val plugin: XaliCrates) {
             if (slot !in 0 until inv.size) return
             if (!revealPhase) {
                 if (slot in pickedSlots) return
-                val reward = RewardRoller.roll(crate, pickedSlots.values.toList()) ?: return
+                val reward = RewardRoller.roll(crate, pickedSlots.values.toList(), context = rollContext) ?: return
                 pickedSlots[slot] = reward
                 plugin.effects.playSound(player, player.location, cfg.clickSound)
                 if (pickedSlots.size < targetPicks) {
@@ -621,13 +734,13 @@ class AnimationManager(private val plugin: XaliCrates) {
             }
         }
 
-        override fun finishImmediately(closeInv: Boolean) {
+        override fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean) {
             if (!finished) {
                 if (pickedSlots.isNotEmpty()) won.addAll(pickedSlots.values)
                 val remaining = (targetPicks - pickedSlots.size).coerceAtLeast(0)
-                repeat(remaining) { RewardRoller.roll(crate, won)?.let { won.add(it) } }
+                repeat(remaining) { RewardRoller.roll(crate, won, context = rollContext)?.let { won.add(it) } }
             }
-            super.finishImmediately(closeInv)
+            super.finishImmediately(closeInv, deferDelivery)
         }
     }
 
@@ -639,11 +752,14 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         private val anim: AnimationConfig,
-        onComplete: (List<NamedReward>) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, onComplete) {
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         private var stageIndex = 0 // 0-based into anim.stages
         private var stageToken = 0
         private var stageSelectTarget = anim.minSelect.coerceAtLeast(1)
+        private val parsedGrids = HashMap<Int, List<List<String>>>()
+        private val fillerValues = anim.fillers.values.toList()
         private var currentGrid: List<List<String>> = emptyList()
         private val persistentRewards = HashMap<String, NamedReward>()
         private val shownAtSlot = HashMap<Int, NamedReward>()
@@ -664,9 +780,9 @@ class AnimationManager(private val plugin: XaliCrates) {
             runStage(0, isRepeat = false)
         }
 
-        override fun onClose(viewer: Player) {
-            if (temporarilyClosed) return
-            super.onClose(viewer)
+        override fun onClose(viewer: Player, deferDelivery: Boolean) {
+            if (temporarilyClosed && !deferDelivery) return
+            super.onClose(viewer, deferDelivery)
         }
 
         private fun runStage(index: Int, isRepeat: Boolean) {
@@ -682,7 +798,10 @@ class AnimationManager(private val plugin: XaliCrates) {
             }
 
             for (resetSym in stage.resetRewards) persistentRewards.remove(resetSym)
-            if (stage.grid.isNotEmpty()) renderGrid(stage.grid)
+            if (stage.grid.isNotEmpty()) {
+                val parsed = parsedGrids.getOrPut(index) { stage.grid.map { row -> row.split(',').map { it.trim() } } }
+                renderGrid(parsed)
+            }
 
             when (stage.inventoryChange) {
                 StageInventoryChange.CLOSE -> {
@@ -751,12 +870,11 @@ class AnimationManager(private val plugin: XaliCrates) {
             }
         }
 
-        private fun renderGrid(rows: List<String>) {
+        private fun renderGrid(parsed: List<List<String>>) {
             val inv = inventory ?: return
             inv.clear()
             shownAtSlot.clear()
             srCursor = 0
-            val parsed = rows.map { row -> row.split(',').map { it.trim() } }
             currentGrid = parsed
             val sym = anim.symbols
             var rsSlots = 0
@@ -782,16 +900,15 @@ class AnimationManager(private val plugin: XaliCrates) {
             anim.fillers[token]?.let { return buildAnimItem(it, slot) }
             return when {
                 token.equals(sym.randomFiller, ignoreCase = true) -> {
-                    val values = anim.fillers.values.toList()
-                    if (values.isEmpty()) null else buildAnimItem(values.random(), slot)
+                    if (fillerValues.isEmpty()) null else buildAnimItem(fillerValues.random(), slot)
                 }
                 token.equals(sym.randomReward, ignoreCase = true) -> {
-                    val reward = RewardRoller.roll(crate) ?: return null
+                    val reward = RewardRoller.roll(crate, context = rollContext) ?: return null
                     shownAtSlot[slot] = reward
                     rewardStack(reward)
                 }
                 token in sym.rewardSymbols -> {
-                    val reward = persistentRewards.getOrPut(token) { RewardRoller.roll(crate) ?: return null }
+                    val reward = persistentRewards.getOrPut(token) { RewardRoller.roll(crate, context = rollContext) ?: return null }
                     shownAtSlot[slot] = reward
                     rewardStack(reward)
                 }
@@ -842,7 +959,7 @@ class AnimationManager(private val plugin: XaliCrates) {
             when {
                 token.equals(sym.selectReward, ignoreCase = true) -> {
                     if (slot in selectedSlots) return
-                    val reward = RewardRoller.roll(crate, selectedSlots.values.toList()) ?: return
+                    val reward = RewardRoller.roll(crate, selectedSlots.values.toList(), context = rollContext) ?: return
                     selectedSlots[slot] = reward
                     anim.sounds.click?.let { plugin.effects.playSound(player, player.location, it) }
                     inv.setItem(slot, buildAnimItem(anim.selectedItem, slot))
@@ -862,7 +979,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                 }
                 token.equals(sym.revealReward, ignoreCase = true) -> {
                     if (slot in shownAtSlot || !revealedRewardSlots.add(slot)) return
-                    val reward = RewardRoller.roll(crate, revealedPool.toList()) ?: return
+                    val reward = RewardRoller.roll(crate, revealedPool.toList(), context = rollContext) ?: return
                     revealedPool.add(reward)
                     shownAtSlot[slot] = reward
                     anim.sounds.click?.let { plugin.effects.playSound(player, player.location, it) }
@@ -894,18 +1011,18 @@ class AnimationManager(private val plugin: XaliCrates) {
             scheduleAutoClose(anim.autoCloseTicks.toLong())
         }
 
-        override fun finishImmediately(closeInv: Boolean) {
+        override fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean) {
             if (!finished) {
                 collectStageRewards()
             }
-            super.finishImmediately(closeInv)
+            super.finishImmediately(closeInv, deferDelivery)
         }
 
         private fun collectStageRewards() {
             if (selectedSlots.isNotEmpty()) {
                 won.addAll(selectedSlots.values)
                 val remaining = (stageSelectTarget - selectedSlots.size).coerceAtLeast(0)
-                repeat(remaining) { RewardRoller.roll(crate, won)?.let { won.add(it) } }
+                repeat(remaining) { RewardRoller.roll(crate, won, context = rollContext)?.let { won.add(it) } }
                 return
             }
             val finalStage = anim.stages.getOrNull(stageIndex)
@@ -919,7 +1036,504 @@ class AnimationManager(private val plugin: XaliCrates) {
                 }
             }
             if (won.isEmpty() && revealedPool.isNotEmpty()) won.addAll(revealedPool)
-            if (won.isEmpty()) RewardRoller.roll(crate)?.let { won.add(it) }
+            if (won.isEmpty()) RewardRoller.roll(crate, context = rollContext)?.let { won.add(it) }
+        }
+    }
+
+    /** 3-reel vertical slot machine (`slot-machine`) with staggered reel lock-in on the center payline. */
+    private class SlotMachineSession(
+        plugin: XaliCrates,
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        openLoc: Location,
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
+        private val cfg = plugin.config.data.animations.slotMachine
+        private val reelColumns = listOf(intArrayOf(2, 11, 20), intArrayOf(4, 13, 22), intArrayOf(6, 15, 24))
+        private val indicators = setOf(10, 12, 14, 16)
+        private val reelSlotSet = reelColumns.flatMap { it.toList() }.toSet()
+        private val reelTargets = ArrayList<NamedReward>(3)
+        private val awardTargets = ArrayList<NamedReward>(3)
+        private val reelState = Array(3) { arrayOfNulls<NamedReward>(3) }
+        private val reelStopped = BooleanArray(3)
+        private val stopSteps = IntArray(3) { idx ->
+            cfg.reelSteps.coerceAtLeast(3) + idx * cfg.reelStagger.coerceAtLeast(1)
+        }
+        private var stepCount = 0
+
+        override fun start() {
+            if (crate.opening.rewardCount >= 3) {
+                val running = mutableListOf<NamedReward>()
+                repeat(3) {
+                    val r = RewardRoller.roll(crate, running, context = rollContext)
+                        ?: running.lastOrNull()
+                    if (r != null) {
+                        running.add(r)
+                        reelTargets.add(r)
+                    }
+                }
+                awardTargets.addAll(reelTargets)
+            } else {
+                val single = RewardRoller.roll(crate, context = rollContext)
+                if (single != null) {
+                    repeat(3) { reelTargets.add(single) }
+                    awardTargets.add(single)
+                }
+            }
+            if (reelTargets.size < 3) {
+                finishImmediately(closeInv = false)
+                return
+            }
+            val inv = createInventory(27)
+            val indicator = fillerStack(cfg.indicatorMaterial, "&e▶ Payline ◀")
+            for (slot in indicators) inv.setItem(slot, indicator)
+            for (r in 0 until 3) {
+                for (row in 0 until 3) {
+                    val sample = RewardRoller.roll(crate, context = rollContext) ?: reelTargets[r]
+                    reelState[r][row] = sample
+                    inv.setItem(reelColumns[r][row], rewardStack(sample))
+                }
+            }
+            if (!openInventoryChecked(inv)) return
+            step()
+        }
+
+        private fun step() {
+            if (finished || !player.isOnline) return
+            val inv = inventory ?: return
+            stepCount++
+            val fillers = cfg.fillerBlocks.ifEmpty { listOf("gray_stained_glass_pane") }
+            for (slot in 0 until 27) {
+                if (slot in reelSlotSet || slot in indicators) continue
+                inv.setItem(slot, fillerStack(fillers.random()))
+            }
+
+            var lockedNow = false
+            for (r in 0 until 3) {
+                if (reelStopped[r]) continue
+                val col = reelColumns[r]
+                val state = reelState[r]
+                state[2] = state[1]
+                state[1] = state[0]
+                state[0] = RewardRoller.roll(crate, context = rollContext) ?: reelTargets[r]
+                if (stepCount >= stopSteps[r]) {
+                    state[1] = reelTargets[r]
+                    reelStopped[r] = true
+                    lockedNow = true
+                }
+                for (row in 0 until 3) {
+                    state[row]?.let { inv.setItem(col[row], rewardStack(it)) }
+                }
+            }
+            plugin.effects.playSound(player, player.location, if (lockedNow) cfg.stopSound else cfg.tickSound)
+
+            if (reelStopped.all { it }) {
+                if (!markFinished()) return
+                won.addAll(awardTargets)
+                deliverOnce()
+                scheduleAutoClose(cfg.closeDelayTicks.toLong().coerceAtLeast(20L))
+            } else {
+                player.runTaskLater(plugin, cfg.spinTicks.coerceAtLeast(1).toLong()) { step() }
+            }
+        }
+
+        override fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean) {
+            if (!finished && won.isEmpty() && awardTargets.isNotEmpty()) {
+                won.addAll(awardTargets)
+            }
+            super.finishImmediately(closeInv, deferDelivery)
+        }
+    }
+
+    /** Interactive scratch-card grid (`match`): uncover tiles until [matchCount] copies of the rolled winner match. */
+    private class MatchSession(
+        plugin: XaliCrates,
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        openLoc: Location,
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
+        private val cfg = plugin.config.data.animations.match
+        private val rows = cfg.rows.coerceIn(2, 6)
+        private val matchCount = cfg.matchCount.coerceIn(2, 5)
+        private val tileRewards = HashMap<Int, NamedReward>()
+        private val revealed = HashSet<Int>()
+        private val revealedCounts = HashMap<String, Int>()
+        private var winner: NamedReward? = null
+
+        override fun start() {
+            val picked = RewardRoller.roll(crate, context = rollContext) ?: run {
+                finishImmediately(closeInv = false)
+                return
+            }
+            winner = picked
+            val invSize = rows * 9
+            val deck = ArrayList<NamedReward>(invSize)
+            repeat(matchCount) { deck.add(picked) }
+            val decoys = RewardRoller.rollable(crate)
+                .filter { it.id != picked.id && RewardRoller.isObtainable(crate, it.id, rollContext) }
+                .shuffled()
+            for (decoy in decoys) {
+                repeat(matchCount - 1) {
+                    if (deck.size < invSize) deck.add(decoy)
+                }
+                if (deck.size >= invSize) break
+            }
+            deck.shuffle()
+
+            val activeSlots = if (deck.size >= invSize) {
+                (0 until invSize).toList()
+            } else {
+                val offset = (invSize - deck.size) / 2
+                (offset until offset + deck.size).toList()
+            }
+            val inv = createInventory(invSize)
+            val fillers = cfg.fillerBlocks.ifEmpty { listOf("gray_stained_glass_pane") }
+            for (slot in 0 until invSize) {
+                inv.setItem(slot, fillerStack(fillers[slot % fillers.size]))
+            }
+            activeSlots.forEachIndexed { idx, slot ->
+                tileRewards[slot] = deck[idx]
+                val cover = plugin.items.build(
+                    CrateItem(
+                        material = cfg.coverMaterial,
+                        name = cfg.coverName.replace("%number%", (idx + 1).toString()),
+                        lore = [cfg.coverLore.replace("%needed%", matchCount.toString())],
+                    ),
+                )
+                inv.setItem(slot, GuiGuard.mark(cover))
+            }
+            openInventoryChecked(inv)
+        }
+
+        override fun onClick(slot: Int) {
+            if (finished) return
+            val inv = inventory ?: return
+            val reward = tileRewards[slot] ?: return
+            if (!revealed.add(slot)) return
+            inv.setItem(slot, rewardStack(reward))
+            val count = (revealedCounts[reward.id] ?: 0) + 1
+            revealedCounts[reward.id] = count
+            val target = winner
+            if (target != null && reward.id == target.id && count >= matchCount) {
+                if (!markFinished()) return
+                plugin.effects.playSound(player, player.location, cfg.winSound)
+                won.add(target)
+                deliverOnce()
+                scheduleAutoClose(cfg.closeDelayTicks.toLong().coerceAtLeast(20L))
+            } else {
+                plugin.effects.playSound(player, player.location, cfg.clickSound)
+            }
+        }
+
+        override fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean) {
+            if (!finished && won.isEmpty()) {
+                winner?.let { won.add(it) }
+            }
+            super.finishImmediately(closeInv, deferDelivery)
+        }
+    }
+
+    /** Pick-your-own reward GUI (`choose`), supporting multi-pick crates and pagination for large reward pools. */
+    private class ChooseSession(
+        plugin: XaliCrates,
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        openLoc: Location,
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
+        private val cfg = plugin.config.data.animations.choose
+        private val picksNeeded = crate.opening.rewardCount.coerceIn(1, 54)
+        private val slotMap = HashMap<Int, NamedReward>()
+        private var page = 0
+        private var paginated = false
+
+        override fun start() {
+            val initial = eligibleChoices()
+            if (initial.isEmpty()) {
+                finishImmediately(closeInv = false)
+                return
+            }
+            paginated = initial.size > 54
+            val size = if (paginated) 54 else ((initial.size + 8) / 9).coerceIn(1, 6) * 9
+            val inv = createInventory(size)
+            renderPage(inv)
+            openInventoryChecked(inv)
+        }
+
+        private fun eligibleChoices(): List<NamedReward> {
+            val freshCtx = plugin.openService.rollContextFor(player, crateId)
+            val counts = HashMap<String, Int>()
+            for (r in won) counts[r.id] = (counts[r.id] ?: 0) + 1
+            return RewardRoller.rollable(crate).filter { reward ->
+                if (!RewardRoller.isObtainable(crate, reward.id, freshCtx)) return@filter false
+                val seen = counts[reward.id] ?: 0
+                if (reward.config.maxWins > 0 && (freshCtx.playerWins[reward.id] ?: 0) + seen >= reward.config.maxWins) return@filter false
+                if (reward.config.globalMaxWins > 0 && (freshCtx.globalWins[reward.id] ?: 0) + seen >= reward.config.globalMaxWins) return@filter false
+                seen == 0 || (reward.config.repeat.max > seen && reward.config.repeat.chance > 0.0)
+            }
+        }
+
+        private fun renderPage(inv: Inventory) {
+            inv.clear()
+            slotMap.clear()
+            val choices = eligibleChoices()
+            val perPage = if (paginated) 45 else inv.size
+            val totalPages = ((choices.size + perPage - 1) / perPage).coerceAtLeast(1)
+            page = page.coerceIn(0, totalPages - 1)
+            val slice = choices.drop(page * perPage).take(perPage)
+            val remaining = (picksNeeded - won.size).coerceAtLeast(1)
+            for ([idx, reward] in slice.withIndex()) {
+                slotMap[idx] = reward
+                val stack = rewardStack(reward).clone()
+                if (cfg.hintLore.isNotBlank()) {
+                    stack.editMeta { meta ->
+                        val lore = meta.lore()?.toMutableList() ?: mutableListOf()
+                        lore.add(net.kyori.adventure.text.Component.empty())
+                        lore.add(
+                            cfg.hintLore
+                                .replace("%remaining%", remaining.toString())
+                                .toComponent()
+                                .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE),
+                        )
+                        meta.lore(lore)
+                    }
+                }
+                inv.setItem(idx, GuiGuard.mark(stack))
+            }
+            if (paginated) {
+                val filler = fillerStack(cfg.fillerMaterial)
+                for (s in 45 until 54) inv.setItem(s, filler)
+                if (page > 0) inv.setItem(45, fillerStack("arrow", "&e← Previous Page"))
+                inv.setItem(49, fillerStack("paper", "&fPage ${page + 1}/$totalPages &7($remaining left)"))
+                if (page + 1 < totalPages) inv.setItem(53, fillerStack("arrow", "&eNext Page →"))
+            }
+        }
+
+        override fun onClick(slot: Int) {
+            if (finished) return
+            val inv = inventory ?: return
+            if (paginated && slot == 45 && page > 0) {
+                page--
+                revision++
+                renderPage(inv)
+                return
+            }
+            if (paginated && slot == 53) {
+                val totalPages = ((eligibleChoices().size + 44) / 45).coerceAtLeast(1)
+                if (page + 1 < totalPages) {
+                    page++
+                    revision++
+                    renderPage(inv)
+                }
+                return
+            }
+            val picked = slotMap[slot] ?: return
+            val freshCtx = plugin.openService.rollContextFor(player, crateId)
+            if (!RewardRoller.isObtainable(crate, picked.id, freshCtx)) {
+                revision++
+                renderPage(inv)
+                return
+            }
+            won.add(picked)
+            plugin.effects.playSound(player, player.location, cfg.pickSound)
+            if (won.size >= picksNeeded || eligibleChoices().isEmpty()) {
+                if (!markFinished()) return
+                deliverOnce()
+                scheduleAutoClose(10L)
+            } else {
+                revision++
+                renderPage(inv)
+            }
+        }
+
+        override fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean) {
+            if (!finished) {
+                val missing = (picksNeeded - won.size).coerceAtLeast(0)
+                repeat(missing) {
+                    RewardRoller.roll(crate, won, context = rollContext)?.let { won.add(it) }
+                }
+            }
+            super.finishImmediately(closeInv, deferDelivery)
+        }
+    }
+
+    /**
+     * Post-roll Claim / Reroll confirmation GUI.
+     * Holds the currently rolled rewards in [won] (already including guaranteed/bonus rewards) and delivers or defers
+     * them safely on Claim, close (`claim-on-close`), quit, death, reload, or server shutdown.
+     */
+    private class RerollSession(
+        plugin: XaliCrates,
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        openLoc: Location,
+        rollContext: RollContext,
+        initialRewards: List<NamedReward>,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
+        override val includeGuaranteedOnDeliver: Boolean = false
+        private val reroll = crate.reroll
+        private val maxRerolls = reroll.maxRerolls.coerceIn(1, 50)
+        private var rerollsUsed = 0
+
+        init {
+            won.addAll(initialRewards)
+        }
+
+        override fun start() {
+            val title = plugin.messageConfig.data.crate.rerollTitle(plugin.filler, plugin.displayNameOf(crateId, crate))
+            val inv = createInventory(27, customTitle = title)
+            render(inv)
+            // Defer opening out of any in-flight InventoryCloseEvent (e.g. ESC-skip from a prior animation).
+            player.runTask(plugin) {
+                if (finished) return@runTask
+                openInventoryChecked(inv)
+            }
+        }
+
+        private fun isFree(): Boolean =
+            !reroll.freePermission.isNullOrBlank() && player.hasPermission(reroll.freePermission)
+
+        private fun nextCost(): Double = if (isFree()) 0.0 else reroll.costForAttempt(rerollsUsed)
+
+        private fun render(inv: Inventory) {
+            val filler = fillerStack("gray_stained_glass_pane")
+            for (slot in 0 until 27) inv.setItem(slot, filler)
+
+            val display = won.take(7)
+            val startSlot = 13 - (display.size / 2)
+            display.forEachIndexed { idx, reward ->
+                inv.setItem(startSlot + idx, rewardStack(reward))
+            }
+
+            val claimLore = mutableListOf("&7Click to keep and claim:")
+            for (r in won.take(5)) claimLore.add("&8- &f${r.config.displayItem.name ?: r.id}")
+            if (won.size > 5) claimLore.add("&7...and ${won.size - 5} more")
+            val claimBtn = plugin.items.build(
+                CrateItem(
+                    material = "emerald_block",
+                    name = "&a&lClaim Reward",
+                    lore = claimLore,
+                    glow = true,
+                ),
+            )
+            inv.setItem(SLOT_CLAIM, GuiGuard.mark(claimBtn))
+
+            val remaining = (maxRerolls - rerollsUsed).coerceAtLeast(0)
+            val rerollBtn = if (remaining > 0) {
+                val cost = nextCost()
+                val costLabel = if (cost <= 0.0) {
+                    "&aFree"
+                } else {
+                    plugin.economyHook?.format(cost, reroll.currency) ?: cost.toString()
+                }
+                plugin.items.build(
+                    CrateItem(
+                        material = "ender_eye",
+                        name = "&e&lReroll &7($remaining/$maxRerolls left)",
+                        lore = [
+                            "&7Discard current reward(s) and roll again.",
+                            "&7Cost: &f$costLabel",
+                        ],
+                        glow = true,
+                    ),
+                )
+            } else {
+                plugin.items.build(
+                    CrateItem(
+                        material = "barrier",
+                        name = "&c&lNo Rerolls Left",
+                        lore = ["&7Click &aClaim Reward &7to collect your prize."],
+                    ),
+                )
+            }
+            inv.setItem(SLOT_REROLL, GuiGuard.mark(rerollBtn))
+        }
+
+        override fun onClick(slot: Int) {
+            if (finished) return
+            val inv = inventory ?: return
+            when (slot) {
+                SLOT_CLAIM -> {
+                    if (!markFinished()) return
+                    plugin.effects.playSound(player, player.location, SoundConfig("entity.player.levelup", 0.8f, 1.2f))
+                    deliverOnce(false)
+                    if (player.isOnline && player.openInventory.topInventory == inv) player.closeInventory()
+                    onCleanup()
+                }
+                SLOT_REROLL -> {
+                    if (rerollsUsed >= maxRerolls) {
+                        player send plugin.messageConfig.data.crate.rerollNoneLeft
+                        plugin.effects.playSound(player, player.location, SoundConfig("entity.villager.no", 0.8f, 1.0f))
+                        return
+                    }
+                    val cost = nextCost()
+                    val eco = plugin.economyHook
+                    val chargeWorld = player.world.name
+                    if (!cost.isFinite()) {
+                        plugin.effects.playSound(player, player.location, SoundConfig("entity.villager.no", 0.8f, 1.0f))
+                        return
+                    }
+                    if (cost > 0.0) {
+                        if (eco == null || !eco.has(player, cost, reroll.currency) || !eco.withdraw(player, cost, reroll.currency)) {
+                            player send plugin.messageConfig.data.crate.rerollInsufficientFunds(
+                                plugin.filler,
+                                eco?.format(cost, reroll.currency) ?: cost.toString(),
+                            )
+                            plugin.effects.playSound(player, player.location, SoundConfig("entity.villager.no", 0.8f, 1.0f))
+                            return
+                        }
+                    }
+                    val freshCtx = plugin.openService.rollContextFor(player, crateId)
+                    val next = RewardRoller.rollOpening(crate, freshCtx)
+                    if (next.isEmpty()) {
+                        if (cost > 0.0) runCatching { eco?.deposit(player.uniqueId, chargeWorld, cost, reroll.currency) }
+                        plugin.effects.playSound(player, player.location, SoundConfig("entity.villager.no", 0.8f, 1.0f))
+                        return
+                    }
+                    won.clear()
+                    won.addAll(next)
+                    rerollsUsed++
+                    revision++
+                    render(inv)
+                    plugin.effects.playSound(player, player.location, SoundConfig("entity.experience_orb.pickup", 0.8f, 1.3f))
+                    player send plugin.messageConfig.data.crate.rerollDone(plugin.filler, (maxRerolls - rerollsUsed).coerceAtLeast(0))
+                }
+            }
+        }
+
+        override fun onClose(viewer: Player, deferDelivery: Boolean) {
+            if (finished) {
+                onCleanup()
+                return
+            }
+            if (deferDelivery || viewer.isDead || !viewer.isOnline) {
+                finishImmediately(closeInv = false, deferDelivery = true)
+            } else if (reroll.claimOnClose) {
+                finishImmediately(closeInv = false, deferDelivery = false)
+            } else {
+                val inv = inventory ?: return
+                viewer.runTaskLater(plugin, 1L) {
+                    if (!finished && viewer.isOnline && !viewer.isDead) {
+                        if (viewer.openInventory(inv) == null) finishImmediately(closeInv = false)
+                    } else if (!finished) {
+                        finishImmediately(closeInv = false, deferDelivery = true)
+                    }
+                }
+            }
+        }
+
+        private companion object {
+            const val SLOT_CLAIM = 20
+            const val SLOT_REROLL = 24
         }
     }
 }

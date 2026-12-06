@@ -84,17 +84,24 @@ class EffectPlayer(private val plugin: XaliCrates) {
         player.playSound(location, key, sound.volume.coerceAtLeast(0f), sound.pitch.coerceIn(0f, 2f))
     }
 
-    fun spawnParticle(blockLoc: Location, cfg: ParticleConfig, step: Long) {
+    private val dustOptionsCache = java.util.concurrent.ConcurrentHashMap<String, Particle.DustOptions>()
+
+    fun spawnParticle(blockLoc: Location, cfg: ParticleConfig, step: Long, checkNearby: Boolean = true) {
         val world = blockLoc.world ?: return
         val particle = resolveParticle(cfg.type)?.takeIf(::isSpawnable) ?: return
-        val maxDist = plugin.config.data.particles.viewDistance
         val center = blockLoc.clone().add(0.5 + cfg.offsetX, 0.5 + cfg.offsetY, 0.5 + cfg.offsetZ)
 
-        if (world.getNearbyPlayers(center, maxDist).isEmpty()) return
+        if (checkNearby) {
+            val maxDist = plugin.config.data.particles.viewDistance
+            if (world.getNearbyPlayers(center, maxDist).isEmpty()) return
+        }
 
         val data: Any? = if (particle == Particle.DUST) {
-            val c = cfg.color?.let(ItemFactory::parseColor) ?: Color.RED
-            Particle.DustOptions(c, 1.0f)
+            val colorKey = cfg.color?.trim() ?: ""
+            dustOptionsCache.computeIfAbsent(colorKey) {
+                val c = if (it.isEmpty()) Color.RED else ItemFactory.parseColor(it) ?: Color.RED
+                Particle.DustOptions(c, 1.0f)
+            }
         } else null
 
         val points = computePatternPoints(center, cfg, step)
@@ -141,8 +148,8 @@ class EffectPlayer(private val plugin: XaliCrates) {
                 CrateActionType.ACTIONBAR -> player.sendActionBar(formatted.toComponent())
                 CrateActionType.TITLE -> titleText = formatted
                 CrateActionType.SUBTITLE -> subtitleText = formatted
-                CrateActionType.COMMAND -> plugin.runConsoleCommand(formatted.removePrefix("/"))
-                CrateActionType.PLAYER_COMMAND -> player.runTask(plugin) { player.performCommand(formatted.removePrefix("/")) }
+                CrateActionType.COMMAND -> plugin.runConsoleCommand(formatted.filter { !it.isISOControl() }.removePrefix("/"))
+                CrateActionType.PLAYER_COMMAND -> player.runTask(plugin) { player.performCommand(formatted.filter { !it.isISOControl() }.removePrefix("/")) }
             }
         }
         if (titleText != null || subtitleText != null) {
@@ -228,22 +235,27 @@ class EffectPlayer(private val plugin: XaliCrates) {
         /** Whether [particle] can be spawned with what a crate file can say: no value, or dust's color. */
         fun isSpawnable(particle: Particle): Boolean = particle == Particle.DUST || particle.dataType == Void::class.java
 
+        private val LEGACY_PARTICLES = mapOf(
+            "villager_happy" to "happy_villager",
+            "villager_angry" to "angry_villager",
+            "smoke_normal" to "smoke",
+            "crit_magic" to "enchanted_hit",
+            "explosion_huge" to "explosion_emitter",
+            "spell_witch" to "witch",
+            "spell_instant" to "instant_effect",
+            "fireworks_spark" to "firework",
+            "redstone" to "dust",
+            "suspended_depth" to "underwater",
+        )
+        private val PARTICLE_CACHE = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Particle>>()
+
         fun resolveParticle(raw: String): Particle? {
             val normalized = raw.trim().lowercase().removePrefix("minecraft:")
-            val legacyMap = mapOf(
-                "villager_happy" to "happy_villager",
-                "villager_angry" to "angry_villager",
-                "smoke_normal" to "smoke",
-                "crit_magic" to "enchanted_hit",
-                "explosion_huge" to "explosion_emitter",
-                "spell_witch" to "witch",
-                "spell_instant" to "instant_effect",
-                "fireworks_spark" to "firework",
-                "redstone" to "dust",
-                "suspended_depth" to "underwater",
-            )
-            val key = NamespacedKey.fromString(legacyMap[normalized] ?: normalized) ?: return null
-            return RegistryAccess.registryAccess().getRegistry(RegistryKey.PARTICLE_TYPE).get(key)
+            return PARTICLE_CACHE.computeIfAbsent(normalized) { keyName ->
+                val key = NamespacedKey.fromString(LEGACY_PARTICLES[keyName] ?: keyName)
+                val resolved = key?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.PARTICLE_TYPE).get(it) }
+                java.util.Optional.ofNullable(resolved)
+            }.orElse(null)
         }
     }
 }

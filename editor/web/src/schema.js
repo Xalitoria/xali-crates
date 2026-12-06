@@ -9,7 +9,7 @@ export async function loadSchema(url = './schema.json') {
 }
 
 export function typeDef(schema, name) {
-  return schema?.types?.[name] ?? null
+  return schema?.types && Object.hasOwn(schema.types, name) ? schema.types[name] : null
 }
 
 /** Builds a clean default JS object for a schema type (for "+ Add" buttons and new crates/animations). */
@@ -66,6 +66,7 @@ export function starterCrate() {
         lore: ['&7Use on a &dStarter Crate&7.'],
         glow: true,
       },
+      'accepted-keys': [],
       'left-click-preview': true,
       commands: {
         'left-click': [],
@@ -81,6 +82,17 @@ export function starterCrate() {
       'auto-close': true,
       'required-slots': -1,
       'full-inventory': null,
+      'reward-count': 1,
+      'bonus-chances': [],
+      'bonus-mode': 'INDEPENDENT',
+    },
+    reroll: {
+      enabled: false,
+      'max-rerolls': 1,
+      cost: 0,
+      currency: '',
+      'cost-scale': 1,
+      'cost-step': 0,
     },
     cooldown: { duration: '0s', 'per-location': false, 'bypass-permission': 'xalicrates.admin' },
     cost: { amount: 0, currency: '', 'key-or-economy': false },
@@ -117,7 +129,7 @@ export function starterCrate() {
       },
     },
     'lucky-chest': null,
-    menus: { preview: null, 'multi-crate': null },
+    menus: { preview: null, 'multi-crate': null, 'hide-unobtainable': false },
     'multi-crate': { enabled: false, crates: [] },
     rewards: {
       diamonds: {
@@ -125,6 +137,9 @@ export function starterCrate() {
         rarity: 'default',
         guaranteed: false,
         'fallback-only': false,
+        'bonus-eligible': true,
+        'max-wins': 0,
+        'global-max-wins': 0,
         'display-item': { material: 'diamond', amount: 4, name: '&b4x Diamonds', lore: ['&7Chance: &f%chance%%'] },
         'give-item': { enabled: true, 'keep-name': false, 'keep-lore': false },
         items: [],
@@ -141,6 +156,9 @@ export function starterCrate() {
         rarity: 'rare',
         guaranteed: false,
         'fallback-only': false,
+        'bonus-eligible': true,
+        'max-wins': 0,
+        'global-max-wins': 0,
         'display-item': { material: 'emerald_block', amount: 2, name: '&a&lEmerald Jackpot', lore: ['&bRare Reward', '&7Chance: &f%chance%%'], glow: true },
         'give-item': { enabled: true, 'keep-name': true, 'keep-lore': false },
         items: [],

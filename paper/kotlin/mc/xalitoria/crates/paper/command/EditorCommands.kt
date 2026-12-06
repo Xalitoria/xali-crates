@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper.command
 
+import com.xalitoria.util.bukkit.runOwned
 import com.xalitoria.util.message.verbatim
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.xalitoria.util.message.fail
@@ -80,8 +81,12 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun stopWebSessions(sender: CommandSender, shared: Boolean) {
         val owner = if (sender is Player && !sender.hasPermission(Permissions.ADMIN)) sender.name else null
-        val stopped = plugin.stopWebSessions(owner, shared)
-        sender send if (stopped == 0) msg.editor.webStoppedNone else msg.editor.webStopped(plugin.filler, stopped)
+        plugin.server.asyncScheduler.runNow(plugin) {
+            val stopped = plugin.stopWebSessions(owner, shared)
+            sender.runOwned(plugin) {
+                sender send if (stopped == 0) msg.editor.webStoppedNone else msg.editor.webStopped(plugin.filler, stopped)
+            }
+        }
     }
 
     private fun listPendingEdits(sender: CommandSender) {
@@ -94,9 +99,9 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         for (edit in edits) {
             val target = "${edit.kind.name.lowercase()}/${edit.name}"
             val warnNote = if (edit.problems.isEmpty()) "&a0 issues" else "&e${edit.problems.size} warning(s)"
-            val privNote = if (edit.privileged.isEmpty()) "" else " &c[${edit.privileged.size} console cmd(s)]"
-            val ipNote = edit.clientIp?.let { " &8($it)" } ?: ""
-            val comp = "&d#${edit.id} &f$target &7from &f${edit.from}$ipNote &8(${edit.reason}, $warnNote&8)$privNote ".toComponent()
+            val privNote = if (edit.privilegedTotal == 0) "" else " &c[${edit.privilegedTotal} privileged cmd(s)]"
+            val ipNote = edit.clientIp?.let { " &8(${it.verbatim()})" } ?: ""
+            val comp = "&d#${edit.id} &f${target.verbatim()} &7from &f${edit.from.verbatim()}$ipNote &8(${edit.reason.verbatim()}, $warnNote&8)$privNote ".toComponent()
                 .append(
                     "&b[Inspect]".toComponent()
                         .clickEvent(ClickEvent.runCommand("/$label edits inspect ${edit.id}"))
@@ -126,17 +131,18 @@ internal class EditorCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         val target = "${edit.kind.name.lowercase()}/${edit.name}"
         sender send "{#a0a>}&lXALI{#fff<}&f&lCRATES &7> &dPending Edit #${edit.id} &7(${target.verbatim()})"
         sender send "&7From: &f${edit.from.verbatim()} &8| &7IP: &f${(edit.clientIp ?: "unknown").verbatim()} &8| &7Reason: &e${edit.reason.verbatim()}"
-        if (edit.privileged.isEmpty()) {
-            sender send "&aNo console commands in this edit."
+        if (edit.privilegedTotal == 0) {
+            sender send "&aNo privileged commands or raw item blobs in this edit."
         } else {
-            sender send "&cPrivileged console commands (${edit.privileged.size}):"
+            val suffix = if (edit.privilegedTotal > edit.privileged.size) " (showing first ${edit.privileged.size})" else ""
+            sender send "&cPrivileged commands / item blobs (${edit.privilegedTotal})$suffix:"
             for (cmd in edit.privileged) {
                 sender send "  &c- &f${cmd.verbatim()}"
             }
         }
         if (edit.problems.isNotEmpty()) {
             sender send "&eWarnings (${edit.problems.size}):"
-            for (p in edit.problems.take(10)) sender send "  &e- &7${p.toString().verbatim()}"
+            for (p in edit.problems.take(10)) sender send "  &e- &7${p.verbatim()}"
         }
     }
 

@@ -27,6 +27,7 @@ data class MessageConfig(
     @YamlComment("Localized time units for cooldowns and durations.")
     val words: TimeWords = TimeWords(),
 ) {
+    /** General command, help, reload, and error templates. */
     @Serializable
     data class Commands(
         @SerialName("no-permission")
@@ -96,7 +97,7 @@ data class MessageConfig(
         @YamlComment("Placeholders: {label}")
         @SerialName("migrate-help")
         private val migrateHelp: String = """
-            &d/{label} &rmigrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data] &7- migrate from SpecializedCrates
+            &d/{label} &rmigrate specializedcrates|crazycrates|excellentcrates [path] [--dry-run] [--overwrite] [--skip-data] &7- migrate from another crates plugin
         """.trimIndent(),
         @YamlComment("Placeholders: {crates}, {animations}")
         private val reload: String = "Configuration reloaded: {crates|number} {crates|plural:crate,crates}, {animations|number} {animations|plural:animation,animations}.",
@@ -146,6 +147,7 @@ data class MessageConfig(
             ).joinToString("\n") { filler.fill(it, "label" to label) }
     }
 
+    /** Crate opening, cooldown, confirmation, full-inventory, and win announcement templates. */
     @Serializable
     data class CrateMessages(
         val disabled: String = "&cThis crate is currently disabled.",
@@ -198,6 +200,25 @@ data class MessageConfig(
         @YamlComment("Placeholders: {count}, {crate}")
         @SerialName("batch-opened")
         private val batchOpened: String = "$PREFIX&aOpened &f{count|number}x &r{crate}&a.",
+        @YamlComment("Placeholders: {count}")
+        @SerialName("pending-delivered")
+        private val pendingDelivered: String = "$PREFIX&aDelivered &f{count|number} &apending crate {count|plural:reward,rewards}.",
+        @SerialName("cannot-break-crate")
+        val cannotBreakCrate: String = "$PREFIX&eThis block is a placed crate. Sneak-break or run &f/xcrates remove &eto remove it.",
+        @YamlComment("Placeholders: {crate}")
+        @SerialName("all-rewards-won")
+        private val allRewardsWon: String = "&cYou have already won every available reward in {crate}&c.",
+        @YamlComment("Placeholders: {crate}")
+        @SerialName("reroll-title")
+        private val rerollTitle: String = "&8&l> &d{crate} &7(Claim / Reroll)",
+        @YamlComment("Placeholders: {cost}")
+        @SerialName("reroll-insufficient-funds")
+        private val rerollInsufficientFunds: String = "&cYou need {cost} to reroll this reward.",
+        @YamlComment("Placeholders: {remaining}")
+        @SerialName("reroll-done")
+        private val rerollDone: String = "$PREFIX&eRerolled! &7({remaining|number} {remaining|plural:reroll,rerolls} left)",
+        @SerialName("reroll-none-left")
+        val rerollNoneLeft: String = "&cYou have no rerolls left for this opening.",
     ) {
         fun inventoryFull(filler: SafeFiller, slots: Int): String =
             filler.fill(inventoryFull, "slots" to slots)
@@ -223,8 +244,19 @@ data class MessageConfig(
             filler.fillExcept(removedSuccess, setOf("crate"), "crate" to crate)
         fun batchOpened(filler: SafeFiller, count: Int, crate: String): String =
             filler.fillExcept(batchOpened, setOf("crate"), "count" to count, "crate" to crate)
+        fun pendingDelivered(filler: SafeFiller, count: Int): String =
+            filler.fill(pendingDelivered, "count" to count)
+        fun allRewardsWon(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(allRewardsWon, setOf("crate"), "crate" to crate)
+        fun rerollTitle(filler: SafeFiller, crate: String): String =
+            filler.fillExcept(rerollTitle, setOf("crate"), "crate" to crate)
+        fun rerollInsufficientFunds(filler: SafeFiller, cost: String): String =
+            filler.fillExcept(rerollInsufficientFunds, setOf("cost"), "cost" to cost)
+        fun rerollDone(filler: SafeFiller, remaining: Int): String =
+            filler.fill(rerollDone, "remaining" to remaining)
     }
 
+    /** Physical and virtual key balance, send, deposit, and validation templates. */
     @Serializable
     data class KeyMessages(
         @YamlComment("Placeholders: {player}")
@@ -309,6 +341,7 @@ data class MessageConfig(
             filler.fillExcept(noneToClaimCrate, setOf("crate"), "crate" to crate)
     }
 
+    /** Lucky-chest spawn and toggle message templates. */
     @Serializable
     data class LuckyMessages(
         val toggle: State = State("Lucky chest spawns are on.", "Lucky chest spawns are off."),
@@ -319,6 +352,7 @@ data class MessageConfig(
             filler.fillExcept(spawned, setOf("crate"), "crate" to crate)
     }
 
+    /** Administrator crate, key, placement, and menu management templates. */
     @Serializable
     data class AdminMessages(
         @YamlComment("Placeholders: {player}, {amount}, {crate}, {kind}")
@@ -522,6 +556,7 @@ data class MessageConfig(
             filler.fillExcept(if (isCrate) nothingToTakeAllCrates else nothingToTakeAllKeys, setOf("crate"), "crate" to crate, "kind" to kind)
     }
 
+    /** Web editor link, share, and pending-edit review templates. */
     @Serializable
     data class EditorMessages(
         @YamlComment("Placeholders: {url}")
@@ -613,6 +648,7 @@ data class MessageConfig(
             filler.fill(ingameSaved, "crate" to crate)
     }
 
+    /** In-game admin tool, validation, and inspection templates. */
     @Serializable
     data class ToolMessages(
         @YamlComment("Placeholders: {crate}, {label}")
@@ -695,6 +731,23 @@ data class MessageConfig(
         @YamlComment("Placeholders: {state}")
         @SerialName("not-revocable")
         private val notRevocable: String = "That key is {state} already.",
+        @YamlComment("Placeholders: {count}, {player}")
+        @SerialName("wins-reset-player")
+        private val winsResetPlayer: String = "$PREFIX&aCleared &f{count|number} &areward win {count|plural:counter,counters} for &f{player}&a.",
+        @YamlComment("Placeholders: {count}")
+        @SerialName("wins-reset-all")
+        private val winsResetAll: String = "$PREFIX&aCleared &f{count|number} &areward win {count|plural:counter,counters} across all players.",
+        @YamlComment("Placeholders: {target}, {period}, {page}, {pages}")
+        @SerialName("top-header")
+        private val topHeader: String = "$PREFIX&dTop Openers &7({target} | {period}, page {page}/{pages})",
+        @YamlComment("Placeholders: {rank}, {player}, {opens}")
+        @SerialName("top-entry")
+        private val topEntry: String = "&d#{rank|number} &f{player} &7- &f{opens|number} {opens|plural:open,opens}",
+        @SerialName("top-empty")
+        val topEmpty: String = "&7No crate openings recorded for that period yet.",
+        @YamlComment("Placeholders: {period}")
+        @SerialName("unknown-period")
+        private val unknownPeriod: String = "Unknown period '{period}'. Use day, week, month, year, rolling_day, rolling_week, rolling_month, rolling_year, or all.",
     ) {
         fun created(filler: SafeFiller, crate: String, label: String): String = filler.fill(created, "crate" to crate, "label" to label)
         fun confirmDelete(filler: SafeFiller, crate: String, placed: Int, label: String): String =
@@ -727,13 +780,24 @@ data class MessageConfig(
             filler.fill(keyEntry, "serial" to serial, "crate" to crate, "state" to state, "time" to time)
         fun revoked(filler: SafeFiller, serial: String, player: String): String = filler.fill(revoked, "serial" to serial, "player" to player)
         fun notRevocable(filler: SafeFiller, state: String): String = filler.fill(notRevocable, "state" to state)
+        fun winsResetPlayer(filler: SafeFiller, count: Int, player: String): String = filler.fill(winsResetPlayer, "count" to count, "player" to player)
+        fun winsResetAll(filler: SafeFiller, count: Int): String = filler.fill(winsResetAll, "count" to count)
+        fun topHeader(filler: SafeFiller, target: String, period: String, page: Int, pages: Int): String =
+            filler.fillExcept(topHeader, setOf("target"), "target" to target, "period" to period, "page" to page, "pages" to pages)
+        fun topEntry(filler: SafeFiller, rank: Int, player: String, opens: Long): String =
+            filler.fill(topEntry, "rank" to rank, "player" to player, "opens" to opens)
+        fun unknownPeriod(filler: SafeFiller, period: String): String = filler.fill(unknownPeriod, "period" to period)
     }
 
+    /** Third-party crate migration feedback templates. */
     @Serializable
     data class MigrateMessages(
         @YamlComment("Placeholders: {path}")
         @SerialName("started")
         private val started: String = "$PREFIX&eMigrating from SpecializedCrates at &f{path}&e...",
+        @YamlComment("Placeholders: {source}, {path}")
+        @SerialName("started-from")
+        private val startedFrom: String = "$PREFIX&eMigrating from &f{source}&e at &f{path}&e...",
         @YamlComment("Placeholders: {mode}, {crates}, {animations}, {menus}, {placed}, {players}")
         @SerialName("finished")
         private val finished: String = "$PREFIX&aMigration complete ({mode}): &f{crates|number}&a crates, &f{animations|number}&a animations, &f{menus|number}&a menus, &f{placed|number}&a placed crates, &f{players|number}&a player records.",
@@ -752,6 +816,8 @@ data class MessageConfig(
     ) {
         fun started(filler: SafeFiller, path: String): String =
             filler.fill(started, "path" to path)
+        fun startedFrom(filler: SafeFiller, source: String, path: String): String =
+            filler.fill(startedFrom, "source" to source, "path" to path)
         fun finished(filler: SafeFiller, mode: String, crates: Int, anims: Int, menus: Int, placed: Int, players: Int): String =
             filler.fill(finished, "mode" to mode, "crates" to crates, "animations" to anims, "menus" to menus, "placed" to placed, "players" to players)
         fun warningCount(filler: SafeFiller, count: Int): String =

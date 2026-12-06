@@ -66,6 +66,19 @@ enum class HologramAnimationType {
     MULTI_LINE_CHANGE,
 }
 
+/** How a crate's `opening.bonus-chances` list is rolled into extra bonus rewards. */
+@Serializable
+enum class BonusChanceMode {
+    /** One 0..100 roll; every configured bonus chance above the roll grants a bonus reward. */
+    OVERALL,
+
+    /** Chances are rolled in order, stopping at the first miss. */
+    CHAINED,
+
+    /** Every chance in the list is rolled independently. */
+    INDEPENDENT,
+}
+
 /** Whether a lucky chest block list acts as a whitelist or a blacklist. */
 enum class BlockFilterMode {
     WHITELIST,
@@ -206,6 +219,7 @@ data class CrateDisplayConfig(
      * `0` (the default) or less turns it off.
      */
     @SerialName("hide-radius")
+    @WithinRange(min = 0.0)
     val hideRadius: Double = 0.0,
 )
 
@@ -216,6 +230,12 @@ data class KeyConfig(
     val required: Boolean = true,
     /** Physical key item definition. */
     val item: CrateItem = CrateItem(material = "tripwire_hook", name = "&eCrate Key", glow = true),
+    /**
+     * Additional crate ids whose physical or virtual keys may also open this crate (e.g. a shared `master` key).
+     * The crate's own key is checked first, then each id listed here in order.
+     */
+    @SerialName("accepted-keys")
+    val acceptedKeys: List<String> = [],
     /** Allows left-clicking in air or on a block while holding this key to open the reward preview menu. */
     @SerialName("left-click-preview")
     val leftClickPreview: Boolean = true,
@@ -265,7 +285,7 @@ data class CooldownConfig(
 /** Opening animation, skip, and inventory space behavior for a crate. */
 @Serializable
 data class OpeningConfig(
-    /** Animation id: built-in (`instant`, `open-chest`, `roulette`, `csgo`, `menu`, `enclose`, `discover`, `discover-eula`) or a custom animation file from `animations/`. */
+    /** Animation id: built-in (`instant`, `open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`) or a custom animation file from `animations/`. */
     val animation: String = "csgo",
     /** Inventory title used by inventory animations (supports `%crate%` and color codes). */
     @SerialName("inventory-title")
@@ -283,7 +303,62 @@ data class OpeningConfig(
     /** How full inventories are handled (`DENY`, `DROP`, or `REDEEM` via XaliRedeem). Null inherits `config.yml`. */
     @SerialName("full-inventory")
     val fullInventory: FullInventoryPolicy? = null,
+    /** Base number of rolled rewards granted per crate open (in addition to `guaranteed` rewards). */
+    @SerialName("reward-count")
+    @Within(1, 54)
+    val rewardCount: Int = 1,
+    /** Optional percentage chances (`0.0` to `100.0`) for extra bonus rewards per open. */
+    @SerialName("bonus-chances")
+    @WithinRange(0.0, 100.0)
+    val bonusChances: List<Double> = [],
+    /** How `bonus-chances` are evaluated (`INDEPENDENT`, `CHAINED`, or `OVERALL`). */
+    @SerialName("bonus-mode")
+    val bonusMode: BonusChanceMode = BonusChanceMode.INDEPENDENT,
 )
+
+/** Post-roll reroll settings allowing players to pay to re-roll their won reward(s) before claiming. */
+@Serializable
+data class RerollConfig(
+    /** Whether players are shown a Claim / Reroll confirmation GUI after rolling this crate. */
+    val enabled: Boolean = false,
+    /** Maximum number of rerolls allowed per single opening (`1`–`50`). */
+    @SerialName("max-rerolls")
+    @Within(1, 50)
+    val maxRerolls: Int = 1,
+    /** Base economy cost for the first reroll (`0` makes rerolls free). Requires Vault / VaultUnlocked when > 0. */
+    @WithinRange(0.0, 1_000_000_000_000.0)
+    val cost: Double = 0.0,
+    /** Optional VaultUnlocked currency name; blank uses the default currency. */
+    val currency: String = "",
+    /** Multiplier applied to `cost` for each subsequent reroll (`cost * cost-scale^attempt`; `1.0` = flat). */
+    @SerialName("cost-scale")
+    @WithinRange(0.0, 100.0)
+    val costScale: Double = 1.0,
+    /** Flat amount added per subsequent reroll (`cost * cost-scale^attempt + cost-step * attempt`). */
+    @SerialName("cost-step")
+    @WithinRange(0.0, 1_000_000_000_000.0)
+    val costStep: Double = 0.0,
+    /** Optional permission node that makes rerolls free (still bounded by `max-rerolls`). */
+    @SerialName("free-permission")
+    val freePermission: String? = null,
+    /** Optional permission node required to use rerolls (blank/null allows anyone). */
+    val permission: String? = null,
+    /** Whether closing the Claim / Reroll GUI claims the currently shown reward(s) instead of reopening. */
+    @SerialName("claim-on-close")
+    val claimOnClose: Boolean = true,
+) {
+    /** Computes the economy cost for zero-based reroll [attempt] (`0` = first reroll, `1` = second, ...). */
+    fun costForAttempt(attempt: Int): Double {
+        if (!cost.isFinite() || cost < 0.0) return 0.0
+        val n = attempt.coerceAtLeast(0)
+        val scaled = if (costScale == 1.0 || n == 0) cost else cost * Math.pow(costScale, n.toDouble())
+        val stepped = if (costStep.isFinite() && costStep > 0.0) costStep * n else 0.0
+        val total = scaled + stepped
+        if (total.isNaN()) return Double.MAX_VALUE
+        if (!total.isFinite()) return if (total > 0.0) Double.MAX_VALUE else 0.0
+        return if (total > 0.0) total else 0.0
+    }
+}
 
 /** Native Paper TextDisplay hologram settings above a placed crate. */
 @Serializable
@@ -470,6 +545,9 @@ data class CrateMenusConfig(
     /** XaliMenu menu name opened when this crate is a multi-crate (defaults to `menus.multi` from `config.yml`). */
     @SerialName("multi-crate")
     val multiCrate: String? = null,
+    /** When true, `/xcrates preview` hides rewards the viewing player can no longer win (e.g. reached `max-wins` or `global-max-wins`). */
+    @SerialName("hide-unobtainable")
+    val hideUnobtainable: Boolean = false,
 )
 
 /** Turns a crate into a multi-crate hub that opens a XaliMenu selection menu listing child crates. */
@@ -568,6 +646,17 @@ data class RewardConfig(
     val repeat: RepeatConfig = RepeatConfig(),
     /** Optional XaliRedeem routing (works when XaliRedeem is installed). */
     val redeem: RewardRedeemConfig = RewardRedeemConfig(),
+    /** Maximum times one player can win this reward (`0` = unlimited). */
+    @SerialName("max-wins")
+    @Within(0, 1_000_000)
+    val maxWins: Int = 0,
+    /** Maximum times this reward can be won across the entire server (`0` = unlimited). */
+    @SerialName("global-max-wins")
+    @Within(0, 1_000_000)
+    val globalMaxWins: Int = 0,
+    /** Whether this reward may be chosen on extra bonus rolls (`opening.bonus-chances`). */
+    @SerialName("bonus-eligible")
+    val bonusEligible: Boolean = true,
 )
 
 /**
@@ -598,6 +687,8 @@ data class CrateConfig(
     val cooldown: CooldownConfig = CooldownConfig(),
     /** Animation selection, skipping, and inventory space behavior. */
     val opening: OpeningConfig = OpeningConfig(),
+    /** Optional post-roll Claim / Reroll GUI with flat or scaling economy costs. */
+    val reroll: RerollConfig = RerollConfig(),
     /** Hologram lines, animation, and temporary reward display. */
     val hologram: HologramConfig = HologramConfig(),
     /** Ambient particles displayed around placed crates. */

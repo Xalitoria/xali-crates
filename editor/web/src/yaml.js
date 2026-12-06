@@ -1,9 +1,15 @@
 // Clean, dependency-free YAML serializer & parser covering the subset used by XaliCrates configs
 // (nested mappings, lists of scalars/objects, inline [] / {}, quoted strings, numbers, booleans, nulls, comments).
 
-const NEEDS_QUOTE = /(?:^[\s&*!|>'"%@`?,-]|[\s:#]$|[:#]\s|\n|\r|\t|^$)/
+const NEEDS_QUOTE = /(?:^[\s&*!|>'"%@`?,\-#{\[\]}]|[\s:#]$|[:#]\s|\n|\r|\t|^$)/
 const YAML_BOOL_OR_NULL = /^(?:true|false|yes|no|on|off|null|~)$/i
 const YAML_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function safeSet(obj, key, value) {
+  if (FORBIDDEN_KEYS.has(key)) throw new Error(`Forbidden YAML key: ${key}`)
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true })
+}
 
 export function formatScalar(value) {
   if (value === null || value === undefined) return 'null'
@@ -102,9 +108,10 @@ function stripComment(line) {
 
 function parseScalar(raw) {
   const s = raw.trim()
-  if (s === '' || s === 'null' || s === '~') return null
-  if (s === 'true') return true
-  if (s === 'false') return false
+  const lower = s.toLowerCase()
+  if (s === '' || lower === 'null' || s === '~') return null
+  if (lower === 'true' || lower === 'yes' || lower === 'on') return true
+  if (lower === 'false' || lower === 'no' || lower === 'off') return false
   if (s === '[]') return []
   if (s === '{}') return {}
   if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
@@ -126,7 +133,7 @@ function parseScalar(raw) {
       const idx = findColon(part)
       if (idx < 0) throw new Error(`Invalid flow mapping entry: ${part}`)
       const k = parseKey(part.slice(0, idx))
-      obj[k] = parseScalar(part.slice(idx + 1))
+      safeSet(obj, k, parseScalar(part.slice(idx + 1)))
     }
     return obj
   }
@@ -211,11 +218,28 @@ export function parseYaml(text) {
     return parseMap(lines[pos].indent)
   }
 
+  function isBlockScalarHeader(val) {
+    return /^[|>][+-]?\d*$/.test(val)
+  }
+
+  function readBlockScalar(parentIndent, header) {
+    const folded = header.startsWith('>')
+    const parts = []
+    while (pos < lines.length && lines[pos].indent > parentIndent) {
+      parts.push(lines[pos].text)
+      pos++
+    }
+    return parts.join(folded ? ' ' : '\n')
+  }
+
   function parseList(listIndent) {
     const arr = []
     while (pos < lines.length && lines[pos].indent === listIndent && (lines[pos].text === '-' || lines[pos].text.startsWith('- '))) {
       const entry = lines[pos]
-      const rest = entry.text.slice(1).trim()
+      const afterDash = entry.text.slice(1)
+      const rest = afterDash.trim()
+      // Exact column where the first key of `- key: value` starts (normally listIndent + 2).
+      const keyIndent = listIndent + 1 + (afterDash.length - afterDash.trimStart().length)
       pos++
       if (!rest) {
         arr.push(pos < lines.length && lines[pos].indent > listIndent ? parseBlock(lines[pos].indent) : null)
@@ -226,24 +250,43 @@ export function parseYaml(text) {
           const obj = {}
           const k = parseKey(rest.slice(0, colon))
           const valPart = rest.slice(colon + 1).trim()
-          const itemIndent = listIndent + 2
-          if (valPart === '' || valPart === '|' || valPart === '>') {
-            obj[k] = pos < lines.length && lines[pos].indent > itemIndent ? parseBlock(lines[pos].indent) : (valPart ? '' : null)
+          if (valPart === '') {
+            // Only lines strictly more indented than `keyIndent` (or nested list items at `keyIndent`) belong to `k`;
+            // sibling keys at `keyIndent` stay on `obj`.
+            const next = lines[pos]
+            if (next && next.indent > keyIndent) {
+              safeSet(obj, k, parseBlock(next.indent))
+            } else if (next && next.indent === keyIndent && (next.text === '-' || next.text.startsWith('- '))) {
+              safeSet(obj, k, parseList(keyIndent))
+            } else {
+              safeSet(obj, k, null)
+            }
+          } else if (isBlockScalarHeader(valPart)) {
+            safeSet(obj, k, readBlockScalar(keyIndent, valPart))
           } else {
-            obj[k] = parseScalar(valPart)
+            safeSet(obj, k, parseScalar(valPart))
           }
-          while (pos < lines.length && lines[pos].indent >= itemIndent) {
-            if (lines[pos].indent > itemIndent) break
+          const subIndent = pos < lines.length && lines[pos].indent > listIndent ? lines[pos].indent : keyIndent
+          while (pos < lines.length && lines[pos].indent === subIndent) {
             const sub = lines[pos]
+            if (sub.text === '-' || sub.text.startsWith('- ')) break
             const c = findColon(sub.text)
             if (c < 0) throw new Error(`Line ${sub.lineNo}: expected 'key: value', got '${sub.text}'`)
             const sk = parseKey(sub.text.slice(0, c))
             const sv = sub.text.slice(c + 1).trim()
             pos++
             if (sv === '') {
-              obj[sk] = pos < lines.length && lines[pos].indent > itemIndent ? parseBlock(lines[pos].indent) : null
+              if (pos < lines.length && lines[pos].indent > subIndent) {
+                safeSet(obj, sk, parseBlock(lines[pos].indent))
+              } else if (pos < lines.length && lines[pos].indent === subIndent && (lines[pos].text === '-' || lines[pos].text.startsWith('- '))) {
+                safeSet(obj, sk, parseList(subIndent))
+              } else {
+                safeSet(obj, sk, null)
+              }
+            } else if (isBlockScalarHeader(sv)) {
+              safeSet(obj, sk, readBlockScalar(subIndent, sv))
             } else {
-              obj[sk] = parseScalar(sv)
+              safeSet(obj, sk, parseScalar(sv))
             }
           }
           arr.push(obj)
@@ -267,14 +310,16 @@ export function parseYaml(text) {
       pos++
       if (valPart === '') {
         if (pos < lines.length && lines[pos].indent > mapIndent) {
-          obj[key] = parseBlock(lines[pos].indent)
+          safeSet(obj, key, parseBlock(lines[pos].indent))
         } else if (pos < lines.length && lines[pos].indent === mapIndent && (lines[pos].text === '-' || lines[pos].text.startsWith('- '))) {
-          obj[key] = parseList(mapIndent)
+          safeSet(obj, key, parseList(mapIndent))
         } else {
-          obj[key] = null
+          safeSet(obj, key, null)
         }
+      } else if (isBlockScalarHeader(valPart)) {
+        safeSet(obj, key, readBlockScalar(mapIndent, valPart))
       } else {
-        obj[key] = parseScalar(valPart)
+        safeSet(obj, key, parseScalar(valPart))
       }
     }
     return obj

@@ -1,14 +1,12 @@
 package mc.xalitoria.crates.paper.gui
 
+import io.papermc.paper.datacomponent.DataComponentTypes
 import org.bukkit.NamespacedKey
-import org.bukkit.block.Container
 import org.bukkit.entity.Player
 import org.bukkit.event.inventory.ClickType
 import org.bukkit.event.inventory.InventoryAction
 import org.bukkit.event.inventory.InventoryClickEvent
 import org.bukkit.inventory.ItemStack
-import org.bukkit.inventory.meta.BlockStateMeta
-import org.bukkit.inventory.meta.BundleMeta
 import org.bukkit.persistence.PersistentDataType
 
 /**
@@ -100,16 +98,16 @@ object GuiGuard {
      * holding one nested inside (up to [MAX_CONTAINER_DEPTH] levels).
      */
     fun isGuiItem(stack: ItemStack?, depth: Int = 0): Boolean {
-        if (stack == null || stack.isEmpty || !stack.hasItemMeta()) return false
-        val meta = stack.itemMeta ?: return false
-        if (meta.persistentDataContainer.has(GUI_ITEM_MARK, PersistentDataType.BYTE)) return true
+        if (stack == null || stack.isEmpty) return false
+        if (stack.persistentDataContainer.has(GUI_ITEM_MARK, PersistentDataType.BYTE)) return true
         if (depth >= MAX_CONTAINER_DEPTH) return false
-        if (meta is BundleMeta) {
-            if (meta.items.any { isGuiItem(it, depth + 1) }) return true
+        if (stack.hasData(DataComponentTypes.BUNDLE_CONTENTS)) {
+            val bundle = stack.getData(DataComponentTypes.BUNDLE_CONTENTS)
+            if (bundle != null && bundle.contents().any { isGuiItem(it, depth + 1) }) return true
         }
-        if (meta is BlockStateMeta && meta.hasBlockState()) {
-            val state = runCatching { meta.blockState }.getOrNull()
-            if (state is Container && state.inventory.contents.any { isGuiItem(it, depth + 1) }) return true
+        if (stack.hasData(DataComponentTypes.CONTAINER)) {
+            val container = stack.getData(DataComponentTypes.CONTAINER)
+            if (container != null && container.contents().any { isGuiItem(it, depth + 1) }) return true
         }
         return false
     }

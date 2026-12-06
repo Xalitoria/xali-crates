@@ -35,8 +35,8 @@ export function measure(hex, code, overrides = []) {
   let right = bits - 1
   const override = overrides.find((o) => code >= o.from && code <= o.to)
   if (override) {
-    left = override.left
-    right = override.right
+    left = Math.max(0, Math.min(bits - 1, Number(override.left) || 0))
+    right = Math.max(left, Math.min(bits - 1, Number(override.right) || left))
   } else {
     let first = -1
     let last = -1
@@ -57,11 +57,12 @@ export function measure(hex, code, overrides = []) {
 /** The RGBA pixels of the columns [left] to [right] of the glyph, 16 rows, white where the bit is set. */
 export function pixels(hex, left, right) {
   const digits = hex.length / 16
-  const width = right - left + 1
+  const safeLeft = Math.max(0, Number(left) || 0)
+  const width = Math.max(1, (Number(right) || safeLeft) - safeLeft + 1)
   const data = new Uint8ClampedArray(width * 16 * 4)
   for (let row = 0; row < 16; row++) {
     for (let x = 0; x < width; x++) {
-      if (left + x < digits * 4 && pixel(hex, digits, row, left + x)) data.fill(255, (row * width + x) * 4, (row * width + x) * 4 + 4)
+      if (safeLeft + x < digits * 4 && pixel(hex, digits, row, safeLeft + x)) data.fill(255, (row * width + x) * 4, (row * width + x) * 4 + 4)
     }
   }
   return { width, height: 16, data }

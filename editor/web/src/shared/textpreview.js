@@ -109,8 +109,8 @@ export async function renderMcTextCanvas(container, textService, text, options =
       ? container.firstChild
       : document.createElement('canvas')
     canvas.className = 'mc-canvas'
-    canvas.width = Math.max(1, Math.ceil(metrics.width * deviceScale))
-    canvas.height = Math.max(1, Math.ceil(metrics.height * deviceScale))
+    canvas.width = Math.min(4096, Math.max(1, Math.ceil(metrics.width * deviceScale)))
+    canvas.height = Math.min(4096, Math.max(1, Math.ceil(metrics.height * deviceScale)))
     canvas.style.width = `${canvas.width / ratio}px`
     canvas.style.height = `${canvas.height / ratio}px`
     canvas.setAttribute('role', 'img')

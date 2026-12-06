@@ -12,11 +12,20 @@ import io.papermc.paper.command.brigadier.Commands
 import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
+import mc.xalitoria.crates.paper.migrate.CrazyCratesMigrator
+import mc.xalitoria.crates.paper.migrate.ExcellentCratesMigrator
 import mc.xalitoria.crates.paper.migrate.SpecializedCratesMigrator
 import org.bukkit.command.CommandSender
 import java.nio.file.Path
 
-/** What `migrate specializedcrates [path] [--dry-run] [--overwrite] [--skip-data]` was asked for. Flags and the path come in any order. */
+/** Supported third-party crate plugins for `/xalicrates migrate`. */
+internal enum class MigrateSource(val literal: String, val displayName: String, val defaultFolder: String) {
+    SPECIALIZED("specializedcrates", "SpecializedCrates", "SpecializedCrates"),
+    CRAZY("crazycrates", "CrazyCrates", "CrazyCrates"),
+    EXCELLENT("excellentcrates", "ExcellentCrates", "ExcellentCrates"),
+}
+
+/** What `migrate <source> [path] [--dry-run] [--overwrite] [--skip-data]` was asked for. Flags and the path come in any order. */
 internal data class MigrateOptions(
     val path: String? = null,
     val dryRun: Boolean = false,
@@ -41,28 +50,41 @@ internal data class MigrateOptions(
     }
 }
 
-/** `/xalicrates migrate specializedcrates`, the way in from the plugin XaliCrates started out as a replacement for. */
+/** `/xalicrates migrate <specializedcrates|crazycrates|excellentcrates>`, importing configs and data from other crate plugins. */
 internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
-    fun node(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("migrate")
-        .permission(Permissions.ADMIN_MIGRATE)
-        .then(
-            Commands.literal("specializedcrates")
-                .executes { run(it) { sender -> runMigrate(sender, MigrateOptions()) } }
-                .then(
-                    Commands.argument("options", StringArgumentType.greedyString())
-                        .suggests { _, b ->
-                            b.suggestLastToken { prior ->
-                                val used = prior.map { it.lowercase() }.toSet()
-                                MigrateOptions.FLAGS.filter { it !in used }
+    fun node(): LiteralArgumentBuilder<CommandSourceStack> {
+        val root = Commands.literal("migrate").permission(Permissions.ADMIN_MIGRATE)
+        for (source in MigrateSource.entries) {
+            root.then(
+                Commands.literal(source.literal)
+                    .executes { run(it) { sender -> runMigrate(sender, source, MigrateOptions()) } }
+                    .then(
+                        Commands.argument("options", StringArgumentType.greedyString())
+                            .suggests { _, b ->
+                                b.suggestLastToken { prior ->
+                                    val used = prior.map { it.lowercase() }.toSet()
+                                    MigrateOptions.FLAGS.filter { it !in used }
+                                }
                             }
-                        }
-                        .executes { run(it) { sender -> runMigrate(sender, MigrateOptions.parse(str(it, "options"))) } },
-                ),
-        )
+                            .executes { run(it) { sender -> runMigrate(sender, source, MigrateOptions.parse(str(it, "options"))) } },
+                    ),
+            )
+        }
+        return root
+    }
 
-    private fun runMigrate(sender: CommandSender, options: MigrateOptions) {
-        val pluginsDir = plugin.dataPath.parent
-        val source = if (options.path != null) Path.of(options.path) else pluginsDir.resolve("SpecializedCrates")
+    private fun runMigrate(sender: CommandSender, sourceKind: MigrateSource, options: MigrateOptions) {
+        val pluginsDir = plugin.dataPath.parent.toAbsolutePath().normalize()
+        val source = if (options.path != null) {
+            val resolved = pluginsDir.resolve(options.path).toAbsolutePath().normalize()
+            if (!resolved.startsWith(pluginsDir)) {
+                sender send msg.migrate.sourceMissing(plugin.filler, options.path)
+                return
+            }
+            resolved
+        } else {
+            pluginsDir.resolve(sourceKind.defaultFolder)
+        }
         if (!source.toFile().isDirectory) {
             sender send msg.migrate.sourceMissing(plugin.filler, source.toAbsolutePath().toString())
             return
@@ -70,17 +92,33 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
         val menuDir = plugin.server.pluginManager.getPlugin("XaliMenu")?.dataPath?.resolve("menus")
             ?: pluginsDir.resolve("XaliMenu/menus")
 
-        sender send msg.migrate.started(plugin.filler, source.toAbsolutePath().toString())
+        sender send msg.migrate.startedFrom(plugin.filler, sourceKind.displayName, source.toAbsolutePath().toString())
         plugin.scope.launch {
             try {
-                val report = SpecializedCratesMigrator.migrate(
-                    sourceDir = source,
-                    targetDataDir = plugin.dataPath,
-                    xaliMenuDir = menuDir,
-                    dryRun = options.dryRun,
-                    overwrite = options.overwrite,
-                    skipData = options.skipData,
-                )
+                val report = when (sourceKind) {
+                    MigrateSource.SPECIALIZED -> SpecializedCratesMigrator.migrate(
+                        sourceDir = source,
+                        targetDataDir = plugin.dataPath,
+                        xaliMenuDir = menuDir,
+                        dryRun = options.dryRun,
+                        overwrite = options.overwrite,
+                        skipData = options.skipData,
+                    )
+                    MigrateSource.CRAZY -> CrazyCratesMigrator.migrate(
+                        sourceDir = source,
+                        targetDataDir = plugin.dataPath,
+                        dryRun = options.dryRun,
+                        overwrite = options.overwrite,
+                        skipData = options.skipData,
+                    )
+                    MigrateSource.EXCELLENT -> ExcellentCratesMigrator.migrate(
+                        sourceDir = source,
+                        targetDataDir = plugin.dataPath,
+                        dryRun = options.dryRun,
+                        overwrite = options.overwrite,
+                        skipData = options.skipData,
+                    )
+                }
                 plugin.runTask {
                     if (!options.dryRun) {
                         plugin.reload()
@@ -110,7 +148,7 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                     }
                 }
             } catch (e: Exception) {
-                plugin.logger.warning("SpecializedCrates migration failed: ${e.message}")
+                plugin.logger.warning("${sourceKind.displayName} migration failed: ${e.message}")
                 plugin.runTask { sender fail msg.migrate.failed(plugin.filler, e.message ?: e::class.simpleName.orEmpty()) }
             }
         }

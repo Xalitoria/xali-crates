@@ -36,7 +36,9 @@ class EditorSecurityTest {
 
     @Test
     fun resolveClientIpHonorsForwardingOnlyFromTrustedLoopback() {
-        assertEquals("198.51.100.2", EditorGuard.resolveClientIp("127.0.0.1", "198.51.100.2", "203.0.113.9", trustProxy = true))
+        // CF-Connecting-IP requires explicit trustCloudflare = true; generic trustProxy uses rightmost non-internal XFF hop.
+        assertEquals("203.0.113.9", EditorGuard.resolveClientIp("127.0.0.1", "198.51.100.2", "1.2.3.4, 203.0.113.9, 10.0.0.1", trustProxy = true))
+        assertEquals("198.51.100.2", EditorGuard.resolveClientIp("127.0.0.1", "198.51.100.2", "203.0.113.9", trustProxy = true, trustCloudflare = true))
         assertEquals("203.0.113.9", EditorGuard.resolveClientIp("::1", null, "203.0.113.9, 10.0.0.1", trustProxy = true))
         assertEquals("127.0.0.1", EditorGuard.resolveClientIp("127.0.0.1", "198.51.100.2", null, trustProxy = false))
         assertEquals("192.0.2.5", EditorGuard.resolveClientIp("192.0.2.5", "198.51.100.2", "203.0.113.9", trustProxy = true))
@@ -84,13 +86,28 @@ class EditorSecurityTest {
                 ),
             ),
         )
-        val found = EditorGuard.privilegedCommands(crate)
-        assertEquals(5, found.size)
+        val scan = EditorGuard.scanPrivilegedCommands(crate)
+        assertEquals(6, scan.total)
+        val found = scan.items
         assertTrue(found.any { it.contains("lp user %player% parent add vip") })
-        assertFalse(found.any { it.contains("spawn") })
+        assertTrue(found.any { it.contains("[player]: spawn") })
         assertTrue(found.any { it.contains("eco give %player% 100") })
         assertTrue(found.any { it.contains("bc mythic") })
         assertTrue(found.any { it.contains("lp user %player% promote") })
+        // Non-admin sharing an IP with an online admin must be held
+        assertTrue(
+            EditorGuard.checkSave(
+                VerifyIp.ADMIN,
+                shared = false,
+                readOnly = false,
+                ownerIp = "1.2.3.4",
+                ownerStillAllowed = true,
+                clientIp = "1.2.3.4",
+                onlineAdminIps = ["1.2.3.4"],
+                onlineNonAdminIps = ["1.2.3.4"],
+            ) is EditorGuard.SaveDecision.Hold,
+        )
+        assertFalse(EditorRelay.clean("<click:run_command:/op evil>Bob").contains('<'))
     }
 
     @Test

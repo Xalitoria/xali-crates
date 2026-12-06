@@ -5,6 +5,7 @@ import com.xalitoria.util.message.localeOf
 import com.xalitoria.util.bukkit.coroutineScope
 import com.xalitoria.util.bukkit.register
 import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.bukkit.runTaskTimer
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
@@ -13,6 +14,7 @@ import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -41,6 +43,7 @@ import mc.xalitoria.crates.paper.gui.editor.CrateEditorManager
 import mc.xalitoria.crates.paper.hologram.HologramService
 import mc.xalitoria.crates.paper.listener.CrateListeners
 import mc.xalitoria.crates.paper.service.BukkitNames
+import mc.xalitoria.crates.paper.service.CrateLeaderboardService
 import mc.xalitoria.crates.paper.service.CrateOpenService
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import mc.xalitoria.crates.paper.service.CrateStore
@@ -75,7 +78,11 @@ class XaliCrates : JavaPlugin() {
         private set
 
     /** Fills the `{name}`s of the language file's messages, writing numbers and times the way its language does. */
-    val filler: SafeFiller get() = SafeFiller(localeOf(config.data.language), messageConfig.data.words)
+    @Volatile
+    lateinit var filler: SafeFiller
+        private set
+
+    private var cooldownPurgeTask: io.papermc.paper.threadedregions.scheduler.ScheduledTask? = null
 
     lateinit var scope: CoroutineScope
         private set
@@ -114,6 +121,9 @@ class XaliCrates : JavaPlugin() {
         private set
 
     lateinit var openService: CrateOpenService
+        private set
+
+    lateinit var leaderboards: CrateLeaderboardService
         private set
 
     lateinit var animations: AnimationManager
@@ -164,6 +174,7 @@ class XaliCrates : JavaPlugin() {
         try {
             config = loadMainConfig()
             messageConfig = loadMessages(config.data)
+            filler = SafeFiller(localeOf(config.data.language), messageConfig.data.words)
         } catch (e: Exception) {
             logger.severe("Failed to load XaliCrates configuration: ${e.message}")
             pm.disablePlugin(this)
@@ -189,6 +200,7 @@ class XaliCrates : JavaPlugin() {
         proximity = ProximityHider(this).also { it.start() }
         luckyChests = LuckyChestService(this)
         openService = CrateOpenService(this)
+        leaderboards = CrateLeaderboardService(this)
         animations = AnimationManager(this)
         editorGui = CrateEditorManager(this)
         crateStore = CrateStore({ dataPath.resolve("crates") }, { animationConfigs.keys }, BukkitNames) { id, crate -> applyCrate(id, crate) }
@@ -245,14 +257,23 @@ class XaliCrates : JavaPlugin() {
         pm.registerEvents(CrateListeners(this), this)
 
         scope.launch {
+            runCatching { mc.xalitoria.crates.paper.data.db.repository.CooldownRepository.purgeExpired() }
             runCatching { placed.loadAllFromDb() }
                 .onFailure { logger.warning("Failed to load placed crates: ${it.message}") }
+            runCatching { openService.warmupLastOpened() }
+                .onFailure { logger.warning("Failed to warm up last-opened placeholders: ${it.message}") }
+            leaderboards.start()
             for (player in server.onlinePlayers) {
                 runCatching {
                     keys.load(player.uniqueId)
                     openService.loadPlayer(player.uniqueId)
+                    leaderboards.loadPlayer(player.uniqueId)
                 }
+                openService.deliverPending(player)
             }
+        }
+        cooldownPurgeTask = runTaskTimer(20L * 60 * 30, 20L * 60 * 30) {
+            scope.launch { runCatching { mc.xalitoria.crates.paper.data.db.repository.CooldownRepository.purgeExpired() } }
         }
 
         val cmd = CratesCommand(this)
@@ -269,9 +290,12 @@ class XaliCrates : JavaPlugin() {
     override fun onDisable() {
         server.servicesManager.unregisterAll(this)
         expansion?.unregister()
+        cooldownPurgeTask?.cancel()
+        cooldownPurgeTask = null
         if (::editorRelay.isInitialized) editorRelay.close()
         if (::editorServer.isInitialized) editorServer.stop()
         if (::animations.isInitialized) animations.shutdown()
+        if (::leaderboards.isInitialized) leaderboards.shutdown()
         if (::proximity.isInitialized) proximity.shutdown()
         if (::placed.isInitialized) placed.shutdown()
         if (::holograms.isInitialized) holograms.close()
@@ -283,6 +307,7 @@ class XaliCrates : JavaPlugin() {
                 }
             }
             scope.cancel("XaliCrates disabling")
+            runBlocking { withTimeoutOrNull(3_000L) { scope.coroutineContext[Job]?.cancelAndJoin() } }
         }
         DatabaseManager.close()
         if (instance === this) instance = null
@@ -290,10 +315,12 @@ class XaliCrates : JavaPlugin() {
 
     fun reload(): Pair<Int, Int> {
         val prevEditor = config.data.editor
+        animations.finishAllOnReload()
         val nextConfig = loadMainConfig()
         val nextMessages = loadMessages(nextConfig.data)
         config = nextConfig
         messageConfig = nextMessages
+        filler = SafeFiller(localeOf(config.data.language), messageConfig.data.words)
         debugEnabled = config.data.debug
         placed.particlesEnabled = config.data.particles.enabled
         loadCatalog()
@@ -301,6 +328,7 @@ class XaliCrates : JavaPlugin() {
         holograms.open()
         placed.rebuildVisuals()
         placed.startTicker()
+        leaderboards.reload()
         val nextEditor = config.data.editor
         val bindChanged = prevEditor.host != nextEditor.host || prevEditor.port != nextEditor.port
         if (nextEditor.enabled) {

@@ -241,10 +241,15 @@ class MenuHook(private val plugin: XaliCrates) {
         override fun elements(ctx: MenuContext): List<Map<String, String>> {
             val crateId = ctx.parse(crateExpr).lowercase()
             val crate = plugin.crates[crateId] ?: return []
+            val rollCtx = plugin.openService.rollContextFor(ctx.player, crateId)
+            val hideUnobtainable = crate.menus.hideUnobtainable
             return crate.rewards.entries
-                .filter { includeFallback || !it.value.fallbackOnly }
+                .filter { [rewardId, reward] ->
+                    (includeFallback || !reward.fallbackOnly) &&
+                        (!hideUnobtainable || RewardRoller.isObtainable(crate, rewardId, rollCtx))
+                }
                 .map { [rewardId, reward] ->
-                    val pct = RewardRoller.probabilityPercent(crate, rewardId)
+                    val pct = RewardRoller.probabilityPercent(crate, rewardId, rollCtx)
                     mapOf(
                         "id" to rewardId,
                         "crate" to crateId,
@@ -263,12 +268,13 @@ class MenuHook(private val plugin: XaliCrates) {
         private val plugin: XaliCrates,
         private val onlyOwned: Boolean,
     ) : Catalog {
-        override fun elements(ctx: MenuContext): List<Map<String, String>> =
-            plugin.crates.entries
+        override fun elements(ctx: MenuContext): List<Map<String, String>> {
+            val physicalByCrate = plugin.keys.countAllPhysicalKeys(ctx.player)
+            return plugin.crates.entries
                 .filter { it.value.enabled && !it.value.isMultiCrate }
                 .mapNotNull { [id, crate] ->
                     val bal = plugin.keys.cachedBalance(ctx.player.uniqueId, id)
-                    val physical = plugin.keys.countPhysicalKeys(ctx.player, id)
+                    val physical = physicalByCrate[id] ?: 0
                     if (onlyOwned && bal.keys <= 0 && physical <= 0 && bal.crates <= 0) return@mapNotNull null
                     mapOf(
                         "id" to id,
@@ -279,6 +285,7 @@ class MenuHook(private val plugin: XaliCrates) {
                         "crates" to bal.crates.toString(),
                     )
                 }
+        }
     }
 
     private class HistoryCatalog(private val plugin: XaliCrates, private val limit: Int) : Catalog {
@@ -357,8 +364,8 @@ class MenuHook(private val plugin: XaliCrates) {
     ) : Condition {
         override fun test(ctx: MenuContext): Boolean {
             val id = ctx.parse(crateExpr).lowercase()
-            val virtual = if (physicalOnly) 0 else plugin.keys.cachedBalance(ctx.player.uniqueId, id).keys
-            val physical = if (virtualOnly) 0 else plugin.keys.countPhysicalKeys(ctx.player, id)
+            val virtual = if (physicalOnly) 0 else plugin.keys.countAcceptedVirtualKeys(ctx.player.uniqueId, id)
+            val physical = if (virtualOnly) 0 else plugin.keys.countAcceptedPhysicalKeys(ctx.player, id)
             return (virtual + physical) >= amount
         }
     }

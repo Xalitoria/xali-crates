@@ -92,6 +92,12 @@ function toCanvas(image, slotPx, ratio, contain) {
   return canvas
 }
 
+const SAFE_TEXTURE_ID = /^[a-z0-9_.-]+$/
+
+function isSafeTextureId(id) {
+  return typeof id === 'string' && SAFE_TEXTURE_ID.test(id) && !id.includes('..')
+}
+
 function fallback(wrapper, material, prefix, id, item, known, slotPx) {
   const details = {
     material: known.material,
@@ -100,16 +106,22 @@ function fallback(wrapper, material, prefix, id, item, known, slotPx) {
   }
   const sources = []
   if (settings.pack) sources.push(...settings.pack.itemTextures(known.material ?? id, details))
-  if (prefix === null && id && !id.includes('%')) {
+  if (prefix === null && isSafeTextureId(id)) {
     sources.push(`${settings.vanilla}/item/${id}.png`, `${settings.vanilla}/items/${id}.png`, `${settings.vanilla}/block/${id}.png`, `${settings.vanilla}/blocks/${id}.png`, `${settings.vanilla}/block/${id}_front.png`)
-  } else if (known.material) {
+  } else if (isSafeTextureId(known.material)) {
     sources.push(`${settings.vanilla}/item/${known.material}.png`, `${settings.vanilla}/items/${known.material}.png`)
   }
   if (sources.length) load(wrapper, sources, slotPx)
 }
 
 async function load(wrapper, urls, slotPx) {
-  const next = await urls.shift()
+  if (!urls.length) return
+  let next = null
+  try {
+    next = await urls.shift()
+  } catch {
+    return load(wrapper, urls, slotPx)
+  }
   if (!next) return urls.length ? load(wrapper, urls, slotPx) : undefined
   const image = new Image()
   image.className = 'pixel'

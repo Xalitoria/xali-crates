@@ -231,6 +231,17 @@ export class CratesTab {
     ))
 
     wrap.append(el('div', { class: 'card' },
+      el('div', { class: 'card-head' }, el('h3', {}, 'Reroll')),
+      renderObjectForm({
+        schema: this.schema,
+        typeName: 'RerollConfig',
+        value: crate.reroll ?? {},
+        readOnly,
+        onChange: (next) => mutate((c) => { c.reroll = next }),
+      }),
+    ))
+
+    wrap.append(el('div', { class: 'card' },
       el('div', { class: 'card-head' }, el('h3', {}, 'Multi-Crate Selector')),
       renderObjectForm({
         schema: this.schema,
@@ -404,7 +415,7 @@ export class CratesTab {
           ),
           el('div', { class: 'reward-pct' },
             el('div', {}, r?.guaranteed ? '100%' : `${pct.toFixed(pct < 1 ? 2 : 1)}%`),
-            el('div', { class: 'muted', style: 'font-size:11px;font-weight:400' }, `w=${r?.weight ?? 0}`),
+            el('div', { class: 'muted', style: 'font-size:11px;font-weight:400' }, `w=${r?.weight ?? 10}`),
           ),
         ))
       })
@@ -472,7 +483,17 @@ export class CratesTab {
               if (clean === rid) return
               mutate((c) => {
                 const rebuilt = {}
-                for (const [k, v] of Object.entries(c.rewards)) rebuilt[k === rid ? clean : k] = v
+                for (const [k, v] of Object.entries(c.rewards)) {
+                  const nextReward = structuredClone(v)
+                  if (nextReward?.fallback?.reward === rid) nextReward.fallback.reward = clean
+                  if (Array.isArray(nextReward?.['linked-rewards'])) {
+                    nextReward['linked-rewards'] = nextReward['linked-rewards'].map((r) => (r === rid ? clean : r))
+                  }
+                  if (Array.isArray(nextReward?.['shulker-contents'])) {
+                    nextReward['shulker-contents'] = nextReward['shulker-contents'].map((r) => (r === rid ? clean : r))
+                  }
+                  rebuilt[k === rid ? clean : k] = nextReward
+                }
                 c.rewards = rebuilt
               })
               this.selectedReward = clean

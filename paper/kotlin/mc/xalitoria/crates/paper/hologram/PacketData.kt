@@ -12,6 +12,7 @@ internal data class DisplayStyle(
     val seeThrough: Boolean,
 )
 
+/** Default display-style constants and view-range conversion for packet-rendered holograms. */
 internal object HologramStyles {
     /** Alpha (of 255) of the dark background behind hologram text. */
     const val BACKGROUND_ALPHA = 80
@@ -79,6 +80,11 @@ internal interface PacketSender {
     fun spawn(viewer: org.bukkit.entity.Player, entityId: Int, uuid: java.util.UUID, at: org.bukkit.Location, fields: List<DataField>)
 
     fun update(viewer: org.bukkit.entity.Player, entityId: Int, fields: List<DataField>)
+
+    /** Sends the same metadata update to multiple viewers, allowing implementations to build the packet once. */
+    fun updateAll(viewers: Collection<org.bukkit.entity.Player>, entityId: Int, fields: List<DataField>) {
+        for (viewer in viewers) update(viewer, entityId, fields)
+    }
 
     fun destroy(viewer: org.bukkit.entity.Player, entityId: Int)
 }

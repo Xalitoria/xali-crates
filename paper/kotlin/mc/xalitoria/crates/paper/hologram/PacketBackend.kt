@@ -93,8 +93,9 @@ internal class PacketHologram(
 
     override fun lines(lines: List<Component>) {
         text = HologramText.joined(lines)
+        if (viewers.isEmpty()) return
         val fields = DisplayData.text(text)
-        for (viewer in viewers.values) sender.update(viewer, entityId, fields)
+        sender.updateAll(viewers.values, entityId, fields)
     }
 
     override fun refresh() = update(nearby(at, range + HIDE_MARGIN))
@@ -107,6 +108,7 @@ internal class PacketHologram(
         val limit = range * range
         val keep = (range + HIDE_MARGIN) * (range + HIDE_MARGIN)
         val inside = HashSet<UUID>()
+        var fullFields: List<DataField>? = null
         for (player in candidates) {
             if (!player.isOnline) continue
             val distance = player.location.distanceSquared(at)
@@ -116,7 +118,8 @@ internal class PacketHologram(
             } else if (distance <= limit) {
                 inside.add(id)
                 if (viewers.putIfAbsent(id, player) == null) {
-                    sender.spawn(player, entityId, uuid, at, DisplayData.full(text, style))
+                    val fields = fullFields ?: DisplayData.full(text, style).also { fullFields = it }
+                    sender.spawn(player, entityId, uuid, at, fields)
                 }
             }
         }

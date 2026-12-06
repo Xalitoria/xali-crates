@@ -8,6 +8,36 @@ export class RawTab {
     this.store = store
     this.getInfo = getInfo
     this.parseError = null
+    /** Unapplied per-document YAML drafts (`kind:id` -> text) so Ctrl+S and syntax errors never discard user edits. */
+    this.drafts = new Map()
+  }
+
+  activeKey() {
+    const { kind, id } = this.store.active
+    return kind && id ? `${kind}:${id}` : null
+  }
+
+  /** Applies any unapplied raw YAML draft for the active document. Returns false if a syntax error blocks saving. */
+  flush() {
+    const key = this.activeKey()
+    if (!key || !this.drafts.has(key)) return true
+    const { kind, id } = this.store.active
+    const raw = this.drafts.get(key)
+    try {
+      const parsed = parseYaml(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('YAML root must be a mapping')
+      }
+      this.parseError = null
+      this.drafts.delete(key)
+      if (kind === 'crate') this.store.setCrate(id, parsed)
+      else this.store.setAnimation(id, parsed)
+      return true
+    } catch (e) {
+      this.parseError = `YAML parse error: ${e.message}`
+      this.store.emit()
+      return false
+    }
   }
 
   render() {
@@ -21,15 +51,25 @@ export class RawTab {
       return wrap
     }
 
-    const yamlText = dumpYaml(doc) + '\n'
+    const key = `${kind}:${id}`
+    const yamlText = this.drafts.has(key) ? this.drafts.get(key) : `${dumpYaml(doc)}\n`
+    const hasDraft = this.drafts.has(key)
     const textarea = el('textarea', {
       class: `raw-yaml${this.parseError ? ' bad' : ''}`,
       spellcheck: 'false',
       disabled: readOnly,
+      onInput: () => {
+        if (readOnly) return
+        this.drafts.set(key, textarea.value)
+        this.parseError = null
+        textarea.classList.remove('bad')
+        status.className = 'muted'
+        status.textContent = `${kind}s/${id}.yml (unapplied edits)`
+      },
     })
     textarea.value = yamlText
 
-    const status = el('span', { class: this.parseError ? 'bad' : 'muted' }, this.parseError || `${kind}s/${id}.yml`)
+    const status = el('span', { class: this.parseError ? 'bad' : 'muted' }, this.parseError || `${kind}s/${id}.yml${hasDraft ? ' (unapplied edits)' : ''}`)
 
     const toolbar = el('div', { class: 'raw-toolbar' },
       el('strong', {}, `${kind === 'crate' ? 'Crate' : 'Animation'}: ${id}`),
@@ -51,27 +91,27 @@ export class RawTab {
           a.href = url
           a.download = `${id}.yml`
           a.click()
-          URL.revokeObjectURL(url)
+          setTimeout(() => URL.revokeObjectURL(url), 1000)
         },
       }, 'Download .yml'),
     )
 
     if (!readOnly) {
+      if (hasDraft) {
+        toolbar.append(el('button', {
+          class: 'small',
+          onClick: () => {
+            this.drafts.delete(key)
+            this.parseError = null
+            this.store.emit()
+          },
+        }, 'Revert'))
+      }
       toolbar.append(el('button', {
         class: 'small primary',
         onClick: () => {
-          try {
-            const parsed = parseYaml(textarea.value)
-            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-              throw new Error('YAML root must be a mapping')
-            }
-            this.parseError = null
-            if (kind === 'crate') this.store.setCrate(id, parsed)
-            else this.store.setAnimation(id, parsed)
-          } catch (e) {
-            this.parseError = `YAML parse error: ${e.message}`
-            this.store.emit()
-          }
+          this.drafts.set(key, textarea.value)
+          this.flush()
         },
       }, 'Apply YAML'))
     }

@@ -3,6 +3,7 @@ package mc.xalitoria.crates.paper.data.config
 import com.charleskorn.kaml.YamlComment
 import com.xalitoria.util.config.DatabaseConfig
 import com.xalitoria.util.kotlin.parseDuration
+import com.xalitoria.util.time.PeriodClock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
@@ -34,9 +35,12 @@ data class MainConfig(
     val holograms: HologramSettings = HologramSettings(),
     val particles: ParticleSettings = ParticleSettings(),
     val history: HistorySettings = HistorySettings(),
+    @YamlComment("Permission-based reward weight multipliers (highest matching priority wins). Leave rarities empty to boost all rewards, or name rarity tiers like [rare, mythic].")
+    val luck: List<LuckMultiplier> = [],
     val animations: BuiltInAnimationsConfig = BuiltInAnimationsConfig(),
     val editor: EditorSettings = EditorSettings(),
 ) {
+    /** Physical key verification, shift-open-all, anti-dupe alerts, and spending preferences. */
     @Serializable
     data class KeysSettings(
         @SerialName("require-pdc-tag")
@@ -77,6 +81,7 @@ data class MainConfig(
         val allowKeySending: Boolean = true,
     )
 
+    /** Global crate opening, confirmation, full-inventory, knockback, and title timing settings. */
     @Serializable
     data class CratesSettings(
         @SerialName("open-in-hand")
@@ -118,6 +123,7 @@ data class MainConfig(
         val titleFadeOut: String = "1s",
     )
 
+    /** Block-break lucky chest spawning and despawn settings. */
     @Serializable
     data class LuckyChestSettings(
         @SerialName("allow-creative")
@@ -131,6 +137,7 @@ data class MainConfig(
         val giveItemInstead: Boolean = false,
     )
 
+    /** Virtual key/crate requirement and deposit settings. */
     @Serializable
     data class VirtualSettings(
         @SerialName("require-virtual-crate-and-key")
@@ -139,6 +146,7 @@ data class MainConfig(
         val allowKeyDeposit: Boolean = true,
     )
 
+    /** XaliMenu menu identifiers and shipped-menu installation settings. */
     @Serializable
     data class MenusSettings(
         @SerialName("write-defaults")
@@ -156,6 +164,7 @@ data class MainConfig(
         val history: String = "history",
     )
 
+    /** XaliRedeem overflow reward storage settings. */
     @Serializable
     data class RedeemSettings(
         @YamlComment("Use XaliRedeem (when installed) to store overflow items and rewards that aren't static vouchers.")
@@ -168,6 +177,7 @@ data class MainConfig(
         val notifyPlayer: Boolean = true,
     )
 
+    /** Crate hologram provider selection, offset, view range, and refresh settings. */
     @Serializable
     data class HologramSettings(
         @YamlComment(
@@ -187,6 +197,7 @@ data class MainConfig(
         val refreshTicks: Int = 20,
     )
 
+    /** Idle crate particle effect distance and tick-interval settings. */
     @Serializable
     data class ParticleSettings(
         val enabled: Boolean = true,
@@ -196,23 +207,52 @@ data class MainConfig(
         val tickInterval: Int = 2,
     )
 
+    /** Crate opening history retention and leaderboard clock settings. */
     @Serializable
     data class HistorySettings(
         val enabled: Boolean = true,
         @SerialName("max-per-player")
         val maxPerPlayer: Int = 500,
+        @SerialName("time-zone")
+        @YamlComment("IANA time zone for calendar leaderboard periods (day, week, month, year).")
+        val timeZone: String = "UTC",
+        @SerialName("week-starts-on")
+        @YamlComment("First day of the week for calendar week leaderboards (MONDAY, SUNDAY, etc.).")
+        val weekStartsOn: String = "MONDAY",
+        @SerialName("top-refresh")
+        @YamlComment("How often crate leaderboards refresh from the database.")
+        val topRefresh: String = "60s",
+        @SerialName("top-size")
+        val topSize: Int = 50,
+    ) {
+        fun clock(): PeriodClock = PeriodClock.of(timeZone, weekStartsOn, "history")
+    }
+
+    /** Permission-based reward weight multiplier applied during rolling and preview probability display. */
+    @Serializable
+    data class LuckMultiplier(
+        val permission: String,
+        val multiplier: Double = 1.0,
+        val priority: Int = 0,
+        val rarities: List<String> = [],
     )
 
+    /** Per-animation tuning parameters for built-in crate opening animations. */
     @Serializable
     data class BuiltInAnimationsConfig(
         @SerialName("open-chest")
         val openChest: OpenChestConfig = OpenChestConfig(),
         val roulette: RouletteConfig = RouletteConfig(),
         val csgo: CsgoConfig = CsgoConfig(),
+        @SerialName("slot-machine")
+        val slotMachine: SlotMachineConfig = SlotMachineConfig(),
+        val match: MatchConfig = MatchConfig(),
+        val choose: ChooseConfig = ChooseConfig(),
         val menu: MenuAnimConfig = MenuAnimConfig(),
         val enclose: EncloseConfig = EncloseConfig(),
         val discover: DiscoverConfig = DiscoverConfig(),
     ) {
+        /** Settings for the `open-chest` world animation. */
         @Serializable
         data class OpenChestConfig(
             @SerialName("open-duration-ticks")
@@ -225,6 +265,7 @@ data class MainConfig(
             val earlyOpenEffects: Boolean = false,
         )
 
+        /** Settings for the `roulette` inventory animation. */
         @Serializable
         data class RouletteConfig(
             @SerialName("tick-sound")
@@ -239,6 +280,7 @@ data class MainConfig(
             val fillerBlocks: List<String> = ["black_stained_glass_pane", "white_stained_glass_pane", "gray_stained_glass_pane"],
         )
 
+        /** Settings for the `csgo` horizontal scroll animation. */
         @Serializable
         data class CsgoConfig(
             @SerialName("tick-sound")
@@ -257,6 +299,61 @@ data class MainConfig(
             val fillerBlocks: List<String> = ["black_stained_glass_pane", "white_stained_glass_pane", "gray_stained_glass_pane"],
         )
 
+        /** Settings for the `slot-machine` 3-reel vertical spinner animation. */
+        @Serializable
+        data class SlotMachineConfig(
+            @SerialName("tick-sound")
+            val tickSound: SoundConfig = SoundConfig("block.note_block.hat", 0.5f, 1.5f),
+            @SerialName("stop-sound")
+            val stopSound: SoundConfig = SoundConfig("entity.experience_orb.pickup", 0.8f, 1.2f),
+            @SerialName("indicator-material")
+            val indicatorMaterial: String = "gold_nugget",
+            @SerialName("spin-ticks")
+            val spinTicks: Int = 2,
+            @SerialName("reel-steps")
+            val reelSteps: Int = 12,
+            @SerialName("reel-stagger")
+            val reelStagger: Int = 6,
+            @SerialName("close-delay-ticks")
+            val closeDelayTicks: Int = 40,
+            @SerialName("filler-blocks")
+            val fillerBlocks: List<String> = ["black_stained_glass_pane", "gray_stained_glass_pane"],
+        )
+
+        /** Settings for the `match` interactive scratch-card tile-matching animation. */
+        @Serializable
+        data class MatchConfig(
+            val rows: Int = 3,
+            @SerialName("match-count")
+            val matchCount: Int = 3,
+            @SerialName("cover-material")
+            val coverMaterial: String = "ender_chest",
+            @SerialName("cover-name")
+            val coverName: String = "&dMystery Tile #%number%",
+            @SerialName("cover-lore")
+            val coverLore: String = "&7Click to reveal — match &f%needed% &7to win!",
+            @SerialName("click-sound")
+            val clickSound: SoundConfig = SoundConfig("block.tripwire.click_on", 0.6f, 1.3f),
+            @SerialName("win-sound")
+            val winSound: SoundConfig = SoundConfig("entity.player.levelup", 1.0f, 1.2f),
+            @SerialName("close-delay-ticks")
+            val closeDelayTicks: Int = 40,
+            @SerialName("filler-blocks")
+            val fillerBlocks: List<String> = ["black_stained_glass_pane", "gray_stained_glass_pane"],
+        )
+
+        /** Settings for the `choose` pick-your-own reward GUI animation. */
+        @Serializable
+        data class ChooseConfig(
+            @SerialName("pick-sound")
+            val pickSound: SoundConfig = SoundConfig("entity.player.levelup", 0.8f, 1.3f),
+            @SerialName("hint-lore")
+            val hintLore: String = "&aClick to choose this reward!",
+            @SerialName("filler-material")
+            val fillerMaterial: String = "gray_stained_glass_pane",
+        )
+
+        /** Settings for the `menu` pick-a-reward animation. */
         @Serializable
         data class MenuAnimConfig(
             val rows: Int = 3,
@@ -266,6 +363,7 @@ data class MainConfig(
             val maxRewards: Int = 5,
         )
 
+        /** Settings for the `enclose` closing-border animation. */
         @Serializable
         data class EncloseConfig(
             @SerialName("tick-sound")
@@ -279,6 +377,7 @@ data class MainConfig(
             val rows: Int = 3,
         )
 
+        /** Settings for the `discover` and `discover-eula` reveal-grid animations. */
         @Serializable
         data class DiscoverConfig(
             @SerialName("tick-sound")
@@ -309,6 +408,7 @@ data class MainConfig(
         )
     }
 
+    /** IP verification policy enforced on saves from `/xcrates web`. */
     @Serializable
     enum class VerifyIp {
         @SerialName("admin") ADMIN,
@@ -316,6 +416,7 @@ data class MainConfig(
         @SerialName("off") OFF,
     }
 
+    /** Direct HTTP and encrypted-relay web editor settings. */
     @Serializable
     data class EditorSettings(
         @YamlComment("Run a direct HTTP endpoint on this server for /xcrates web.")
@@ -331,8 +432,11 @@ data class MainConfig(
         @YamlComment("IP check for admin saves: admin (match link creator or any online admin), owner (creator IP only), or off.")
         val verifyIp: VerifyIp = VerifyIp.ADMIN,
         @SerialName("trust-proxy")
-        @YamlComment("Honor CF-Connecting-IP / X-Forwarded-For on direct HTTP requests from loopback (reverse proxy).")
+        @YamlComment("Honor X-Forwarded-For on direct HTTP requests from loopback (reverse proxy).")
         val trustProxy: Boolean = false,
+        @SerialName("trust-cloudflare")
+        @YamlComment("Also honor CF-Connecting-IP when trust-proxy is true. Only enable behind Cloudflare.")
+        val trustCloudflare: Boolean = false,
         @YamlComment("Optional local resource pack zip path (auto-detects Nexo/Oraxen/ItemsAdder when empty).")
         val pack: String = "",
         @SerialName("pack-url")
@@ -340,10 +444,14 @@ data class MainConfig(
         val packUrl: String = "",
         val relay: RelaySettings = RelaySettings(),
     ) {
+        /** Outbound encrypted relay endpoint and optional authentication token. */
         @Serializable
         data class RelaySettings(
             val url: String = "https://crate.xali.to/relay",
             val token: String = "",
+            @SerialName("trust-ip")
+            @YamlComment("Trust the client IP reported by the relay for verify-ip checks. Only enable for a relay you control or trust.")
+            val trustIp: Boolean = false,
         )
     }
 

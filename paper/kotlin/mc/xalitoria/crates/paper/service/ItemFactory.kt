@@ -12,6 +12,7 @@ import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FireworkConfig
 import mc.xalitoria.crates.paper.data.model.PotionEffectSpec
 import mc.xalitoria.crates.paper.external.CustomItemHook
+import mc.xalitoria.crates.paper.gui.GuiGuard
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import org.bukkit.Bukkit
@@ -37,7 +38,9 @@ import org.bukkit.inventory.meta.SkullMeta
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.potion.PotionEffect
 import java.util.Base64
+import java.util.EnumMap
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Builds Bukkit [ItemStack]s from [CrateItem] definitions and converts existing stacks back into [CrateItem]
@@ -49,6 +52,45 @@ class ItemFactory(private val plugin: XaliCrates) {
     val keySerialTagKey = NamespacedKey(plugin, "key_serial")
     val rewardTagKey = NamespacedKey(plugin, "reward")
 
+    private class LegacyKeyMatcher(
+        val crateId: String,
+        val customName: net.kyori.adventure.text.Component?,
+        val lore: List<net.kyori.adventure.text.Component>?,
+        val enchants: Map<org.bukkit.enchantments.Enchantment, Int>,
+    )
+
+    private class LegacyKeyIndex(
+        val cratesRef: Map<String, mc.xalitoria.crates.paper.data.model.CrateConfig>,
+        val byMaterial: Map<Material, List<LegacyKeyMatcher>>,
+    )
+
+    private class PreviewCache(
+        val cratesRef: Map<String, mc.xalitoria.crates.paper.data.model.CrateConfig>,
+        val items: ConcurrentHashMap<String, ItemStack> = ConcurrentHashMap(),
+    )
+
+    @Volatile
+    private var legacyKeyIndex: LegacyKeyIndex? = null
+
+    @Volatile
+    private var previewCache: PreviewCache? = null
+
+    private fun legacyKeysByMaterial(): Map<Material, List<LegacyKeyMatcher>> {
+        val current = plugin.crates
+        legacyKeyIndex?.let { if (it.cratesRef === current) return it.byMaterial }
+        val map = EnumMap<Material, MutableList<LegacyKeyMatcher>>(Material::class.java)
+        for ([id, crate] in current) {
+            if (crate.isMultiCrate || !crate.enabled) continue
+            val expected = buildKeyItem(id, 1) ?: continue
+            val expectedMeta = expected.itemMeta ?: continue
+            map.getOrPut(expected.type) { ArrayList(2) }.add(
+                LegacyKeyMatcher(id, expectedMeta.customName(), expectedMeta.lore(), expectedMeta.enchants),
+            )
+        }
+        legacyKeyIndex = LegacyKeyIndex(current, map)
+        return map
+    }
+
     fun build(
         spec: CrateItem,
         amountOverride: Int? = null,
@@ -56,7 +98,20 @@ class ItemFactory(private val plugin: XaliCrates) {
         keepName: Boolean = true,
         keepLore: Boolean = true,
     ): ItemStack {
-        val stack = spec.data?.let(::decodeItem) ?: resolveBaseStack(spec.material).clone()
+        val decoded = spec.data?.let(::decodeItem)
+        val stack = if (decoded != null) {
+            decoded.editMeta { meta ->
+                val pdc = meta.persistentDataContainer
+                pdc.remove(crateTagKey)
+                pdc.remove(keyTagKey)
+                pdc.remove(keySerialTagKey)
+                pdc.remove(rewardTagKey)
+                pdc.remove(GuiGuard.GUI_ITEM_MARK)
+            }
+            decoded
+        } else {
+            resolveBaseStack(spec.material).clone()
+        }
         stack.amount = (amountOverride ?: spec.amount).coerceIn(1, 99)
 
         stack.editMeta { meta ->
@@ -195,8 +250,13 @@ class ItemFactory(private val plugin: XaliCrates) {
 
     fun buildRewardPreviewItem(crateId: String, rewardId: String): ItemStack? {
         val id = crateId.lowercase()
-        val crate = plugin.crates[id] ?: return null
+        val currentCrates = plugin.crates
+        val crate = currentCrates[id] ?: return null
         val reward = crate.rewards[rewardId] ?: return null
+        val cache = previewCache?.takeIf { it.cratesRef === currentCrates }
+            ?: PreviewCache(currentCrates).also { previewCache = it }
+        val cacheKey = "$id/$rewardId"
+        cache.items[cacheKey]?.let { return it.clone() }
         val pct = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
         val vars = mapOf(
             "%rewardname%" to rewardId,
@@ -207,7 +267,8 @@ class ItemFactory(private val plugin: XaliCrates) {
         )
         val stack = build(reward.displayItem, placeholders = vars)
         stack.editMeta { it.persistentDataContainer.set(rewardTagKey, PersistentDataType.STRING, rewardId) }
-        return stack
+        cache.items[cacheKey] = stack
+        return stack.clone()
     }
 
     fun buildRewardGrantItem(crateId: String, rewardId: String): ItemStack? {
@@ -236,31 +297,30 @@ class ItemFactory(private val plugin: XaliCrates) {
 
     fun crateIdOf(stack: ItemStack?): String? {
         if (stack == null || stack.type.isAir) return null
-        return stack.itemMeta?.persistentDataContainer?.get(crateTagKey, PersistentDataType.STRING)
+        return stack.persistentDataContainer.get(crateTagKey, PersistentDataType.STRING)
     }
 
     fun keyCrateIdOf(stack: ItemStack?): String? {
         if (stack == null || stack.type.isAir) return null
-        val tagged = stack.itemMeta?.persistentDataContainer?.get(keyTagKey, PersistentDataType.STRING)
+        val tagged = stack.persistentDataContainer.get(keyTagKey, PersistentDataType.STRING)
         if (tagged != null) return tagged
         if (plugin.config.data.keys.requirePdcTag) return null
-        // Legacy fallback: match by material + display name (+ optional lore/enchants)
-        for ([id, crate] in plugin.crates) {
-            if (crate.isMultiCrate || !crate.enabled) continue
-            if (matchesLegacyKey(stack, id)) return id
+        // Legacy fallback: match by material + display name (+ optional lore/enchants) using cached matchers
+        val candidates = legacyKeysByMaterial()[stack.type] ?: return null
+        if (!stack.hasItemMeta()) return null
+        val actualMeta = stack.itemMeta ?: return null
+        val actualName = actualMeta.customName()
+        val requireLore = plugin.config.data.keys.requireLore
+        val requireEnchants = plugin.config.data.keys.requireEnchants
+        val actualLore = if (requireLore) actualMeta.lore() else null
+        val actualEnchants = if (requireEnchants) actualMeta.enchants else null
+        for (matcher in candidates) {
+            if (actualName != matcher.customName) continue
+            if (requireLore && actualLore != matcher.lore) continue
+            if (requireEnchants && actualEnchants != matcher.enchants) continue
+            return matcher.crateId
         }
         return null
-    }
-
-    private fun matchesLegacyKey(stack: ItemStack, crateId: String): Boolean {
-        val expected = buildKeyItem(crateId, 1) ?: return false
-        if (stack.type != expected.type) return false
-        val actualMeta = stack.itemMeta ?: return false
-        val expectedMeta = expected.itemMeta ?: return false
-        if (actualMeta.customName() != expectedMeta.customName()) return false
-        if (plugin.config.data.keys.requireLore && actualMeta.lore() != expectedMeta.lore()) return false
-        if (plugin.config.data.keys.requireEnchants && actualMeta.enchants != expectedMeta.enchants) return false
-        return true
     }
 
     /**
@@ -360,19 +420,31 @@ class ItemFactory(private val plugin: XaliCrates) {
     companion object {
         private val LEGACY = LegacyComponentSerializer.builder().character('&').hexColors().build()
 
-        private val DESCRIBED = listOf(
-            DataComponentTypes.CUSTOM_NAME,
-            DataComponentTypes.LORE,
-            DataComponentTypes.ENCHANTMENTS,
-            DataComponentTypes.DAMAGE,
-            DataComponentTypes.UNBREAKABLE,
-            DataComponentTypes.ITEM_MODEL,
-            DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE,
-        )
+        private val DESCRIBED by lazy {
+            listOf(
+                DataComponentTypes.CUSTOM_NAME,
+                DataComponentTypes.LORE,
+                DataComponentTypes.ENCHANTMENTS,
+                DataComponentTypes.DAMAGE,
+                DataComponentTypes.UNBREAKABLE,
+                DataComponentTypes.ITEM_MODEL,
+                DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE,
+            )
+        }
 
-        /** The item saved as [data] (Base64 of the server's own item bytes), or null when it cannot be read. */
-        fun decodeItem(data: String): ItemStack? =
-            runCatching { ItemStack.deserializeBytes(Base64.getDecoder().decode(data)) }.getOrNull()
+        /** Upper bound on decoded `item.data` byte blobs to prevent NBT deserialization DoS. */
+        private const val MAX_ITEM_DATA_BYTES = 65_536
+        private const val MAX_ITEM_DATA_BASE64 = (MAX_ITEM_DATA_BYTES / 3 + 2) * 4
+
+        /** The item saved as [data] (Base64 of the server's own item bytes), or null when it cannot be read or exceeds [MAX_ITEM_DATA_BYTES]. */
+        fun decodeItem(data: String): ItemStack? {
+            if (data.length > MAX_ITEM_DATA_BASE64) return null
+            return runCatching {
+                val raw = Base64.getDecoder().decode(data)
+                if (raw.size > MAX_ITEM_DATA_BYTES) return null
+                ItemStack.deserializeBytes(raw)
+            }.getOrNull()
+        }
 
         /** What `%serial%` reads on a key item that has none. */
         private const val NO_SERIAL = "--------"

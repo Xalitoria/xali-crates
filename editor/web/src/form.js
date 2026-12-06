@@ -5,13 +5,19 @@ import { defaultForType, defaultObject, typeDef } from './schema.js'
 import { renderEnv } from './renderer.js'
 import { renderMcTextCanvas } from './shared/textpreview.js'
 
-const MC_TEXT_KEYS = new Set(['name', 'display-name', 'inventory-title', 'entity-name', 'reward-line', 'value', 'lore', 'lines'])
+const MC_TEXT_KEYS = new Set(['name', 'display-name', 'inventory-title', 'entity-name', 'reward-line', 'value', 'lore', 'lines', 'prefixes'])
 const DATALIST_MAP = {
   material: 'reg-materials',
-  block: 'reg-materials',
   sound: 'reg-sounds',
-  type: 'reg-particles',
   entity: 'reg-entities',
+  animation: 'reg-animations',
+}
+const LIST_DATALIST_MAP = {
+  blocks: 'reg-materials',
+  'potion-effects': 'reg-potion-effects',
+}
+const MAP_KEY_DATALIST_MAP = {
+  enchantments: 'reg-enchantments',
 }
 
 export function el(tag, attrs = {}, ...children) {
@@ -31,13 +37,16 @@ export function el(tag, attrs = {}, ...children) {
   return node
 }
 
-/** Ensures global <datalist> elements exist for live server registries (materials, sounds, particles, entities). */
+/** Ensures global <datalist> elements exist for live server registries (materials, sounds, particles, entities, enchantments, potionEffects, animations). */
 export function syncRegistryDatalists(registries) {
   const map = {
     'reg-materials': registries?.materials ?? [],
     'reg-sounds': registries?.sounds ?? [],
     'reg-particles': registries?.particles ?? [],
     'reg-entities': registries?.entities ?? [],
+    'reg-enchantments': registries?.enchantments ?? [],
+    'reg-potion-effects': registries?.potionEffects ?? [],
+    ...(registries?.animations ? { 'reg-animations': registries.animations } : {}),
   }
   for (const [id, items] of Object.entries(map)) {
     let dl = document.getElementById(id)
@@ -173,12 +182,20 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
             setField(null)
             return
           }
-          const parsed = field.type.kind === 'int' ? parseInt(raw || '0', 10) : parseFloat(raw || '0')
-          setField(Number.isFinite(parsed) ? parsed : (field.default ?? 0))
+          if (raw === '') {
+            setField(field.default ?? 0)
+            return
+          }
+          const parsed = field.type.kind === 'int' ? parseInt(raw, 10) : parseFloat(raw)
+          if (Number.isFinite(parsed)) setField(parsed)
         },
       }))
     } else if (field.type.kind === 'string') {
-      const listId = typeName === 'ParticleConfig' && field.key === 'type' ? 'reg-particles' : DATALIST_MAP[field.key]
+      const listId = typeName === 'ParticleConfig' && field.key === 'type'
+        ? 'reg-particles'
+        : typeName === 'OpeningConfig' && field.key === 'animation'
+          ? 'reg-animations'
+          : (field.key === 'animation' ? undefined : DATALIST_MAP[field.key])
       const initial = fieldVal ?? (field.nullable ? '' : (field.default ?? ''))
       const input = el('input', {
         type: 'text',
@@ -192,7 +209,8 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
         },
       })
       ctrl.append(input)
-      if (MC_TEXT_KEYS.has(field.key)) {
+      const isActionCommand = typeName === 'CrateActionConfig' && field.key === 'value' && (obj.type === 'COMMAND' || obj.type === 'PLAYER_COMMAND')
+      if (MC_TEXT_KEYS.has(field.key) && !isActionCommand) {
         ctrl.append(attachLivePreview(input, initial, field.key === 'lore' ? '#aa00aa' : '#ffffff'))
       }
     } else if (field.type.kind === 'list') {
@@ -200,6 +218,8 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
         schema,
         fieldKey: field.key,
         itemType: field.type.of,
+        min: field.min,
+        max: field.max,
         items: Array.isArray(fieldVal) ? fieldVal : [],
         readOnly,
         onChange: setField,
@@ -207,6 +227,7 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
     } else if (field.type.kind === 'map') {
       ctrl.append(renderMapEditor({
         schema,
+        fieldKey: field.key,
         valueType: field.type.of,
         map: fieldVal && typeof fieldVal === 'object' ? fieldVal : {},
         readOnly,
@@ -229,8 +250,9 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
   return container
 }
 
-function renderListEditor({ schema, fieldKey, itemType, items, readOnly, onChange }) {
+function renderListEditor({ schema, fieldKey, itemType, min, max, items, readOnly, onChange }) {
   const box = el('div', { class: 'list-box' })
+  const listId = LIST_DATALIST_MAP[fieldKey]
   items.forEach((item, idx) => {
     const row = el('div', { class: 'list-row' })
     const updateAt = (next) => {
@@ -248,15 +270,22 @@ function renderListEditor({ schema, fieldKey, itemType, items, readOnly, onChang
     } else if (itemType.kind === 'int' || itemType.kind === 'number') {
       row.append(el('input', {
         type: 'number',
+        step: itemType.kind === 'int' ? '1' : 'any',
+        min: min ?? undefined,
+        max: max ?? undefined,
         value: item ?? 0,
         disabled: readOnly,
-        onChange: (e) => updateAt(Number(e.target.value)),
+        onChange: (e) => {
+          const parsed = itemType.kind === 'int' ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
+          if (Number.isFinite(parsed)) updateAt(parsed)
+        },
       }))
     } else {
       const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:3px' })
       const input = el('input', {
         type: 'text',
         value: item ?? '',
+        list: listId,
         disabled: readOnly,
         onChange: (e) => updateAt(e.target.value),
       })
@@ -296,18 +325,20 @@ function renderListEditor({ schema, fieldKey, itemType, items, readOnly, onChang
   return box
 }
 
-function renderMapEditor({ schema, valueType, map, readOnly, onChange }) {
+function renderMapEditor({ schema, fieldKey, valueType, map, readOnly, onChange }) {
   const box = el('div', { class: 'map-box' })
+  const keyListId = MAP_KEY_DATALIST_MAP[fieldKey]
   for (const [k, v] of Object.entries(map)) {
     const entry = el('div', { class: 'map-entry' })
     const head = el('div', { class: 'map-entry-head' })
     head.append(el('input', {
       type: 'text',
       value: k,
+      list: keyListId,
       disabled: readOnly,
       onChange: (e) => {
         const nk = e.target.value.trim()
-        if (!nk || nk === k || Object.prototype.hasOwnProperty.call(map, nk)) {
+        if (!nk || nk === k || nk === '__proto__' || nk === 'constructor' || nk === 'prototype' || Object.hasOwn(map, nk)) {
           e.target.value = k
           return
         }
@@ -338,14 +369,17 @@ function renderMapEditor({ schema, valueType, map, readOnly, onChange }) {
     } else {
       entry.append(el('input', {
         type: valueType.kind === 'int' || valueType.kind === 'number' ? 'number' : 'text',
+        step: valueType.kind === 'int' ? '1' : valueType.kind === 'number' ? 'any' : undefined,
         value: v ?? '',
         disabled: readOnly,
-        onChange: (e) => onChange({
-          ...map,
-          [k]: valueType.kind === 'int' ? parseInt(e.target.value || '0', 10)
-            : valueType.kind === 'number' ? parseFloat(e.target.value || '0')
-            : e.target.value,
-        }),
+        onChange: (e) => {
+          if (valueType.kind === 'int' || valueType.kind === 'number') {
+            const parsed = valueType.kind === 'int' ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
+            if (Number.isFinite(parsed)) onChange({ ...map, [k]: parsed })
+            return
+          }
+          onChange({ ...map, [k]: e.target.value })
+        },
       }))
     }
     box.append(entry)

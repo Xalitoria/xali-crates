@@ -24,12 +24,24 @@ export const renderEnv = {
 }
 
 export function configureRenderer({ pack = renderEnv.pack, version = renderEnv.version } = {}) {
+  const prevPack = renderEnv.pack
+  const versionChanged = Boolean(version && version !== renderEnv.version)
   if (version) {
     renderEnv.version = version
     setMinecraftVersion(version)
   }
+  if (prevPack && prevPack !== pack) {
+    try { prevPack.dispose?.() } catch { /* ignore */ }
+  }
   renderEnv.pack = pack
   renderEnv.assets = new Assets({ pack, version: renderEnv.version })
+  if (pack && versionChanged && typeof pack.setPackFormat === 'function') {
+    pack.setPackFormat(renderEnv.assets.packFormat).then(async () => {
+      if (renderEnv.pack !== pack) return
+      renderEnv.fontIndex = await pack.glyphFontIndex()
+      renderEnv.packSummary = await pack.summary()
+    }).catch(() => {})
+  }
   renderEnv.text = new Text(renderEnv.assets, () => renderEnv.pack)
   renderEnv.text.preprocess = (t) => expandPlaceholders(t, renderEnv.glyphCatalog, renderEnv.fontIndex)
   renderEnv.renderer = new ItemRenderer(renderEnv.assets)
@@ -47,15 +59,15 @@ export async function loadResourcePack(source, label = 'server pack') {
   const targetFormat = renderEnv.assets?.packFormat ?? null
   const pack = await Pack.load(source, label, targetFormat)
   configureRenderer({ pack })
-  const idx = new Map()
-  for (const k of pack.fontKeys()) {
-    const f = await pack.font(k)
-    for (const ch of f.glyphs.keys()) if (!idx.has(ch)) idx.set(ch, k)
-  }
-  renderEnv.fontIndex = idx
+  renderEnv.fontIndex = typeof pack.glyphFontIndex === 'function' ? await pack.glyphFontIndex() : new Map()
   renderEnv.packLabel = label
   renderEnv.packSummary = await pack.summary()
   return pack
+}
+
+export function clearResolvedItems() {
+  iconSettings.resolved.clear()
+  iconSettings.potionColors.clear()
 }
 
 export function registerResolvedItems(resolvedMap) {
@@ -75,7 +87,10 @@ export function normalizeCrateItem(item) {
     normalized.enchants = src.enchantments
   }
   if (!normalized.hide && Array.isArray(src.flags)) {
-    normalized.hide = src.flags.map((f) => String(f).toLowerCase().replace(/^hide_/, ''))
+    normalized.hide = src.flags.map((f) => {
+      const stripped = String(f).toLowerCase().replace(/^hide_/, '')
+      return stripped === 'enchants' ? 'enchantments' : stripped
+    })
   }
   if (!normalized.potion && Array.isArray(src['potion-effects'])) {
     normalized.potion = src['potion-effects'].map((p) => ({ type: p.effect, amplifier: p.amplifier ?? 0 }))
@@ -94,6 +109,7 @@ export function renderItemTooltip(item, scale = 2) {
   const normalized = normalizeCrateItem(item)
   const known = iconSettings.resolved.get(String(normalized.material ?? '')) ?? {}
   const lines = tooltipLines(normalized, renderEnv.lang ?? {}, known)
+  if (lines.length === 0) return host
   const ratio = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1
   const deviceScale = Math.max(1, Math.round(scale * ratio))
   drawTooltip(lines, renderEnv.text, renderEnv.assets, deviceScale, ratio).then((canvas) => {

@@ -9,6 +9,7 @@ import kotlin.io.path.readText
 
 /** What came of a change to a crate file. */
 sealed interface CrateSave {
+    /** Crate [id] was validated, written to disk, and reloaded. */
     data class Saved(val id: String, val crate: CrateConfig) : CrateSave
 
     /** There is no file for this crate. */
@@ -17,6 +18,7 @@ sealed interface CrateSave {
     /** A crate with the id that was asked for has a file already. */
     data object Exists : CrateSave
 
+    /** Requested crate [id] did not match [Validation.ID_PATTERN]. */
     data class BadId(val id: String) : CrateSave
 
     /** The file as it is cannot be read, so nothing is written over it. */
@@ -25,6 +27,7 @@ sealed interface CrateSave {
     /** The change would leave a crate that does not load. */
     data class Rejected(val problems: List<ConfigProblem>) : CrateSave
 
+    /** Saving failed due to an I/O or serialization error ([reason]). */
     data class Failed(val reason: String) : CrateSave
 }
 

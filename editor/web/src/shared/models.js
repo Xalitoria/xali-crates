@@ -22,8 +22,8 @@ export function pickModel(definition, properties = {}) {
   return walk(node, properties)
 }
 
-function walk(node, properties) {
-  if (!node || typeof node !== 'object') return null
+function walk(node, properties, depth = 0) {
+  if (depth > 32 || !node || typeof node !== 'object') return null
   switch (key(node.type ?? 'minecraft:model', 'minecraft')) {
     case 'minecraft:model': return typeof node.model === 'string' ? node.model : null
     case 'minecraft:range_dispatch': {
@@ -31,14 +31,14 @@ function walk(node, properties) {
         const value = properties.customModelData?.[node.index ?? 0]
         if (value !== undefined) {
           const entry = [...(node.entries ?? [])].filter((e) => e.threshold <= value).sort((a, b) => b.threshold - a.threshold)[0]
-          if (entry) return walk(entry.model, properties)
+          if (entry) return walk(entry.model, properties, depth + 1)
         }
       }
-      return walk(node.fallback, properties)
+      return walk(node.fallback, properties, depth + 1)
     }
-    case 'minecraft:select': return walk(node.fallback ?? node.cases?.[0]?.model, properties)
-    case 'minecraft:condition': return walk(node.on_false, properties) ?? walk(node.on_true, properties)
-    case 'minecraft:composite': return (node.models ?? []).map((m) => walk(m, properties)).find(Boolean) ?? null
+    case 'minecraft:select': return walk(node.fallback ?? node.cases?.[0]?.model, properties, depth + 1)
+    case 'minecraft:condition': return walk(node.on_false, properties, depth + 1) ?? walk(node.on_true, properties, depth + 1)
+    case 'minecraft:composite': return (node.models ?? []).map((m) => walk(m, properties, depth + 1)).find(Boolean) ?? null
     default: return null
   }
 }

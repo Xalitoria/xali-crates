@@ -32,8 +32,12 @@ internal data class OpenOptions(
     val force: Boolean = false,
     val silent: Boolean = false,
 ) {
+    /** Parse outcome for [OpenOptions.parse]. */
     sealed interface Result {
+        /** Valid parsed [options]. */
         data class Ok(val options: OpenOptions) : Result
+
+        /** Parse failure with player-facing [message]. */
         data class Invalid(val message: String) : Result
     }
 

@@ -40,12 +40,21 @@ internal class ProtocolLibSender : PacketSender {
         manager.sendServerPacket(viewer, packet)
     }
 
+    override fun updateAll(viewers: Collection<Player>, entityId: Int, fields: List<DataField>) {
+        if (viewers.isEmpty()) return
+        val packet = PacketContainer(PacketType.Play.Server.ENTITY_METADATA)
+        packet.integers.write(0, entityId)
+        packet.dataValueCollectionModifier.write(0, fields.map(::value))
+        for (viewer in viewers) manager.sendServerPacket(viewer, packet)
+    }
+
     override fun destroy(viewer: Player, entityId: Int) {
         val packet = PacketContainer(PacketType.Play.Server.ENTITY_DESTROY)
         packet.intLists.write(0, listOf(entityId))
         manager.sendServerPacket(viewer, packet)
     }
 
+    @Suppress("DEPRECATION")
     private fun value(field: DataField): WrappedDataValue = when (val value = field.value) {
         is Byte -> WrappedDataValue(field.index, Registry.get(Byte::class.javaObjectType), value)
         is Int -> WrappedDataValue(field.index, Registry.get(Int::class.javaObjectType), value)

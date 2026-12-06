@@ -16,6 +16,8 @@ export class Model {
   }
 }
 
+const MODEL_CACHE = new WeakMap()
+
 /**
  * Reads [key] (`minecraft:block/stone`) and its parents. A child's textures and display transforms replace the parent's by name;
  * its elements, when it has any, replace all of the parent's.
@@ -27,17 +29,31 @@ export async function loadModel(assets, key, depth = 0) {
   const { ns, path } = split(key)
   if (ns === 'minecraft' && path === 'builtin/generated') return new Model({ builtin: 'generated' })
   if (ns === 'minecraft' && (path === 'builtin/entity' || path === 'builtin/missing')) return new Model({ builtin: 'entity' })
+  const canonical = `${ns}:${path}`
+  let cache = assets && typeof assets === 'object' ? MODEL_CACHE.get(assets) : null
+  if (cache && cache.has(canonical)) return cache.get(canonical)
   const json = await assets.json(ns, 'models', path)
-  if (!json) return null
+  if (!json) {
+    if (assets && typeof assets === 'object') {
+      if (!cache) { cache = new Map(); MODEL_CACHE.set(assets, cache) }
+      cache.set(canonical, null)
+    }
+    return null
+  }
   const parent = json.parent ? await loadModel(assets, json.parent, depth + 1) : new Model()
   if (!parent) return null
-  return new Model({
+  const built = new Model({
     textures: { ...parent.textures, ...json.textures },
     elements: json.elements ?? parent.elements,
     display: { ...parent.display, ...json.display },
     guiLight: json.gui_light ?? parent.guiLight,
     builtin: parent.builtin,
   })
+  if (assets && typeof assets === 'object') {
+    if (!cache) { cache = new Map(); MODEL_CACHE.set(assets, cache) }
+    cache.set(canonical, built)
+  }
+  return built
 }
 
 /** The texture a name stands for: `#side` is looked up in the model's textures, until it is a path. @returns {string|null} `ns:path` */

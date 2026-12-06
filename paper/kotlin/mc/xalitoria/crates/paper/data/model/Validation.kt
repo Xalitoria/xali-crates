@@ -8,6 +8,7 @@ data class ConfigProblem(
     val message: String,
     val severity: Severity = Severity.ERROR,
 ) {
+    /** Diagnostic severity reported by [Validation]. */
     enum class Severity { WARNING, ERROR }
 
     override fun toString(): String = "$path: $message"
@@ -25,6 +26,9 @@ object Validation {
         "open-chest",
         "roulette",
         "csgo",
+        "slot-machine",
+        "match",
+        "choose",
         "menu",
         "enclose",
         "discover",
@@ -44,14 +48,45 @@ object Validation {
         validateItem("crate-item", crate.crateItem, names, this)
         if (!crate.isMultiCrate) {
             validateItem("key.item", crate.key.item, names, this)
+            crate.key.acceptedKeys.forEachIndexed { idx, keyCrate ->
+                val clean = keyCrate.lowercase()
+                if (clean == id) {
+                    warn("key.accepted-keys[$idx]", "already accepts its own key '$id'", this)
+                } else if (knownCrates.isNotEmpty() && clean !in knownCrates) {
+                    warn("key.accepted-keys[$idx]", "references unknown key crate '$keyCrate'", this)
+                }
+            }
         }
-        if (crate.cost.amount < 0.0) {
-            add(ConfigProblem("cost.amount", "must not be negative"))
+        if (!crate.cost.amount.isFinite() || crate.cost.amount < 0.0) {
+            add(ConfigProblem("cost.amount", "must be a finite number >= 0"))
+        }
+        if (crate.reroll.maxRerolls !in 1..50) {
+            add(ConfigProblem("reroll.max-rerolls", "must be between 1 and 50"))
+        }
+        if (!crate.reroll.cost.isFinite() || crate.reroll.cost < 0.0) {
+            add(ConfigProblem("reroll.cost", "must be a finite number >= 0"))
+        }
+        if (!crate.reroll.costScale.isFinite() || crate.reroll.costScale < 0.0) {
+            add(ConfigProblem("reroll.cost-scale", "must be a finite number >= 0"))
+        }
+        if (!crate.reroll.costStep.isFinite() || crate.reroll.costStep < 0.0) {
+            add(ConfigProblem("reroll.cost-step", "must be a finite number >= 0"))
         }
         checkDuration("cooldown.duration", crate.cooldown.duration, this)
         checkDuration("hologram.reward-duration", crate.hologram.rewardDuration, this)
         if (crate.opening.requiredSlots !in -1..36) {
             add(ConfigProblem("opening.required-slots", "must be between -1 and 36"))
+        }
+        if (crate.opening.rewardCount !in 1..54) {
+            add(ConfigProblem("opening.reward-count", "must be between 1 and 54"))
+        }
+        crate.opening.bonusChances.forEachIndexed { idx, chance ->
+            if (!chance.isFinite() || chance !in 0.0..100.0) {
+                add(ConfigProblem("opening.bonus-chances[$idx]", "must be between 0 and 100"))
+            }
+        }
+        if (!crate.display.hideRadius.isFinite() || crate.display.hideRadius < 0.0) {
+            add(ConfigProblem("display.hide-radius", "must be a finite number >= 0"))
         }
         if (crate.display.kind == CrateDisplayKind.ENTITY && crate.display.entity.isNullOrBlank()) {
             add(ConfigProblem("display.entity", "is required when display.kind is ENTITY"))
@@ -81,15 +116,23 @@ object Validation {
                 add(ConfigProblem("opening.animation", "unknown animation '${crate.opening.animation}'", ConfigProblem.Severity.WARNING))
             }
             if (crate.rewards.isEmpty()) {
-                add(ConfigProblem("rewards", "crate has no rewards configured", ConfigProblem.Severity.WARNING))
+                if (crate.enabled) {
+                    add(ConfigProblem("rewards", "crate has no rewards configured", ConfigProblem.Severity.WARNING))
+                }
             } else {
                 var totalWeight = 0.0
                 for ([rewardId, reward] in crate.rewards) {
                     val base = "rewards.$rewardId"
-                    if (reward.weight < 0.0) {
-                        add(ConfigProblem("$base.weight", "must not be negative"))
+                    if (!reward.weight.isFinite() || reward.weight < 0.0) {
+                        add(ConfigProblem("$base.weight", "must be a finite number >= 0"))
                     } else if (!reward.fallbackOnly && !reward.guaranteed) {
                         totalWeight += reward.weight
+                    }
+                    if (reward.maxWins !in 0..1_000_000) {
+                        add(ConfigProblem("$base.max-wins", "must be between 0 and 1000000"))
+                    }
+                    if (reward.globalMaxWins !in 0..1_000_000) {
+                        add(ConfigProblem("$base.global-max-wins", "must be between 0 and 1000000"))
                     }
                     validateItem("$base.display-item", reward.displayItem, names, this)
                     reward.items.forEachIndexed { idx, item -> validateItem("$base.items[$idx]", item, names, this) }
@@ -115,7 +158,7 @@ object Validation {
                             add(ConfigProblem("$base.fallback.reward", "references unknown reward '${fb.reward}'"))
                         }
                     }
-                    if (reward.repeat.chance !in 0.0..100.0) {
+                    if (!reward.repeat.chance.isFinite() || reward.repeat.chance !in 0.0..100.0) {
                         add(ConfigProblem("$base.repeat.chance", "must be between 0 and 100"))
                     }
                     if (reward.repeat.max < 0) {
@@ -154,7 +197,7 @@ object Validation {
             if (lc == null) {
                 add(ConfigProblem("lucky-chest", "lucky-chest section is required when obtain is LUCKY_CHEST"))
             } else {
-                if (lc.chance !in 0.0..100.0) add(ConfigProblem("lucky-chest.chance", "must be between 0 and 100"))
+                if (!lc.chance.isFinite() || lc.chance !in 0.0..100.0) add(ConfigProblem("lucky-chest.chance", "must be between 0 and 100"))
                 lc.despawnAfter?.let { checkDuration("lucky-chest.despawn-after", it, this) }
                 lc.blocks.forEachIndexed { i, block -> check("lucky-chest.blocks[$i]", names.block(block), this) }
             }
@@ -202,7 +245,9 @@ object Validation {
         anim.stages.forEachIndexed { idx, stage ->
             val base = "stages[$idx]"
             if (stage.repeatStage != 0) {
-                if (stage.repeatStage < 1 || stage.repeatStage > anim.stages.size) {
+                if (stage.repeatStage == idx + 1) {
+                    add(ConfigProblem("$base.repeat-stage", "cannot repeat itself"))
+                } else if (stage.repeatStage < 1 || stage.repeatStage > anim.stages.size) {
                     add(ConfigProblem("$base.repeat-stage", "references stage ${stage.repeatStage} outside 1..${anim.stages.size}"))
                 }
                 if (stage.repeatTimes < 1) {
@@ -261,8 +306,8 @@ object Validation {
     private fun validateSound(path: String, sound: SoundConfig, names: GameNames, out: MutableList<ConfigProblem>) {
         if (sound.sound.isBlank()) out.add(ConfigProblem("$path.sound", "must not be blank"))
         else check("$path.sound", names.sound(sound.sound), out)
-        if (sound.volume < 0f) out.add(ConfigProblem("$path.volume", "must not be negative"))
-        if (sound.pitch !in 0f..2f) warn("$path.pitch", "must be between 0.0 and 2.0", out)
+        if (!sound.volume.isFinite() || sound.volume < 0f) out.add(ConfigProblem("$path.volume", "must be a finite number >= 0"))
+        if (!sound.pitch.isFinite() || sound.pitch !in 0f..2f) warn("$path.pitch", "must be between 0.0 and 2.0", out)
     }
 
     private fun warn(path: String, message: String, out: MutableList<ConfigProblem>) {

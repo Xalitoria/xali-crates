@@ -5,11 +5,16 @@ import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.db.repository.BlockPos
 import mc.xalitoria.crates.paper.data.model.BlockFilterMode
+import mc.xalitoria.crates.paper.data.model.CrateConfig
+import mc.xalitoria.crates.paper.data.model.LuckyChestConfig
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
 import net.xalitoria.crates.LuckyChestSpawnEvent
 import org.bukkit.GameMode
+import org.bukkit.Material
 import org.bukkit.block.Block
+import org.bukkit.block.TileState
 import org.bukkit.entity.Player
+import java.util.EnumSet
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
@@ -19,11 +24,50 @@ import kotlin.random.Random
  * cannot place and re-break blocks to farm lucky chests.
  */
 class LuckyChestService(private val plugin: XaliCrates) {
+    private class CompiledEntry(
+        val id: String,
+        val crate: CrateConfig,
+        val config: LuckyChestConfig,
+        val permNode: String,
+        val worldsLower: Set<String>,
+        val materials: Set<Material>,
+        val unknownBlocks: Set<String>,
+    )
+
+    private class CompiledLucky(
+        val cratesRef: Map<String, CrateConfig>,
+        val entries: List<CompiledEntry>,
+    )
+
+    @Volatile
+    private var compiled: CompiledLucky? = null
+
     private val playerPlacedBlocks = object : LinkedHashSet<BlockPos>() {}
     private val disabledPlayers = ConcurrentHashMap.newKeySet<UUID>()
 
+    private fun activeEntries(): List<CompiledEntry> {
+        val current = plugin.crates
+        compiled?.let { if (it.cratesRef === current) return it.entries }
+        val built = ArrayList<CompiledEntry>()
+        for ([id, crate] in current) {
+            if (!crate.enabled || crate.obtain != ObtainMethod.LUCKY_CHEST) continue
+            val lc = crate.luckyChest ?: continue
+            if (lc.chance <= 0.0) continue
+            val worlds = if (lc.worlds.isEmpty()) emptySet() else lc.worlds.mapTo(HashSet(lc.worlds.size)) { it.lowercase() }
+            val mats = EnumSet.noneOf(Material::class.java)
+            val unknown = HashSet<String>()
+            for (raw in lc.blocks) {
+                val mat = Material.matchMaterial(raw)
+                if (mat != null) mats.add(mat) else unknown.add(raw.uppercase())
+            }
+            built.add(CompiledEntry(id, crate, lc, "${Permissions.LUCKY_CHEST}.$id", worlds, mats, unknown))
+        }
+        compiled = CompiledLucky(current, built)
+        return built
+    }
+
     fun recordPlacedBlock(block: Block) {
-        if (plugin.config.data.luckyChest.allowPlacedBlocks) return
+        if (plugin.config.data.luckyChest.allowPlacedBlocks || activeEntries().isEmpty()) return
         val pos = BlockPos(block.world.name, block.x, block.y, block.z)
         synchronized(playerPlacedBlocks) {
             playerPlacedBlocks.remove(pos)
@@ -39,13 +83,16 @@ class LuckyChestService(private val plugin: XaliCrates) {
     }
 
     fun clearPlacedBlock(block: Block): Boolean {
-        val pos = BlockPos(block.world.name, block.x, block.y, block.z)
-        return synchronized(playerPlacedBlocks) { playerPlacedBlocks.remove(pos) }
+        synchronized(playerPlacedBlocks) {
+            if (playerPlacedBlocks.isEmpty()) return false
+            val pos = BlockPos(block.world.name, block.x, block.y, block.z)
+            return playerPlacedBlocks.remove(pos)
+        }
     }
 
     /** Tracks piston-shifted blocks as player-placed so piston + Silk Touch cannot farm lucky chests. */
     fun handlePistonMove(blocks: List<Block>, direction: org.bukkit.block.BlockFace) {
-        if (blocks.isEmpty() || plugin.config.data.luckyChest.allowPlacedBlocks) return
+        if (blocks.isEmpty() || plugin.config.data.luckyChest.allowPlacedBlocks || activeEntries().isEmpty()) return
         synchronized(playerPlacedBlocks) {
             val movedTargets = ArrayList<BlockPos>(blocks.size)
             for (block in blocks) {
@@ -80,33 +127,41 @@ class LuckyChestService(private val plugin: XaliCrates) {
 
     /** Called on [org.bukkit.event.block.BlockBreakEvent] (on the block/player region thread). */
     fun handleBlockBreak(player: Player, block: Block, random: Random = Random.Default): Boolean {
+        val entries = activeEntries()
+        if (entries.isEmpty()) return false
         val wasPlaced = clearPlacedBlock(block)
         if (wasPlaced && !plugin.config.data.luckyChest.allowPlacedBlocks) return false
         if (!isEnabledFor(player.uniqueId)) return false
         if (player.gameMode == GameMode.CREATIVE && !plugin.config.data.luckyChest.allowCreative) return false
 
-        val blockMat = block.type.name
-        val worldName = block.world.name
+        val blockType = block.type
+        val worldLower = block.world.name.lowercase()
+        val isTileBlock by lazy(LazyThreadSafetyMode.NONE) { block.state is TileState }
 
-        for ([id, crate] in plugin.crates) {
-            if (!crate.enabled || crate.obtain != ObtainMethod.LUCKY_CHEST) continue
-            val lc = crate.luckyChest ?: continue
-            if (lc.requirePermission && !player.hasPermission(Permissions.LUCKY_CHEST) && !player.hasPermission("${Permissions.LUCKY_CHEST}.$id")) {
+        for (entry in entries) {
+            val id = entry.id
+            val crate = entry.crate
+            val lc = entry.config
+            if (lc.requirePermission && !player.hasPermission(Permissions.LUCKY_CHEST) && !player.hasPermission(entry.permNode)) {
                 continue
             }
-            if (lc.worlds.isNotEmpty() && lc.worlds.none { it.equals(worldName, ignoreCase = true) }) continue
+            if (entry.worldsLower.isNotEmpty() && worldLower !in entry.worldsLower) continue
+            val explicitlyWhitelisted = lc.blockFilter == BlockFilterMode.WHITELIST && lc.blocks.isNotEmpty() &&
+                (blockType in entry.materials || (entry.unknownBlocks.isNotEmpty() && blockType.name in entry.unknownBlocks))
             if (lc.blocks.isNotEmpty()) {
-                val listed = lc.blocks.any { it.equals(blockMat, ignoreCase = true) }
+                val listed = blockType in entry.materials || (entry.unknownBlocks.isNotEmpty() && blockType.name in entry.unknownBlocks)
                 val allowed = if (lc.blockFilter == BlockFilterMode.WHITELIST) listed else !listed
                 if (!allowed) continue
             }
-            if (lc.chance <= 0.0 || random.nextDouble(0.0, 100.0) >= lc.chance) continue
+            val giveItem = lc.giveItemInstead ?: plugin.config.data.luckyChest.giveItemInstead
+            // Never replace a container/spawner/tile entity block with a lucky chest unless explicitly whitelisted.
+            if (!giveItem && !explicitlyWhitelisted && isTileBlock) continue
+            if (random.nextDouble(0.0, 100.0) >= lc.chance) continue
 
             val event = LuckyChestSpawnEvent(player, id, block, block.location)
             plugin.server.pluginManager.callEvent(event)
             if (event.isCancelled) continue
 
-            val giveItem = lc.giveItemInstead ?: plugin.config.data.luckyChest.giveItemInstead
             if (giveItem) {
                 plugin.keys.givePhysicalCrates(player, id, 1)
             } else {

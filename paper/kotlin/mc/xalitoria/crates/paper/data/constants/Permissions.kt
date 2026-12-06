@@ -10,6 +10,7 @@ object Permissions {
     const val CLAIM = "xalicrates.claim"
     const val PREVIEW = "xalicrates.preview"
     const val HISTORY = "xalicrates.history"
+    const val TOP = "xalicrates.top"
     const val LUCKY_CHEST = "xalicrates.luckychest"
     const val LUCKY_CHEST_TOGGLE = "xalicrates.luckychest.toggle"
     const val PLACE_BYPASS = "xalicrates.place.bypass"
@@ -29,6 +30,7 @@ object Permissions {
         CLAIM to PermissionDefault.TRUE,
         PREVIEW to PermissionDefault.TRUE,
         HISTORY to PermissionDefault.TRUE,
+        TOP to PermissionDefault.TRUE,
         LUCKY_CHEST to PermissionDefault.TRUE,
         LUCKY_CHEST_TOGGLE to PermissionDefault.TRUE,
         PLACE_BYPASS to PermissionDefault.OP,

@@ -53,8 +53,10 @@ enum class KeyRejection {
     REVOKED,
 }
 
+/** One physical key serial rejected during a spend attempt, with its [reason] and optional DB [record]. */
 data class RejectedKey(val serial: UUID, val reason: KeyRejection, val record: KeyRecord?)
 
+/** Partitioned outcome of [PhysicalKeyRepository.spend], separating [spent] serials from [rejected] ones. */
 data class SpendResult(val spent: List<UUID>, val rejected: List<RejectedKey>)
 
 /**
@@ -93,10 +95,92 @@ object PhysicalKeyRepository {
     private fun JdbcTransaction.read(serial: UUID): KeyRecord? =
         PhysicalKeyTable.selectAll().where { PhysicalKeyTable.serial eq serial.toKotlinUuid() }.singleOrNull()?.toRecord()
 
+    private const val CHUNK_SIZE = 500
+
     private fun JdbcTransaction.use(serials: List<UUID>, crateId: String, by: KeyUser, state: KeyState, now: Long): SpendResult {
         require(state != KeyState.ACTIVE) { "a key is not used by making it active" }
+        if (serials.isEmpty()) return SpendResult(emptyList(), emptyList())
         val spent = mutableListOf<UUID>()
         val rejected = mutableListOf<RejectedKey>()
+        val byUuid = by.id.toKotlinUuid()
+        val byName = by.name.take(32)
+        if (serials.size > 1 && serials.toSet().size == serials.size) {
+            // Fast batch path for distinct serials (the common case for batch opens and deposits).
+            for (chunk in serials.chunked(CHUNK_SIZE)) {
+                val kotlinIds = chunk.map { it.toKotlinUuid() }
+                val before = PhysicalKeyTable.selectAll()
+                    .where { PhysicalKeyTable.serial inList kotlinIds }
+                    .associate { row ->
+                        val rec = row.toRecord()
+                        rec.serial to rec
+                    }
+                val activeSerials = ArrayList<UUID>(chunk.size)
+                val preRejected = HashMap<UUID, RejectedKey>()
+                for (serial in chunk) {
+                    val record = before[serial]
+                    if (record != null && record.crateId == crateId && record.state == KeyState.ACTIVE) {
+                        activeSerials.add(serial)
+                    } else {
+                        val reason = when {
+                            record == null -> KeyRejection.UNKNOWN
+                            record.crateId != crateId -> KeyRejection.WRONG_CRATE
+                            record.state == KeyState.REVOKED -> KeyRejection.REVOKED
+                            else -> KeyRejection.USED
+                        }
+                        preRejected[serial] = RejectedKey(serial, reason, record)
+                    }
+                }
+                val activeKotlinIds = activeSerials.map { it.toKotlinUuid() }
+                val updated = if (activeKotlinIds.isEmpty()) 0 else PhysicalKeyTable.update({
+                    (PhysicalKeyTable.serial inList activeKotlinIds) and
+                        (PhysicalKeyTable.crateId eq crateId) and
+                        (PhysicalKeyTable.state eq KeyState.ACTIVE)
+                }) {
+                    it[PhysicalKeyTable.state] = state
+                    it[usedBy] = byUuid
+                    it[usedByName] = byName
+                    it[usedAt] = now
+                }
+                if (updated == activeSerials.size) {
+                    for (serial in chunk) {
+                        val rej = preRejected[serial]
+                        if (rej != null) rejected.add(rej) else spent.add(serial)
+                    }
+                    continue
+                }
+                // A concurrent transaction raced on one of activeSerials between SELECT and UPDATE.
+                val after = PhysicalKeyTable.selectAll()
+                    .where { PhysicalKeyTable.serial inList activeKotlinIds }
+                    .associate { row ->
+                        val rec = row.toRecord()
+                        rec.serial to rec
+                    }
+                var remainingSpent = updated
+                for (serial in chunk) {
+                    val pre = preRejected[serial]
+                    if (pre != null) {
+                        rejected.add(pre)
+                        continue
+                    }
+                    val record = after[serial]
+                    if (remainingSpent > 0 && record != null && record.crateId == crateId &&
+                        record.state == state && record.usedBy == by.id && record.usedAt == now
+                    ) {
+                        spent.add(serial)
+                        remainingSpent--
+                    } else {
+                        val reason = when {
+                            record == null -> KeyRejection.UNKNOWN
+                            record.crateId != crateId -> KeyRejection.WRONG_CRATE
+                            record.state == KeyState.REVOKED -> KeyRejection.REVOKED
+                            else -> KeyRejection.USED
+                        }
+                        rejected.add(RejectedKey(serial, reason, record))
+                    }
+                }
+            }
+            return SpendResult(spent, rejected)
+        }
         for (serial in serials) {
             val updated = PhysicalKeyTable.update({
                 (PhysicalKeyTable.serial eq serial.toKotlinUuid()) and
@@ -104,8 +188,8 @@ object PhysicalKeyRepository {
                     (PhysicalKeyTable.state eq KeyState.ACTIVE)
             }) {
                 it[PhysicalKeyTable.state] = state
-                it[usedBy] = by.id.toKotlinUuid()
-                it[usedByName] = by.name.take(32)
+                it[usedBy] = byUuid
+                it[usedByName] = byName
                 it[usedAt] = now
             }
             if (updated == 1) {
@@ -171,16 +255,21 @@ object PhysicalKeyRepository {
     suspend fun restore(serials: List<UUID>, by: UUID): Int {
         if (serials.isEmpty()) return 0
         return dbTransaction {
-            PhysicalKeyTable.update({
-                (PhysicalKeyTable.serial inList serials.map { it.toKotlinUuid() }) and
-                    (PhysicalKeyTable.usedBy eq by.toKotlinUuid()) and
-                    (PhysicalKeyTable.state inList [KeyState.OPENED, KeyState.TAKEN])
-            }) {
-                it[state] = KeyState.ACTIVE
-                it[usedBy] = null
-                it[usedByName] = null
-                it[usedAt] = 0L
+            val byUuid = by.toKotlinUuid()
+            var total = 0
+            for (chunk in serials.chunked(CHUNK_SIZE)) {
+                total += PhysicalKeyTable.update({
+                    (PhysicalKeyTable.serial inList chunk.map { it.toKotlinUuid() }) and
+                        (PhysicalKeyTable.usedBy eq byUuid) and
+                        (PhysicalKeyTable.state inList [KeyState.OPENED, KeyState.TAKEN])
+                }) {
+                    it[state] = KeyState.ACTIVE
+                    it[usedBy] = null
+                    it[usedByName] = null
+                    it[usedAt] = 0L
+                }
             }
+            total
         }
     }
 
@@ -190,13 +279,14 @@ object PhysicalKeyRepository {
      */
     suspend fun convertToVirtual(player: UUID, crateId: String, serials: List<UUID>, untracked: Int = 0): Int = dbTransaction {
         var converted = untracked
-        for (serial in serials) {
+        val playerUuid = player.toKotlinUuid()
+        for (chunk in serials.distinct().chunked(CHUNK_SIZE)) {
             converted += PhysicalKeyTable.update({
-                (PhysicalKeyTable.serial eq serial.toKotlinUuid()) and
+                (PhysicalKeyTable.serial inList chunk.map { it.toKotlinUuid() }) and
                     (PhysicalKeyTable.crateId eq crateId) and
                     (
                         (PhysicalKeyTable.state eq KeyState.ACTIVE) or
-                            ((PhysicalKeyTable.state inList [KeyState.OPENED, KeyState.TAKEN]) and (PhysicalKeyTable.usedBy eq player.toKotlinUuid()))
+                            ((PhysicalKeyTable.state inList [KeyState.OPENED, KeyState.TAKEN]) and (PhysicalKeyTable.usedBy eq playerUuid))
                         )
             }) {
                 it[state] = KeyState.CONVERTED

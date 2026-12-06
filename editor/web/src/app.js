@@ -9,7 +9,7 @@ import { el, syncRegistryDatalists } from './form.js'
 import { promptModal } from './modal.js'
 import { PackTab } from './packTab.js'
 import { RawTab } from './rawTab.js'
-import { assetSettings, configureRenderer, loadResourcePack, PACK_FORMATS, registerResolvedItems, renderEnv } from './renderer.js'
+import { assetSettings, clearResolvedItems, configureRenderer, loadResourcePack, PACK_FORMATS, registerResolvedItems, renderEnv } from './renderer.js'
 import { loadSchema } from './schema.js'
 import { createSource, DirectSource, isSafeEndpoint, parseLinkInput } from './source.js'
 import { RelaySource } from './relay.js'
@@ -23,7 +23,11 @@ function readDraft() {
     const raw = localStorage.getItem(DRAFT_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (parsed && typeof parsed.crates === 'object' && typeof parsed.animations === 'object') return parsed
+    if (
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+      parsed.crates && typeof parsed.crates === 'object' && !Array.isArray(parsed.crates) &&
+      parsed.animations && typeof parsed.animations === 'object' && !Array.isArray(parsed.animations)
+    ) return parsed
   } catch { /* ignore storage errors */ }
   return null
 }
@@ -105,14 +109,17 @@ export async function boot() {
     source = nextSource
     serverOffline = false
     offlineMessage = ''
+    clearResolvedItems()
 
     assetSettings.skinProxy = source.mode === 'local' ? null : (url) => source.skin(url)
 
-    info = await source.info()
+    const nextInfo = await nextSource.info()
+    if (source !== nextSource) return
+    info = nextInfo
     if (info.serverVersion) {
       configureRenderer({ version: info.serverVersion })
     }
-    if (info.shared && !info.readOnly && !source.from) {
+    if (info.shared && !info.readOnly && !nextSource.from) {
       const savedName = sessionStorage.getItem('xc-editor-from') || ''
       const who = await promptModal({
         title: 'Shared Editor Session',
@@ -121,9 +128,10 @@ export async function boot() {
         placeholder: 'Your name',
         confirmText: 'Continue',
       })
+      if (source !== nextSource) return
       const cleanWho = (who || 'guest').trim().slice(0, 32) || 'guest'
       sessionStorage.setItem('xc-editor-from', cleanWho)
-      source.from = cleanWho
+      nextSource.from = cleanWho
     }
 
     if (!keepCurrent) {
@@ -132,7 +140,8 @@ export async function boot() {
       store.dirty.clear()
       for (const id of info.crates ?? []) {
         try {
-          const crate = await source.loadCrate(id)
+          const crate = await nextSource.loadCrate(id)
+          if (source !== nextSource) return
           if (crate) store.setCrate(id, crate, { markDirty: false, recordUndo: false })
         } catch (e) {
           console.warn(`Could not load crate ${id}:`, e)
@@ -140,7 +149,8 @@ export async function boot() {
       }
       for (const id of info.animations ?? []) {
         try {
-          const anim = await source.loadAnimation(id)
+          const anim = await nextSource.loadAnimation(id)
+          if (source !== nextSource) return
           if (anim) store.setAnimation(id, anim, { markDirty: false, recordUndo: false })
         } catch (e) {
           console.warn(`Could not load animation ${id}:`, e)
@@ -154,30 +164,42 @@ export async function boot() {
       }
     }
 
-    statusText = source.mode === 'local'
+    statusText = nextSource.mode === 'local'
       ? 'Standalone local mode'
       : info.ipVerified === false
         ? `Connected (${info.owner}) · IP approval required`
-        : `Connected to ${info.plugin} (${source.mode})`
-    statusKind = source.mode === 'local' ? '' : (info.ipVerified === false ? 'shared' : 'live')
+        : `Connected to ${info.plugin} (${nextSource.mode})`
+    statusKind = nextSource.mode === 'local' ? '' : (info.ipVerified === false ? 'shared' : 'live')
 
     // Fetch server registries, glyphs, custom item metadata, and pack in the background.
-    source.registries().then(syncRegistryDatalists).catch(() => {})
-    source.glyphs().then((list) => { renderEnv.glyphCatalog = list ?? []; render() }).catch(() => {})
-    loadServerPack(info, source).catch(() => {})
+    const allAnims = () => [...new Set([...(info.builtinAnimations ?? schema.builtinAnimations ?? []), ...Object.keys(store.animations)])].sort()
+    syncRegistryDatalists({ animations: allAnims() })
+    nextSource.registries().then((regs) => { if (source === nextSource) syncRegistryDatalists({ ...regs, animations: allAnims() }) }).catch(() => {})
+    nextSource.glyphs().then((list) => { if (source === nextSource) { renderEnv.glyphCatalog = list ?? []; render() } }).catch(() => {})
+    loadServerPack(info, nextSource).catch(() => {})
 
     const customMats = new Set()
+    const collectMat = (m) => {
+      if (typeof m === 'string' && m.includes(':') && !m.startsWith('minecraft:')) customMats.add(m)
+    }
     for (const crate of Object.values(store.crates)) {
-      for (const m of [
-        crate?.['crate-item']?.material,
-        crate?.key?.item?.material,
-        ...Object.values(crate?.rewards ?? {}).map((r) => r?.['display-item']?.material),
-      ]) {
-        if (typeof m === 'string' && m.includes(':') && !m.startsWith('minecraft:')) customMats.add(m)
+      collectMat(crate?.['crate-item']?.material)
+      collectMat(crate?.key?.item?.material)
+      for (const r of Object.values(crate?.rewards ?? {})) {
+        collectMat(r?.['display-item']?.material)
+        for (const it of r?.items ?? []) collectMat(it?.material)
       }
     }
+    for (const anim of Object.values(store.animations)) {
+      for (const f of Object.values(anim?.fillers ?? {})) collectMat(f?.material)
+      collectMat(anim?.['closed-select-item']?.material)
+      collectMat(anim?.['reveal-item']?.material)
+      collectMat(anim?.['next-stage-item']?.material)
+    }
     if (customMats.size > 0) {
-      source.items([...customMats]).then((resolved) => { registerResolvedItems(resolved); render() }).catch(() => {})
+      nextSource.items([...customMats]).then((resolved) => {
+        if (source === nextSource) { registerResolvedItems(resolved); render() }
+      }).catch(() => {})
     }
   }
 
@@ -304,11 +326,23 @@ export async function boot() {
   }
 
   async function saveActive() {
+    if (activeTab === 'raw' && !rawTab.flush()) {
+      statusText = rawTab.parseError || 'Fix YAML syntax errors before saving'
+      statusKind = 'err'
+      render()
+      return
+    }
     const { kind, id } = store.active
     await saveDoc(kind, id)
   }
 
   async function saveAllDirty() {
+    if (activeTab === 'raw' && !rawTab.flush()) {
+      statusText = rawTab.parseError || 'Fix YAML syntax errors before saving'
+      statusKind = 'err'
+      render()
+      return
+    }
     const keys = [...store.dirty]
     for (const key of keys) {
       const [kind, ...rest] = key.split(':')
@@ -325,7 +359,7 @@ export async function boot() {
     a.href = url
     a.download = `${id}.yml`
     a.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   async function openConnectDialog({ keepCurrent = false } = {}) {
@@ -490,6 +524,12 @@ export async function boot() {
               Object.assign(store.crates, savedDraft.crates ?? {})
               Object.assign(store.animations, savedDraft.animations ?? {})
               for (const k of savedDraft.dirty ?? []) store.dirty.add(k)
+              if (!store.active.id) {
+                const firstCrate = Object.keys(store.crates)[0]
+                const firstAnim = Object.keys(store.animations)[0]
+                if (firstCrate) store.select('crate', firstCrate)
+                else if (firstAnim) store.select('animation', firstAnim)
+              }
               savedDraft = null
               clearDraft()
               showToast('Restored unsaved draft')
@@ -521,6 +561,9 @@ export async function boot() {
             if (kind === 'crate') {
               activeTab = 'crates'
               cratesTab.jumpToPath(p.path)
+            } else if (kind === 'animation') {
+              activeTab = 'animations'
+              animationsTab.jumpToPath(p.path)
             }
           },
         },

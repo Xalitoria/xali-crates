@@ -178,16 +178,25 @@ object CrateRegistry {
 
     fun deleteAnimationFile(animsDir: Path, id: String): Boolean {
         val clean = id.lowercase()
-        val yml = Files.deleteIfExists(animsDir.resolve("$clean.yml"))
-        val yaml = Files.deleteIfExists(animsDir.resolve("$clean.yaml"))
-        return yml || yaml
+        if (!Validation.ID_PATTERN.matches(clean)) return false
+        var deleted = false
+        for (ext in listOf("yml", "yaml")) {
+            val file = animsDir.resolve("$clean.$ext")
+            if (file.exists()) {
+                Files.move(file, file.resolveSibling("${file.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
+                deleted = true
+            }
+        }
+        return deleted
     }
 
-    private fun atomicWrite(target: Path, content: String) {
+    private val writeLock = Any()
+
+    private fun atomicWrite(target: Path, content: String) = synchronized(writeLock) {
         if (target.exists()) {
             Files.copy(target, target.resolveSibling("${target.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
         }
-        val tmp = target.resolveSibling("${target.fileName}.tmp")
+        val tmp = Files.createTempFile(target.parent, ".${target.fileName}.", ".tmp")
         try {
             tmp.writeText(content)
             try {

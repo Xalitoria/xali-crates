@@ -110,7 +110,10 @@ function legacyGradients(text) {
   })
 }
 
-const miniColor = (text) => (COLORS[NAMED[text.toLowerCase()]] ?? colorOf(text))
+const miniColor = (text) => {
+  const key = text.toLowerCase()
+  return (Object.hasOwn(NAMED, key) ? COLORS[NAMED[key]] : null) ?? colorOf(text)
+}
 
 function miniGradients(text) {
   return text.replace(/<(gradient|rainbow)((?::[^<>:]*)*)>([\s\S]*?)(?:<\/\1>|$)/gi, (whole, kind, args, inner) => {
@@ -170,9 +173,9 @@ export function runs(text) {
       const bukkit = source.slice(i).match(/^[&§]x((?:[&§][0-9a-f]){6}|(?:[&§][0-9a-f]){3})/i)
       if (bukkit) { legacy(colorOf(bukkit[1].replace(/[&§]/g, ''))); i += bukkit[0].length - 1; continue }
       const code = next.toLowerCase()
-      if (code in COLORS) { legacy(COLORS[code]); i++; continue }
+      if (Object.hasOwn(COLORS, code)) { legacy(COLORS[code]); i++; continue }
       if (code === 'r') { flush(); style = {}; colorStack.length = 0; fontStack.length = 0; shadowStack.length = 0; i++; continue }
-      if (code in STYLES && DECOR.test(code)) { set({ [STYLES[code]]: true }); i++; continue }
+      if (Object.hasOwn(STYLES, code) && DECOR.test(code)) { set({ [STYLES[code]]: true }); i++; continue }
     }
     if (c === '{' && next === '#') {
       const named = source.slice(i).match(/^\{#([0-9a-z]{3,}?)}/i)
@@ -191,7 +194,8 @@ export function runs(text) {
 
         // Nexo / Oraxen horizontal pixel shift: `<shift:-18>` or `<s:8>`
         if ((name === 'shift' || name === 's' || name === 'space') && !closing && args.length >= 1 && /^-?\d+$/.test(args[0].trim())) {
-          const pixels = parseInt(args[0].trim(), 10)
+          const parsed = parseInt(args[0].trim(), 10)
+          const pixels = Math.max(-2048, Math.min(2048, parsed))
           flush()
           if (pixels !== 0) out.push({ text: '', shift: pixels })
           i = end
@@ -212,14 +216,14 @@ export function runs(text) {
         }
         const hexColor = body.match(/^#[0-9a-f]{6}$/i)
         if (hexColor) { if (closing) popColor(); else pushColor(body.toLowerCase()); i = end; continue }
-        if (name in NAMED) { if (closing) popColor(); else pushColor(COLORS[NAMED[name]]); i = end; continue }
+        if (Object.hasOwn(NAMED, name)) { if (closing) popColor(); else pushColor(COLORS[NAMED[name]]); i = end; continue }
         if (name === 'color' || name === 'colour' || name === 'c') {
           if (closing) popColor()
           else pushColor((args[0] && miniColor(args[0])) ?? undefined)
           i = end
           continue
         }
-        if (name in STYLES && !/^[k-o]$/.test(name)) { set({ [STYLES[name]]: !closing && !negated }); i = end; continue }
+        if (Object.hasOwn(STYLES, name) && !/^[k-o]$/.test(name)) { set({ [STYLES[name]]: !closing && !negated }); i = end; continue }
         if (name === 'font') {
           if (closing) popFont()
           else pushFont(args.join(':') || undefined)

@@ -60,7 +60,7 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         for ([source, list] in problems) {
             for (p in list) {
                 val color = if (p.severity == ConfigProblem.Severity.ERROR) "&cERROR" else "&eWARN"
-                sender send "$color &f${source.toString().verbatim()} &7(${p.path.verbatim()}): &r${p.message.verbatim()}"
+                sender send "$color &f${source.verbatim()} &7(${p.path.verbatim()}): &r${p.message.verbatim()}"
             }
         }
     }

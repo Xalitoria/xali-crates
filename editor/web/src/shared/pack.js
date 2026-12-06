@@ -94,7 +94,24 @@ export class Pack {
     this.packFormat = targetPackFormat ?? this.meta.packFormat
     this.fontCache = new Map()
     this.urlCache = new Map()
+    this._overlayCache = new Map()
+    this._glyphFontIndex = null
+    this._disposed = false
     this.namespaces = [...new Set(zip.list().map((p) => p.match(/^(?:[^/]+\/)?assets\/([^/]+)\//)?.[1]).filter(Boolean))].sort()
+  }
+
+  /** Re-evaluates version overlays and font providers for a new [targetPackFormat], releasing previous cached bitmaps/URLs. */
+  async setPackFormat(targetPackFormat) {
+    if (this._disposed) return false
+    const effectiveFormat = targetPackFormat ?? this.meta.packFormat
+    if (effectiveFormat === this.packFormat) return false
+    const overlays = activeOverlays(this.meta, effectiveFormat)
+    const fonts = await readFontsWithOverlays(this.zip, overlays)
+    if (this._disposed) return false
+    this._releaseCaches()
+    this.packFormat = effectiveFormat
+    this.fontProviders = fonts
+    return true
   }
 
   static async load(blob, label = 'resource pack', targetPackFormat = null) {
@@ -111,7 +128,11 @@ export class Pack {
 
   /** Resolves [assetPath] (`assets/...`) through active overlays matching [targetPackFormat], then pack root. */
   resolvePath(assetPath, targetPackFormat = this.packFormat) {
-    const overlays = activeOverlays(this.meta, targetPackFormat)
+    let overlays = this._overlayCache.get(targetPackFormat)
+    if (!overlays) {
+      overlays = activeOverlays(this.meta, targetPackFormat)
+      this._overlayCache.set(targetPackFormat, overlays)
+    }
     for (const dir of overlays) {
       const candidate = `${dir}/${assetPath}`
       if (this.zip.has(candidate)) return candidate
@@ -135,8 +156,38 @@ export class Pack {
 
   fontKeys() { return [...this.fontProviders.keys()].sort() }
 
+  /**
+   * Maps each bitmap character defined in the pack's font JSONs to its font key (with `minecraft:default` first),
+   * without decoding any PNG spritesheets.
+   * @returns {Map<string, string>}
+   */
+  glyphFontIndex() {
+    if (this._glyphFontIndex) return this._glyphFontIndex
+    const found = new Map()
+    const keys = [...this.fontProviders.keys()].sort((a, b) => (b === DEFAULT_FONT) - (a === DEFAULT_FONT) || (a < b ? -1 : a > b ? 1 : 0))
+    for (const key of keys) {
+      for (const provider of flatten(this.fontProviders, key)) {
+        if (provider.type !== 'bitmap' || !Array.isArray(provider.chars)) continue
+        for (const row of provider.chars) {
+          for (const ch of cells(row)) {
+            if (ch !== '\u0000' && !found.has(ch)) found.set(ch, key)
+          }
+        }
+      }
+    }
+    this._glyphFontIndex = found
+    return found
+  }
+
   font(fontKey = DEFAULT_FONT) {
-    if (!this.fontCache.has(fontKey)) this.fontCache.set(fontKey, this.buildFont(fontKey))
+    if (this._disposed) return Promise.resolve(new Font(new Map(), new Map(), null))
+    if (!this.fontCache.has(fontKey)) {
+      const pending = this.buildFont(fontKey).catch((err) => {
+        if (this.fontCache.get(fontKey) === pending) this.fontCache.delete(fontKey)
+        throw err
+      })
+      this.fontCache.set(fontKey, pending)
+    }
     return this.fontCache.get(fontKey)
   }
 
@@ -153,15 +204,33 @@ export class Pack {
   }
 
   async image(path) {
+    if (this._disposed) return null
     const resolved = this.resolvePath(path)
     if (!resolved) return null
-    try { return await createImageBitmap(new Blob([await this.zip.bytes(resolved)], { type: 'image/png' })) } catch { return null }
+    try {
+      const img = await createImageBitmap(new Blob([await this.zip.bytes(resolved)], { type: 'image/png' }))
+      if (this._disposed) {
+        try { img.close() } catch { /* already closed */ }
+        return null
+      }
+      return img
+    } catch { return null }
   }
 
   async url(path) {
+    if (this._disposed) return null
     const resolved = this.resolvePath(path)
     if (!resolved) return null
-    if (!this.urlCache.has(resolved)) this.urlCache.set(resolved, this.zip.bytes(resolved).then((b) => URL.createObjectURL(new Blob([b], { type: 'image/png' }))))
+    if (!this.urlCache.has(resolved)) {
+      const pending = this.zip.bytes(resolved).then((b) => {
+        if (this._disposed) return null
+        return URL.createObjectURL(new Blob([b], { type: 'image/png' }))
+      }).catch((err) => {
+        if (this.urlCache.get(resolved) === pending) this.urlCache.delete(resolved)
+        throw err
+      })
+      this.urlCache.set(resolved, pending)
+    }
     return this.urlCache.get(resolved)
   }
 
@@ -199,12 +268,32 @@ export class Pack {
     }
   }
 
-  dispose() {
+  _releaseCaches() {
     for (const pending of this.urlCache.values()) {
       Promise.resolve(pending).then((url) => { if (url) URL.revokeObjectURL(url) }).catch(() => {})
     }
+    const closed = new Set()
+    for (const pending of this.fontCache.values()) {
+      Promise.resolve(pending).then((font) => {
+        if (!font?.glyphs) return
+        for (const glyph of font.glyphs.values()) {
+          const img = glyph?.image
+          if (img && typeof img.close === 'function' && !closed.has(img)) {
+            closed.add(img)
+            try { img.close() } catch { /* already closed */ }
+          }
+        }
+      }).catch(() => {})
+    }
     this.urlCache.clear()
     this.fontCache.clear()
+    this._overlayCache.clear()
+    this._glyphFontIndex = null
+  }
+
+  dispose() {
+    this._disposed = true
+    this._releaseCaches()
   }
 }
 
@@ -234,12 +323,24 @@ async function readFontsWithOverlays(zip, overlays) {
 }
 
 export async function buildFont(providers, load, loadBytes = null) {
+  const bitmapProviders = providers.filter((p) => p.type === 'bitmap' && p.file && Array.isArray(p.chars) && p.chars.length > 0)
+  const loadedByIndex = new Array(bitmapProviders.length)
+  // Decode bitmap sheets concurrently (bounded to 8 in-flight) while applying glyphs in exact provider priority order.
+  const concurrency = Math.min(8, bitmapProviders.length)
+  let next = 0
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (true) {
+      const idx = next++
+      if (idx >= bitmapProviders.length) break
+      loadedByIndex[idx] = await load(bitmapProviders[idx].file)
+    }
+  }))
   const glyphs = new Map()
-  for (const provider of providers) {
-    if (provider.type !== 'bitmap' || !provider.file) continue
-    const loaded = await load(provider.file)
+  const usedImages = new Set()
+  for (let i = 0; i < bitmapProviders.length; i++) {
+    const provider = bitmapProviders[i]
+    const loaded = loadedByIndex[i]
     if (!loaded) continue
-    if (!Array.isArray(provider.chars) || provider.chars.length === 0) continue
     const rows = provider.chars.map(cells)
     const columns = Math.max(0, ...rows.map((r) => r.length))
     if (columns <= 0 || rows.length <= 0) continue
@@ -252,7 +353,15 @@ export async function buildFont(providers, load, loadBytes = null) {
       if (character === '\u0000' || glyphs.has(character)) return
       const width = visibleWidth(loaded.pixels, loaded.width, c * sw, r * sh, sw, sh)
       glyphs.set(character, new Glyph(loaded.image, c * sw, r * sh, sw, sh, provider.ascent ?? 0, height, Math.round(width * scale) + 1))
+      usedImages.add(loaded.image)
     }))
+  }
+  // Close any decoded spritesheet whose characters were all shadowed or skipped so GPU bitmaps do not leak.
+  for (const loaded of loadedByIndex) {
+    const img = loaded?.image
+    if (img && !usedImages.has(img) && typeof img.close === 'function') {
+      try { img.close() } catch { /* already closed */ }
+    }
   }
   const hex = providers.filter((p) => p.type === 'unihex' && p.hex_file)
   const late = hex.length && loadBytes ? new UnihexSet(hex, loadBytes, (picture, advance) => {
@@ -263,11 +372,20 @@ export async function buildFont(providers, load, loadBytes = null) {
   return new Font(glyphs, spaces(providers), late)
 }
 
+let _pixelCanvas = null
+let _pixelCtx = null
+
 function readPixels(image) {
-  const canvas = new OffscreenCanvas(image.width, image.height)
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  ctx.drawImage(image, 0, 0)
-  return ctx.getImageData(0, 0, image.width, image.height).data
+  if (!_pixelCanvas) {
+    _pixelCanvas = new OffscreenCanvas(image.width, image.height)
+    _pixelCtx = _pixelCanvas.getContext('2d', { willReadFrequently: true })
+  } else {
+    if (_pixelCanvas.width < image.width) _pixelCanvas.width = image.width
+    if (_pixelCanvas.height < image.height) _pixelCanvas.height = image.height
+  }
+  _pixelCtx.clearRect(0, 0, image.width, image.height)
+  _pixelCtx.drawImage(image, 0, 0)
+  return _pixelCtx.getImageData(0, 0, image.width, image.height).data
 }
 
 function visibleWidth(pixels, stride, x0, y0, width, height) {

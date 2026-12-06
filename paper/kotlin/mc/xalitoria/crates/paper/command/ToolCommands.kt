@@ -66,13 +66,43 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                     .executes { run(it) { sender -> showPlaced(sender, str(it, "crate"), 1) } }
                     .then(amountArg("page").executes { run(it) { sender -> showPlaced(sender, str(it, "crate"), num(it, "page")) } }),
             ),
-        Commands.literal("reset").permission(Permissions.ADMIN).then(
-            Commands.literal("cooldown").then(
-                playerArg()
-                    .executes { run(it) { sender -> resetCooldown(sender, str(it, "player"), null) } }
-                    .then(crateArg().executes { run(it) { sender -> resetCooldown(sender, str(it, "player"), str(it, "crate")) } }),
+        Commands.literal("reset").permission(Permissions.ADMIN)
+            .then(
+                Commands.literal("cooldown").then(
+                    playerArg()
+                        .executes { run(it) { sender -> resetCooldown(sender, str(it, "player"), null) } }
+                        .then(crateArg().executes { run(it) { sender -> resetCooldown(sender, str(it, "player"), str(it, "crate")) } }),
+                ),
+            )
+            .then(
+                Commands.literal("wins")
+                    .then(
+                        Commands.literal("all")
+                            .executes { run(it) { sender -> resetWinsAll(sender, null, null) } }
+                            .then(
+                                crateArg()
+                                    .executes { run(it) { sender -> resetWinsAll(sender, str(it, "crate"), null) } }
+                                    .then(
+                                        Commands.argument("reward", StringArgumentType.word())
+                                            .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
+                                            .executes { run(it) { sender -> resetWinsAll(sender, str(it, "crate"), str(it, "reward")) } },
+                                    ),
+                            ),
+                    )
+                    .then(
+                        playerArg()
+                            .executes { run(it) { sender -> resetWinsPlayer(sender, str(it, "player"), null, null) } }
+                            .then(
+                                crateArg()
+                                    .executes { run(it) { sender -> resetWinsPlayer(sender, str(it, "player"), str(it, "crate"), null) } }
+                                    .then(
+                                        Commands.argument("reward", StringArgumentType.word())
+                                            .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
+                                            .executes { run(it) { sender -> resetWinsPlayer(sender, str(it, "player"), str(it, "crate"), str(it, "reward")) } },
+                                    ),
+                            ),
+                    ),
             ),
-        ),
         Commands.literal("lookup").permission(Permissions.ADMIN)
             .executes { run(it) { sender -> withPlayer(sender) { p -> lookupHeld(p) } } }
             .then(Commands.literal("key").then(serialArg().executes { run(it) { sender -> lookupSerial(sender, str(it, "serial")) } }))
@@ -218,6 +248,26 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             val cleared = CooldownRepository.clear(target.first, id)
             plugin.openService.forgetCooldowns(target.first, id)
             sender.runOwned(plugin) { sender send msg.tools.cooldownsReset(plugin.filler, cleared, target.second) }
+        }
+    }
+
+    private fun resetWinsPlayer(sender: CommandSender, playerName: String, crateId: String?, rewardId: String?) {
+        val target = resolveOffline(playerName) ?: run {
+            sender fail msg.commands.playerNotFound(plugin.filler, playerName)
+            return
+        }
+        val id = crateId?.lowercase()
+        withDatabase(sender) {
+            val cleared = plugin.openService.resetPlayerWins(target.first, id, rewardId)
+            sender.runOwned(plugin) { sender send msg.tools.winsResetPlayer(plugin.filler, cleared, target.second) }
+        }
+    }
+
+    private fun resetWinsAll(sender: CommandSender, crateId: String?, rewardId: String?) {
+        val id = crateId?.lowercase()
+        withDatabase(sender) {
+            val cleared = plugin.openService.resetAllWins(id, rewardId)
+            sender.runOwned(plugin) { sender send msg.tools.winsResetAll(plugin.filler, cleared) }
         }
     }
 

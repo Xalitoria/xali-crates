@@ -28,6 +28,7 @@ export class EditorStore {
     return {
       crates: structuredClone(this.crates),
       animations: structuredClone(this.animations),
+      dirty: new Set(this.dirty),
       active: { ...this.active },
     }
   }
@@ -47,8 +48,8 @@ export class EditorStore {
     const prev = this.undoStack.pop()
     this.crates = prev.crates
     this.animations = prev.animations
+    this.dirty = new Set(prev.dirty)
     this.active = prev.active
-    this.markActiveDirty()
     this.emit()
     return true
   }
@@ -59,8 +60,8 @@ export class EditorStore {
     const next = this.redoStack.pop()
     this.crates = next.crates
     this.animations = next.animations
+    this.dirty = new Set(next.dirty)
     this.active = next.active
-    this.markActiveDirty()
     this.emit()
     return true
   }

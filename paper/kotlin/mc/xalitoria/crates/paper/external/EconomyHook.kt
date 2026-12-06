@@ -5,6 +5,7 @@ import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
 import java.math.BigDecimal
+import java.util.UUID
 
 /**
  * Isolated optional economy hook using VaultUnlocked (`net.milkbowl.vault2.economy.Economy`) with classic Vault v1 fallback,
@@ -56,21 +57,24 @@ class EconomyHook private constructor(
         return legacy?.withdrawPlayer(player, amount)?.transactionSuccess() == true
     }
 
-    fun deposit(player: Player, amount: Double, currency: String = ""): Boolean {
+    fun deposit(player: Player, amount: Double, currency: String = ""): Boolean =
+        deposit(player.uniqueId, player.world.name, amount, currency)
+
+    /** Deposits [amount] into [playerId]'s account in [worldName] without reading live [Player] entity state (Folia-safe offline refund). */
+    fun deposit(playerId: UUID, worldName: String, amount: Double, currency: String = ""): Boolean {
         if (!amount.isFinite()) return false
         if (amount <= 0.0) return true
         unlocked?.let { eco ->
-            val world = player.world.name
             val value = BigDecimal.valueOf(amount)
             val response = if (currency.isNotBlank() && eco.hasMultiCurrencySupport()) {
-                eco.deposit(PLUGIN_ID, player.uniqueId, world, currency, value)
+                eco.deposit(PLUGIN_ID, playerId, worldName, currency, value)
             } else {
-                eco.deposit(PLUGIN_ID, player.uniqueId, world, value)
+                eco.deposit(PLUGIN_ID, playerId, worldName, value)
             }
             return response.transactionSuccess()
         }
         if (currency.isNotBlank()) return false
-        return legacy?.depositPlayer(player, amount)?.transactionSuccess() == true
+        return legacy?.depositPlayer(Bukkit.getOfflinePlayer(playerId), amount)?.transactionSuccess() == true
     }
 
     fun format(amount: Double, currency: String = ""): String {

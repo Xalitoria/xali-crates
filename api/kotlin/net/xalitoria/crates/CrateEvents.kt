@@ -88,6 +88,7 @@ class LuckyChestSpawnEvent(
 ) : Event(), Cancellable {
     private var cancelled = false
 
+    /** Returns a defensive copy of the location where the lucky chest will spawn. */
     fun getLocation(): Location = spawnLocation.clone()
     override fun isCancelled(): Boolean = cancelled
     override fun setCancelled(cancel: Boolean) { cancelled = cancel }

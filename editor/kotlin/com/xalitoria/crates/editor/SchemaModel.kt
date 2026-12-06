@@ -23,12 +23,14 @@ data class SchemaFile(
     val types: Map<String, TypeDef>,
 )
 
+/** Schema description of one serializable model class and its [fields]. */
 @Serializable
 data class TypeDef(
     val doc: String? = null,
     val fields: List<FieldDef>,
 )
 
+/** Schema description of one YAML field on a [TypeDef]. */
 @Serializable
 data class FieldDef(
     /** YAML key name (kebab-case / `@SerialName`). */
@@ -45,6 +47,7 @@ data class FieldDef(
     val doc: String? = null,
 )
 
+/** Serialized value-type descriptor emitted in `schema.json` for a [FieldDef]. */
 @Serializable
 sealed interface FieldType {
     @Serializable @SerialName("string") data object Text : FieldType
@@ -54,14 +57,19 @@ sealed interface FieldType {
     @Serializable @SerialName("any") data object Anything : FieldType
 }
 
+/** Enum [FieldType] listing allowed serialized string [values]. */
 @Serializable @SerialName("enum") data class EnumType(val values: List<String>) : FieldType
 
+/** List [FieldType] whose elements have type [of]. */
 @Serializable @SerialName("list") data class ListType(val of: FieldType) : FieldType
 
+/** Map [FieldType] whose string-keyed values have type [of]. */
 @Serializable @SerialName("map") data class MapType(val of: FieldType) : FieldType
 
+/** Nested object [FieldType] referencing [type] in [SchemaFile.types]. */
 @Serializable @SerialName("object") data class ObjectType(val type: String) : FieldType
 
+/** Pretty-printing JSON codec used to emit and parse `schema.json`. */
 val schemaJson = Json {
     classDiscriminator = "kind"
     prettyPrint = true

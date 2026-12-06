@@ -6,13 +6,13 @@
 const DB_NAME = 'xalimenu-pack-cache'
 const STORE_NAME = 'blocks'
 const MAX_CACHED_BLOCKS = 256
+let sharedDbPromise = null
 
 /** Persistent browser-side block cache backed by IndexedDB, keyed by the resource pack's SHA-256 [hash]. */
 export class BlockCache {
   /** @param {string} hash SHA-256 hex digest of the pack */
   constructor(hash) {
     this.hash = hash
-    this.dbPromise = null
   }
 
   /** Returns a [BlockCache] when [hash] is provided and IndexedDB is available, otherwise null. */
@@ -22,8 +22,8 @@ export class BlockCache {
   }
 
   open() {
-    if (!this.dbPromise) {
-      this.dbPromise = new Promise((resolve) => {
+    if (!sharedDbPromise) {
+      sharedDbPromise = new Promise((resolve) => {
         try {
           const req = globalThis.indexedDB.open(DB_NAME, 1)
           req.onupgradeneeded = () => {
@@ -33,14 +33,20 @@ export class BlockCache {
               store.createIndex('at', 'at')
             }
           }
-          req.onsuccess = () => resolve(req.result)
-          req.onerror = () => resolve(null)
+          req.onsuccess = () => {
+            const db = req.result
+            db.onclose = () => { sharedDbPromise = null }
+            db.onversionchange = () => { db.close(); sharedDbPromise = null }
+            resolve(db)
+          }
+          req.onerror = () => { sharedDbPromise = null; resolve(null) }
         } catch {
+          sharedDbPromise = null
           resolve(null)
         }
       })
     }
-    return this.dbPromise
+    return sharedDbPromise
   }
 
   /** @returns {Promise<Uint8Array|null>} */
@@ -56,6 +62,7 @@ export class BlockCache {
           resolve(rec?.data ? new Uint8Array(rec.data) : null)
         }
         req.onerror = () => resolve(null)
+        tx.onabort = () => resolve(null)
       } catch {
         resolve(null)
       }
@@ -87,6 +94,7 @@ export class BlockCache {
         }
         tx.oncomplete = () => resolve()
         tx.onerror = () => resolve()
+        tx.onabort = () => resolve()
       } catch {
         resolve()
       }

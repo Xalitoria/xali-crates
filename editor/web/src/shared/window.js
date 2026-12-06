@@ -3,7 +3,7 @@
 
 import { blit } from './ninepatch.js'
 
-const CONTAINER_SIZES = { hopper: 5, dispenser: 9, dropper: 9, crafter: 9, shulker_box: 27 }
+const CONTAINER_SIZES = { hopper: 5, dispenser: 9, dropper: 9, crafter: 9, shulker_box: 27, barrel: 27 }
 
 function containerSlotCount(menu) {
   const type = String(menu.type ?? 'chest').toLowerCase()

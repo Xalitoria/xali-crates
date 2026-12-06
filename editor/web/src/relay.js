@@ -112,7 +112,7 @@ export class RelaySource {
   }
   async skin(url) {
     const { body } = await this.requestRaw(`/skin?url=${encodeURIComponent(url)}`)
-    return body
+    return new Blob([body], { type: 'image/png' })
   }
   async loadCrate(id) { return (await this.request(`/crates/${encodeURIComponent(id)}`)).crate }
   async saveCrate(id, crate) {

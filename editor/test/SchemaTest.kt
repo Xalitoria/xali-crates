@@ -34,5 +34,9 @@ class SchemaTest {
         assertTrue("display-item" in rewardFields)
         assertTrue("redeem" in rewardFields)
         assertTrue(!rewardFields.getValue("weight").doc.isNullOrBlank())
+        assertTrue("RerollConfig" in parsed.types)
+        val openingFields = parsed.types.getValue("OpeningConfig").fields.associateBy { it.key }
+        assertEquals("-1", openingFields.getValue("required-slots").min?.toString())
+        assertEquals("36", openingFields.getValue("required-slots").max?.toString())
     }
 }

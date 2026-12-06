@@ -49,6 +49,13 @@ internal class PacketEventsSender : PacketSender {
         players.sendPacket(viewer, WrapperPlayServerEntityMetadata(entityId, fields.map(::data)))
     }
 
+    override fun updateAll(viewers: Collection<Player>, entityId: Int, fields: List<DataField>) {
+        if (viewers.isEmpty()) return
+        val packet = WrapperPlayServerEntityMetadata(entityId, fields.map(::data))
+        val pm = players
+        for (viewer in viewers) pm.sendPacket(viewer, packet)
+    }
+
     override fun destroy(viewer: Player, entityId: Int) {
         players.sendPacket(viewer, WrapperPlayServerDestroyEntities(entityId))
     }
