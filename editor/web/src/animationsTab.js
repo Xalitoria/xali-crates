@@ -343,7 +343,7 @@ export class AnimationsTab {
           ))
         }
 
-        const chestTitle = `Stage ${this.stageIndex + 1} · ${id}`
+        const chestTitle = `Stage ${this.stageIndex + 1} · ${activeId}`
         const chest = el('div', { class: 'mc-chest' },
           el('div', { class: 'mc-chest-title' }, mcTextCanvas(renderEnv.text, chestTitle, { scale: 2, color: '#3f3f3f', shadow: false })),
         )
