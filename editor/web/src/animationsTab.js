@@ -90,6 +90,27 @@ function normalizeStageGrid(stage, rows, air) {
   })
 }
 
+function previewInventoryTitle(stage, repeatTarget, anim, activeId, stageIndex, totalStages) {
+  const custom = stage?.['inventory-title']
+    ?? (repeatTarget ? repeatTarget['inventory-title'] : null)
+    ?? anim?.['inventory-title']
+    ?? null
+  if (custom === null || custom === undefined) {
+    const rep = Number(stage?.['repeat-stage'] ?? 0)
+    return rep > 0
+      ? `Stage ${stageIndex + 1} (↺#${rep}) · ${activeId}`
+      : `Stage ${stageIndex + 1} · ${activeId}`
+  }
+  return String(custom)
+    .replaceAll('%crate%', activeId)
+    .replaceAll('%cratename%', activeId)
+    .replaceAll('%crate_id%', activeId)
+    .replaceAll('%player%', 'Player')
+    .replaceAll('%name%', 'Player')
+    .replaceAll('%stage%', String(stageIndex + 1))
+    .replaceAll('%stages%', String(totalStages))
+}
+
 export class AnimationsTab {
   constructor({ schema, store, getInfo, onDeleteRemote, onToast }) {
     this.schema = schema
@@ -585,9 +606,14 @@ export class AnimationsTab {
       const air = anim.symbols?.air || 'A'
       const normalizedGrid = normalizeStageGrid(displayStage, live.rows, air)
       const winSet = new Set(displayStage['reward-slots'] ?? [])
-      const chestTitle = rep > 0
-        ? `Stage ${this.stageIndex + 1} (↺#${rep}) · ${live.activeId}`
-        : `Stage ${this.stageIndex + 1} · ${live.activeId}`
+      const chestTitle = previewInventoryTitle(
+        stage,
+        rep > 0 ? displayStage : null,
+        anim,
+        live.activeId,
+        this.stageIndex,
+        stages.length,
+      )
 
       if (live.chestTitleWrap && live.lastTitle !== chestTitle) {
         live.lastTitle = chestTitle

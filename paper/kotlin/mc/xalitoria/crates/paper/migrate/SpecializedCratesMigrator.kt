@@ -432,6 +432,7 @@ object SpecializedCratesMigrator {
                 val potions = st.getStringList("potion_effects").mapNotNull(::parseLegacyPotion)
                 stages.add(
                     AnimationStage(
+                        inventoryTitle = st.getString("inventory_name") ?: st.getString("inventory-title"),
                         grid = st.getStringList("inventory"),
                         repeatStage = st.getInt("repeated_stage", 0),
                         repeatTimes = st.getInt("repeat_times", 0),
@@ -462,6 +463,7 @@ object SpecializedCratesMigrator {
             }
         }
         return AnimationConfig(
+            inventoryTitle = yml.getString("inventory_name") ?: yml.getString("inventory-title"),
             inventorySize = yml.getInt("inventory_size", 27).let { if (it in 9..54 && it % 9 == 0) it else 27 },
             defaultFrameTicks = yml.getInt("default_frame_rate", 4).coerceAtLeast(1),
             autoCloseTicks = yml.getInt("auto_close", 60).coerceAtLeast(0),

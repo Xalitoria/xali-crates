@@ -13,10 +13,13 @@ import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.data.model.StageInventoryChange
+import mc.xalitoria.crates.paper.external.CratesExpansion
+import mc.xalitoria.crates.paper.external.TitleTags
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.NamedReward
 import mc.xalitoria.crates.paper.service.RewardRoller
 import mc.xalitoria.crates.paper.service.RollContext
+import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.Bukkit
 import org.bukkit.EntityEffect
@@ -233,6 +236,8 @@ class AnimationManager(private val plugin: XaliCrates) {
         @Volatile var revision = 0
             protected set
         protected var inventory: Inventory? = null
+        protected var creationTitle: Component = Component.empty()
+        protected var shownTitle: Component = Component.empty()
         protected val won = mutableListOf<NamedReward>()
         private val rewardStackCache = HashMap<String, ItemStack>()
         private val fillerStackCache = HashMap<Pair<String, String>, ItemStack>()
@@ -253,7 +258,11 @@ class AnimationManager(private val plugin: XaliCrates) {
                 val inv = inventory ?: return
                 viewer.runTaskLater(plugin, 1L) {
                     if (!finished && viewer.isOnline && !viewer.isDead) {
-                        if (viewer.openInventory(inv) == null) finishImmediately(closeInv = false)
+                        if (viewer.openInventory(inv) == null) {
+                            finishImmediately(closeInv = false)
+                        } else if (shownTitle != creationTitle) {
+                            InventoryTitles.updateTitle(viewer, inv, shownTitle)
+                        }
                     } else if (!finished) {
                         finishImmediately(closeInv = false, deferDelivery = true)
                     }
@@ -283,16 +292,38 @@ class AnimationManager(private val plugin: XaliCrates) {
             onCleanup()
         }
 
-        protected fun createInventory(size: Int, customTitle: String? = null): Inventory {
+        protected fun resolveTitle(template: String, stageNumber: Int? = null, totalStages: Int? = null): Component {
+            val formatted = InventoryTitles.formatTitle(
+                template = template,
+                crateId = crateId,
+                crateDisplay = plugin.displayNameOf(crateId, crate),
+                playerName = player.name,
+                stageNumber = stageNumber,
+                totalStages = totalStages,
+            )
+            val withPapi = if (plugin.hasPlaceholders) CratesExpansion.parse(player, formatted) else formatted
+            val withGlyphs = TitleTags.expand(withPapi)
+            return withGlyphs.toComponent()
+        }
+
+        protected fun createInventory(size: Int, customTitle: String? = null, customComponentTitle: Component? = null): Inventory {
             val holder = CrateAnimationHolder(player.uniqueId)
-            val title = (customTitle ?: crate.opening.inventoryTitle
-                .replace("%crate%", plugin.displayNameOf(crateId, crate))
-                .replace("%cratename%", plugin.displayNameOf(crateId, crate)))
-                .toComponent()
+            val title = customComponentTitle ?: resolveTitle(customTitle ?: crate.opening.inventoryTitle)
+            creationTitle = title
+            shownTitle = title
             val inv = Bukkit.createInventory(holder, size.coerceIn(9, 54), title)
             holder.attach(inv)
             inventory = inv
             return inv
+        }
+
+        /** Updates the open animation inventory's title in place without closing the screen or resetting the cursor. */
+        protected fun updateInventoryTitle(title: Component) {
+            if (title == shownTitle) return
+            val inv = inventory ?: return
+            if (InventoryTitles.updateTitle(player, inv, title)) {
+                shownTitle = title
+            }
         }
 
         protected fun rewardStack(reward: NamedReward): ItemStack =
@@ -775,7 +806,14 @@ class AnimationManager(private val plugin: XaliCrates) {
                 finishImmediately(false)
                 return
             }
-            val inv = createInventory(anim.inventorySize)
+            val first = anim.stages[0]
+            val firstTarget = if (first.repeatStage > 0) anim.stages.getOrNull(first.repeatStage - 1) else null
+            val initialTitle = resolveStageTitle(
+                stageTitle = firstTarget?.inventoryTitle ?: first.inventoryTitle,
+                repeatTitleOverride = if (firstTarget != null) first.inventoryTitle else null,
+                displayStageIndex = 0,
+            )
+            val inv = createInventory(anim.inventorySize, customComponentTitle = initialTitle)
             if (!openInventoryChecked(inv)) return
             runStage(0, isRepeat = false)
         }
@@ -785,7 +823,25 @@ class AnimationManager(private val plugin: XaliCrates) {
             super.onClose(viewer, deferDelivery)
         }
 
-        private fun runStage(index: Int, isRepeat: Boolean) {
+        private fun resolveStageTitle(
+            stageTitle: String?,
+            repeatTitleOverride: String?,
+            displayStageIndex: Int,
+        ): Component {
+            val template = InventoryTitles.resolveTemplate(
+                stageTitle = stageTitle,
+                repeatTitleOverride = repeatTitleOverride,
+                animationTitle = anim.inventoryTitle,
+                crateTitle = crate.opening.inventoryTitle,
+            )
+            return resolveTitle(
+                template = template,
+                stageNumber = displayStageIndex + 1,
+                totalStages = anim.stages.size,
+            )
+        }
+
+        private fun runStage(index: Int, isRepeat: Boolean, repeatTitleOverride: String? = null) {
             if (finished || !player.isOnline || player.isDead) return
             val stage = anim.stages.getOrNull(index) ?: run { finishStageAnimation(); return }
             if (isRepeat && stage.repeatStage > 0) return
@@ -819,9 +875,20 @@ class AnimationManager(private val plugin: XaliCrates) {
                             finishImmediately(closeInv = false)
                             return
                         }
+                        shownTitle = creationTitle
                     }
                 }
                 StageInventoryChange.NONE -> {}
+            }
+
+            val isRepeatWrapper = stage.repeatStage > 0 && stage.repeatTimes > 0
+            if (!isRepeatWrapper && stage.inventoryChange != StageInventoryChange.CLOSE) {
+                val targetTitle = resolveStageTitle(
+                    stageTitle = stage.inventoryTitle,
+                    repeatTitleOverride = repeatTitleOverride,
+                    displayStageIndex = stageIndex,
+                )
+                updateInventoryTitle(targetTitle)
             }
 
             if (stage.totemEffect) player.playEffect(EntityEffect.PROTECTED_FROM_DEATH)
@@ -836,13 +903,15 @@ class AnimationManager(private val plugin: XaliCrates) {
             if (sound != null) plugin.effects.playSound(player, player.location, sound)
 
             val stay = if (stage.stayTicks == 0) anim.defaultFrameTicks else stage.stayTicks
-            if (stage.repeatStage > 0 && stage.repeatTimes > 0) {
+            if (isRepeatWrapper) {
                 val target = (stage.repeatStage - 1).coerceIn(0, anim.stages.lastIndex)
                 val stepDelay = stay.coerceAtLeast(1)
-                runStage(target, isRepeat = true)
+                runStage(target, isRepeat = true, repeatTitleOverride = stage.inventoryTitle)
                 for (i in 1 until stage.repeatTimes) {
                     player.runTaskLater(plugin, (stepDelay * i).toLong()) {
-                        if (!finished && stageToken == token) runStage(target, isRepeat = true)
+                        if (!finished && stageToken == token) {
+                            runStage(target, isRepeat = true, repeatTitleOverride = stage.inventoryTitle)
+                        }
                     }
                 }
                 if (!isRepeat) {

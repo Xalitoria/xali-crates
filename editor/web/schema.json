@@ -38,6 +38,15 @@
       "doc": "Root configuration of a custom stage-based crate animation (`plugins/XaliCrates/animations/<id>.yml`).",
       "fields": [
         {
+          "key": "inventory-title",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Optional default inventory title for this animation (null inherits the crate's `opening.inventory-title`). Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`."
+        },
+        {
           "key": "inventory-size",
           "type": {
             "kind": "int"
@@ -318,6 +327,15 @@
     "AnimationStage": {
       "doc": "One stage (frame or loop) in a custom inventory animation.",
       "fields": [
+        {
+          "key": "inventory-title",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Optional inventory title for this stage (null inherits the animation or crate title). Updated in place without resetting the player's cursor. Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`."
+        },
         {
           "key": "grid",
           "type": {

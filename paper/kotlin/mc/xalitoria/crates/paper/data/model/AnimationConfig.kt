@@ -92,6 +92,9 @@ data class AnimationSymbols(
 /** One stage (frame or loop) in a custom inventory animation. */
 @Serializable
 data class AnimationStage(
+    /** Optional inventory title for this stage (null inherits the animation or crate title). Updated in place without resetting the player's cursor. Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`. */
+    @SerialName("inventory-title")
+    val inventoryTitle: String? = null,
     /** Rows of comma-separated symbols (9 columns per row, e.g. `"F,F,F,R1,R,R1,F,F,F"`). Omit when repeating another stage. */
     val grid: List<String> = [],
     /** 1-based stage index to repeat (`0` means do not repeat another stage). */
@@ -148,6 +151,9 @@ data class AnimationEndEffects(
  */
 @Serializable
 data class AnimationConfig(
+    /** Optional default inventory title for this animation (null inherits the crate's `opening.inventory-title`). Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`. */
+    @SerialName("inventory-title")
+    val inventoryTitle: String? = null,
     /** Inventory size in slots (multiple of 9, from 9 to 54). */
     @SerialName("inventory-size")
     @Within(9, 54)

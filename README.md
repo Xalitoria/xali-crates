@@ -125,7 +125,7 @@ Every command puts its verb first and reads from left to right (`give <player> <
 - `plugins/XaliCrates/config.yml` — global settings, written with its defaults on the first start (`database`, `keys`, `crates`, `lucky-chest`, `virtual`, `menus`, `redeem`, `holograms`, `particles`, `history`, `animations`, `editor`).
 - `plugins/XaliCrates/language/<lang>.yml` — all player messages.
 - `plugins/XaliCrates/crates/<id>.yml` — one typed YAML file per crate or multi-crate.
-- `plugins/XaliCrates/animations/<id>.yml` — custom stage-based inventory animations (9-column grids per stage).
+- `plugins/XaliCrates/animations/<id>.yml` — custom stage-based inventory animations (9-column grids per stage; optional animation-level and per-stage `inventory-title` updated in place without resetting the player's cursor, with colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`).
 
 ### Configuration problems
 
@@ -313,6 +313,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/HologramTest.kt` | Provider choice (`AUTO` order, PacketEvents over ProtocolLib, fallback), tick period, host-safe names, the plugin's own colors per line, text-display metadata, and the packet hologram's viewers (range, edge margin, offline and forgotten players, text updates, removal). |
 | `crates/paper/test/EditorSecurityTest.kt` | Web editor IP checks, save authorization, privileged-command scan, byte ranges, skin addresses, and session limits. |
 | `crates/paper/test/GuiGuardTest.kt` | Animation/editor click filtering, bottom-inventory action allowlist, ViaVersion/ViaBackwards (1.13–26.3) pre-hashed client protocol bands, and cancelled-click resync rules. |
+| `crates/paper/test/AnimationTitleTest.kt` | Animation and stage `inventory-title` precedence, placeholder formatting, hex legacy serialization, in-place title updates without closing/reopening, and YAML round-trip. |
 | `crates/paper/test/RelayCryptoTest.kt` | PBKDF2 derivation and AES-256-GCM relay frame sealing/opening. |
 | `crates/editor/test/SchemaTest.kt` | Ensures `crates/editor/web/schema.json` matches the Kotlin model. |
 | `crates/editor/web/test/` | Node.js tests for web editor module boot/item normalization, in-place animation preview playback, YAML round-trip, validation, store dirty/undo/redo, relay crypto/link parsing, and schema. |

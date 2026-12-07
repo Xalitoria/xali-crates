@@ -146,8 +146,10 @@ test('animation preview updates grid and controls in-place without triggering fu
   try {
     const store = new EditorStore()
     const anim = starterAnimation()
+    anim['inventory-title'] = '&dOpening %crate% (%stage%/%stages%)'
     anim.stages[0]['stay-ticks'] = 2
     anim.stages[1]['stay-ticks'] = 2
+    anim.stages[1]['inventory-title'] = '&aWinner Stage %stage%!'
     store.setAnimation('wheel', anim, { markDirty: false, recordUndo: false })
     store.select('animation', 'wheel')
 
@@ -172,6 +174,7 @@ test('animation preview updates grid and controls in-place without triggering fu
     const formHost = tab.live.stageFormHost
 
     assert.equal(playBtn.textContent, '▶ Play Preview')
+    assert.equal(tab.live.lastTitle, '&dOpening wheel (1/2)')
     assert.equal(pills[0].classList.contains('active'), true)
     assert.equal(pills[1].classList.contains('active'), false)
     assert.equal(slot0.sym, 'G')
@@ -191,6 +194,7 @@ test('animation preview updates grid and controls in-place without triggering fu
 
     assert.equal(emitCount, 0, 'stepping frames must not emit full store re-render')
     assert.equal(tab.stageIndex, 1)
+    assert.equal(tab.live.lastTitle, '&aWinner Stage 2!', 'per-stage inventory-title animates live in preview')
     assert.equal(pills[0].classList.contains('active'), false)
     assert.equal(pills[1].classList.contains('active'), true)
     assert.equal(slot0.sym, 'P', 'changed slot updated in-place')
