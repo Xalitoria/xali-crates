@@ -545,6 +545,7 @@ export async function boot() {
 
     const main = el('main', {})
     if (banners.childNodes.length > 0) main.append(banners)
+    if (activeTab !== 'animations') animationsTab.stopPlayback()
     if (activeTab === 'crates') main.append(cratesTab.render())
     else if (activeTab === 'animations') main.append(animationsTab.render())
     else if (activeTab === 'raw') main.append(rawTab.render())

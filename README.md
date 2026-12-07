@@ -315,7 +315,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/GuiGuardTest.kt` | Animation/editor click filtering, bottom-inventory action allowlist, ViaVersion/ViaBackwards (1.13–26.3) pre-hashed client protocol bands, and cancelled-click resync rules. |
 | `crates/paper/test/RelayCryptoTest.kt` | PBKDF2 derivation and AES-256-GCM relay frame sealing/opening. |
 | `crates/editor/test/SchemaTest.kt` | Ensures `crates/editor/web/schema.json` matches the Kotlin model. |
-| `crates/editor/web/test/` | Node.js tests for web editor module boot/item normalization, YAML round-trip, validation, store dirty/undo/redo, relay crypto/link parsing, and schema. |
+| `crates/editor/web/test/` | Node.js tests for web editor module boot/item normalization, in-place animation preview playback, YAML round-trip, validation, store dirty/undo/redo, relay crypto/link parsing, and schema. |
 
 ## See also
 
