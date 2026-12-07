@@ -3,7 +3,7 @@
 
 import { el, renderObjectForm } from './form.js'
 import { confirmModal, promptModal } from './modal.js'
-import { renderEnv, renderItemIcon } from './renderer.js'
+import { renderEnv, renderItemCanvas, renderItemIcon } from './renderer.js'
 import { starterAnimation } from './schema.js'
 import { renderMcTextCanvas } from './shared/textpreview.js'
 
@@ -479,6 +479,11 @@ export class AnimationsTab {
 
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < 9; c++) {
+          const idxEl = el('span', { class: 'slot-idx' }, String(r * 9 + c))
+          const iconCanvas = el('canvas', { class: 'pixel', width: 32, height: 32, style: 'width:32px;height:32px;image-rendering:pixelated' })
+          const fallbackHost = el('div', { hidden: true })
+          const iconHost = el('div', { class: 'mc-slot-icon', hidden: true }, iconCanvas, fallbackHost)
+          const symEl = el('span', { hidden: true })
           const slot = el('div', {
             class: 'mc-slot',
             onContextmenu: (e) => e.preventDefault(),
@@ -494,8 +499,24 @@ export class AnimationsTab {
             onPointerenter: () => {
               if (this.paintSym !== null) this.paintSlot(activeId, r, c, this.paintSym, false, readOnly)
             },
+          }, idxEl, iconHost, symEl)
+          const ctx = typeof iconCanvas.getContext === 'function' ? iconCanvas.getContext('2d') : null
+          slotCells.push({
+            el: slot,
+            idxEl,
+            iconHost,
+            iconCanvas,
+            ctx,
+            fallbackHost,
+            symEl,
+            r,
+            c,
+            sym: null,
+            isWin: null,
+            bg: null,
+            hasIcon: null,
+            title: null,
           })
-          slotCells.push({ el: slot, r, c, sym: null, isWin: null, bg: null, hasIcon: null, title: null })
           gridEl.append(slot)
         }
       }
@@ -544,12 +565,70 @@ export class AnimationsTab {
       chestTitleWrap,
       slotCells,
       stageFormHost,
+      iconCache: new Map(),
       formStageIndex: -1,
       lastTitle: null,
     }
+    this.warmSymbolIcons(this.live, anim)
     this.syncLiveView({ syncForm: true })
 
     return root
+  }
+
+  warmSymbolIcons(live, anim) {
+    if (!live || !anim) return
+    const air = anim.symbols?.air || 'A'
+    const seen = new Set()
+    for (const st of anim.stages ?? []) {
+      for (const line of st?.grid ?? []) {
+        for (const raw of String(line).split(',')) {
+          const sym = raw.trim()
+          if (sym && sym !== air) seen.add(sym)
+        }
+      }
+    }
+    for (const sym of seen) {
+      const item = previewItemForSymbol(sym, anim)
+      if (item) this.ensureSymbolIcon(live, sym, item)
+    }
+  }
+
+  ensureSymbolIcon(live, sym, previewItem) {
+    if (!live || live.iconCache.has(sym)) return
+    live.iconCache.set(sym, { status: 'pending', canvas: null })
+    renderItemCanvas(previewItem, 2).then((canvas) => {
+      if (this.live !== live) return
+      const entry = canvas ? { status: 'ready', canvas } : { status: 'fallback', canvas: null }
+      live.iconCache.set(sym, entry)
+      for (const cell of live.slotCells ?? []) {
+        if (cell.sym === sym && cell.hasIcon) {
+          this.applySlotIcon(live, cell, sym, previewItem)
+        }
+      }
+    }).catch(() => {
+      if (this.live !== live) return
+      live.iconCache.set(sym, { status: 'fallback', canvas: null })
+    })
+  }
+
+  applySlotIcon(live, cell, sym, previewItem) {
+    const entry = live.iconCache.get(sym)
+    if (entry?.status === 'ready' && entry.canvas && cell.ctx) {
+      cell.fallbackHost.hidden = true
+      cell.iconCanvas.hidden = false
+      cell.ctx.imageSmoothingEnabled = false
+      cell.ctx.clearRect(0, 0, 32, 32)
+      cell.ctx.drawImage(entry.canvas, 0, 0, 32, 32)
+      return
+    }
+    if (!entry) {
+      this.ensureSymbolIcon(live, sym, previewItem)
+    }
+    if (entry?.status === 'fallback' || !cell.ctx) {
+      cell.iconCanvas.hidden = true
+      cell.fallbackHost.hidden = false
+      cell.fallbackHost.replaceChildren(renderItemIcon(previewItem, 2, { contain: true }))
+    }
   }
 
   syncLiveView({ syncForm = false } = {}) {
@@ -588,7 +667,7 @@ export class AnimationsTab {
       : stage
 
     if (live.repeatNotice) {
-      if (rep > 0) {
+      if (rep > 0 && (!this.playing || !displayStage)) {
         live.repeatNotice.hidden = false
         live.repeatNotice.textContent = `Repeats Stage #${rep} (${stage['repeat-times'] ?? 1}×). Clear repeat-stage to edit a custom grid.`
       } else {
@@ -596,7 +675,7 @@ export class AnimationsTab {
       }
     }
     if (live.gridTools) {
-      live.gridTools.hidden = rep > 0
+      live.gridTools.hidden = rep > 0 && !this.playing
     }
     if (live.chest) {
       live.chest.hidden = !displayStage
@@ -638,12 +717,23 @@ export class AnimationsTab {
           cell.bg = bg
         }
         if (cell.sym !== sym || cell.hasIcon !== hasIcon) {
-          const children = [el('span', { class: 'slot-idx' }, String(cell.r * 9 + cell.c))]
-          if (previewItem) children.push(el('div', { class: 'mc-slot-icon' }, renderItemIcon(previewItem, 2, { contain: true })))
-          if (sym !== air) children.push(el('span', { class: previewItem ? 'mc-slot-sym' : '' }, sym))
-          cell.el.replaceChildren(...children)
           cell.sym = sym
           cell.hasIcon = hasIcon
+          if (sym === air) {
+            cell.iconHost.hidden = true
+            cell.symEl.hidden = true
+          } else if (!previewItem) {
+            cell.iconHost.hidden = true
+            cell.symEl.hidden = false
+            cell.symEl.className = ''
+            cell.symEl.textContent = sym
+          } else {
+            cell.iconHost.hidden = false
+            cell.symEl.hidden = false
+            cell.symEl.className = 'mc-slot-sym'
+            cell.symEl.textContent = sym
+            this.applySlotIcon(live, cell, sym, previewItem)
+          }
         }
         const title = `Row ${cell.r + 1}, Col ${cell.c + 1} (${sym})${isWin ? ' [WINNING SLOT]' : ''}`
         if (cell.title !== title) {

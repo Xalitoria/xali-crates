@@ -5,7 +5,8 @@ import { Assets, setMinecraftVersion, settings as assetSettings } from './shared
 import { Pack } from './shared/pack.js'
 import { Text } from './shared/text.js'
 import { ItemRenderer } from './shared/itemrender.js'
-import { icon, settings as iconSettings } from './shared/icons.js'
+import { icon, potionKey, potionSpec, settings as iconSettings } from './shared/icons.js'
+import { potionColor } from './shared/potions.js'
 import { expandPlaceholders } from './shared/placeholders.js'
 import { drawTooltip, tooltipLines } from './shared/tooltip.js'
 import { LATEST_VERSION, PACK_FORMATS } from './shared/versions.js'
@@ -100,6 +101,48 @@ export function normalizeCrateItem(item) {
 
 export function renderItemIcon(item, scale = 2, { contain = true } = {}) {
   return icon(normalizeCrateItem(item), scale, 1, { contain })
+}
+
+/**
+ * Renders an item once into a pre-fitted square `<canvas>` (`16 * scale` px) for synchronous zero-flicker blitting
+ * during fast animation frame playback. Returns `null` if unavailable (caller can fall back to `renderItemIcon`).
+ */
+export async function renderItemCanvas(item, scale = 2) {
+  if (!renderEnv.renderer || typeof document === 'undefined' || typeof ImageData === 'undefined') return null
+  const normalized = normalizeCrateItem(item)
+  const material = String(normalized.material ?? '')
+  if (!material || material.includes('%')) return null
+  const spec = potionSpec(normalized)
+  const color = spec ? (iconSettings.potionColors.get(potionKey(spec)) ?? potionColor(spec.type, spec.effects)) : null
+  const known = { ...(iconSettings.resolved.get(material) ?? {}), ...(color !== null ? { potionColor: color } : {}) }
+  const image = await renderEnv.renderer.render(normalized, known, scale)
+  if (!image) return null
+
+  const slotPx = 16 * scale
+  const src = document.createElement('canvas')
+  src.width = image.width
+  src.height = image.height
+  const sctx = src.getContext?.('2d')
+  if (!sctx) return null
+  sctx.putImageData(new ImageData(image.data, image.width, image.height), 0, 0)
+
+  const out = document.createElement('canvas')
+  out.width = slotPx
+  out.height = slotPx
+  const octx = out.getContext?.('2d')
+  if (!octx) return null
+  octx.imageSmoothingEnabled = false
+  const ox = image.offsetX ?? 0
+  const oy = image.offsetY ?? 0
+  if (image.width > slotPx || image.height > slotPx || ox !== 0 || oy !== 0) {
+    const fit = Math.min(slotPx / image.width, slotPx / image.height)
+    const w = image.width * fit
+    const h = image.height * fit
+    octx.drawImage(src, (slotPx - w) / 2, (slotPx - h) / 2, w, h)
+  } else {
+    octx.drawImage(src, ox, oy, image.width, image.height)
+  }
+  return out
 }
 
 export function renderItemTooltip(item, scale = 2) {

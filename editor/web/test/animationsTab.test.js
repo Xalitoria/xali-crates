@@ -150,6 +150,7 @@ test('animation preview updates grid and controls in-place without triggering fu
     anim.stages[0]['stay-ticks'] = 2
     anim.stages[1]['stay-ticks'] = 2
     anim.stages[1]['inventory-title'] = '&aWinner Stage %stage%!'
+    anim.stages.push({ 'repeat-stage': 1, 'repeat-times': 2, 'stay-ticks': 2 })
     store.setAnimation('wheel', anim, { markDirty: false, recordUndo: false })
     store.select('animation', 'wheel')
 
@@ -170,11 +171,12 @@ test('animation preview updates grid and controls in-place without triggering fu
     const slot0 = tab.live.slotCells[0] // row 1 col 1: G -> P
     const slot12 = tab.live.slotCells[12] // row 2 col 4: P -> P (unchanged!)
     const slot13 = tab.live.slotCells[13] // row 2 col 5: R -> R + win-slot!
+    const slot0CanvasBefore = slot0.iconCanvas
     const slot12FirstChildBefore = slot12.el.firstChild
     const formHost = tab.live.stageFormHost
 
     assert.equal(playBtn.textContent, '▶ Play Preview')
-    assert.equal(tab.live.lastTitle, '&dOpening wheel (1/2)')
+    assert.equal(tab.live.lastTitle, '&dOpening wheel (1/3)')
     assert.equal(pills[0].classList.contains('active'), true)
     assert.equal(pills[1].classList.contains('active'), false)
     assert.equal(slot0.sym, 'G')
@@ -190,7 +192,7 @@ test('animation preview updates grid and controls in-place without triggering fu
     assert.equal(playBtn.classList.contains('danger'), true)
 
     // Wait for playback to advance to Stage 2 (stay-ticks=2 -> 100ms)
-    await new Promise((r) => setTimeout(r, 150))
+    await new Promise((r) => setTimeout(r, 140))
 
     assert.equal(emitCount, 0, 'stepping frames must not emit full store re-render')
     assert.equal(tab.stageIndex, 1)
@@ -198,9 +200,17 @@ test('animation preview updates grid and controls in-place without triggering fu
     assert.equal(pills[0].classList.contains('active'), false)
     assert.equal(pills[1].classList.contains('active'), true)
     assert.equal(slot0.sym, 'P', 'changed slot updated in-place')
+    assert.equal(slot0.iconCanvas, slot0CanvasBefore, 'persistent slot canvas reused across symbol changes')
     assert.equal(slot12.el.firstChild, slot12FirstChildBefore, 'unchanged slot DOM kept intact without flicker')
     assert.equal(slot13.el.classList.contains('win-slot'), true, 'winning slot outline toggled in-place')
     assert.equal(tab.live.formStageIndex, 0, 'stage form not churned mid-playback')
+
+    // Wait for playback to advance to Stage 3 (repeat-stage: 1): no layout jump while playing
+    await new Promise((r) => setTimeout(r, 110))
+    assert.equal(tab.stageIndex, 2)
+    assert.equal(tab.live.repeatNotice.hidden, true, 'repeat notice stays hidden during playback to prevent layout jump')
+    assert.equal(tab.live.gridTools.hidden, false, 'grid tools stay visible during playback to prevent layout jump')
+    assert.equal(tab.live.chest.hidden, false, 'chest stays visible on repeat-stage during playback')
 
     // Stop playback using the exact same playBtn instance
     const formBeforeStop = formHost.firstChild
@@ -210,7 +220,8 @@ test('animation preview updates grid and controls in-place without triggering fu
     assert.equal(emitCount, 0, 'stopping playback must not emit full store re-render')
     assert.equal(playBtn.textContent, '▶ Play Preview')
     assert.equal(playBtn.classList.contains('primary'), true)
-    assert.equal(tab.live.formStageIndex, 1, 'stage form synced to stopped stage')
+    assert.equal(tab.live.formStageIndex, 2, 'stage form synced to stopped stage')
+    assert.equal(tab.live.repeatNotice.hidden, false, 'repeat notice shown once stopped on repeat-stage')
     assert.notEqual(formHost.firstChild, formBeforeStop)
 
     // Switching stage via pill and choosing brush also update in-place with zero full re-renders

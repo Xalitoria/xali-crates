@@ -46,6 +46,26 @@ jobs:
           mkdir site
           cp -r editor/web/. site/
           rm -rf site/test site/_test
+          VER="${GITHUB_SHA::8}" node -e '
+            const fs = require("fs"), path = require("path"), ver = process.env.VER;
+            const walk = (dir) => {
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) walk(full);
+                else if (entry.name.endsWith(".js")) {
+                  let s = fs.readFileSync(full, "utf8");
+                  s = s.replace(/(from\s+["\x27])(\.\.?\/[^"\x27?#]+\.js)(["\x27])/g, `$1$2?v=${ver}$3`);
+                  s = s.replace(/(["\x27])(\.\/schema\.json)(["\x27])/g, `$1$2?v=${ver}$3`);
+                  fs.writeFileSync(full, s);
+                }
+              }
+            };
+            walk("site/src");
+            let html = fs.readFileSync("site/index.html", "utf8");
+            html = html.replace("href=\"style.css\"", `href="style.css?v=${ver}"`);
+            html = html.replace("src=\"./src/boot.js\"", `src="./src/boot.js?v=${ver}"`);
+            fs.writeFileSync("site/index.html", html);
+          '
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
