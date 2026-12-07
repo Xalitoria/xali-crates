@@ -450,8 +450,8 @@ data class MainConfig(
             val url: String = "https://crate.xali.to/relay",
             val token: String = "",
             @SerialName("trust-ip")
-            @YamlComment("Trust the client IP reported by the relay for verify-ip checks. Only enable for a relay you control or trust.")
-            val trustIp: Boolean = false,
+            @YamlComment("Trust the browser IP reported by an https:// or loopback relay for verify-ip checks (disable if using an untrusted third-party relay).")
+            val trustIp: Boolean = true,
         )
     }
 

@@ -473,6 +473,7 @@ internal class EditorRelay(
                     ownerIp = share.ownerIp,
                     ownerUuid = share.ownerUuid,
                     clientIp = EditorGuard.normalizeIp(clientIp),
+                    viaRelay = true,
                 ),
             )
         } catch (e: Exception) {

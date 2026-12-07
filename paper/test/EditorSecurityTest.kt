@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper
 
+import mc.xalitoria.crates.paper.data.config.MainConfig
 import mc.xalitoria.crates.paper.data.config.MainConfig.VerifyIp
 import mc.xalitoria.crates.paper.data.model.CrateActionConfig
 import mc.xalitoria.crates.paper.data.model.CrateActionType
@@ -71,6 +72,40 @@ class EditorSecurityTest {
             EditorGuard.SaveDecision.Allow,
             EditorGuard.checkSave(VerifyIp.OWNER, shared = false, readOnly = false, ownerIp = "1.2.3.4", ownerStillAllowed = true, clientIp = "::ffff:1.2.3.4", onlineAdminIps = []),
         )
+        assertTrue(MainConfig.EditorSettings.RelaySettings().trustIp, "Default HTTPS relay should trust reported IP so verify-ip works out of the box")
+        val disabledHold = EditorGuard.checkSave(
+            VerifyIp.ADMIN,
+            shared = false,
+            readOnly = false,
+            ownerIp = "1.2.3.4",
+            ownerStillAllowed = true,
+            clientIp = null,
+            onlineAdminIps = ["1.2.3.4"],
+            relayTrustIpDisabled = true,
+        ) as EditorGuard.SaveDecision.Hold
+        assertTrue(disabledHold.reason.contains("editor.relay.trust-ip"), disabledHold.reason)
+
+        val v6Hold = EditorGuard.checkSave(
+            VerifyIp.ADMIN,
+            shared = false,
+            readOnly = false,
+            ownerIp = "203.0.113.5",
+            ownerStillAllowed = true,
+            clientIp = "2001:db8::1",
+            onlineAdminIps = ["203.0.113.5"],
+        ) as EditorGuard.SaveDecision.Hold
+        assertTrue(v6Hold.reason.contains("IPv6") && v6Hold.reason.contains("IPv4"), v6Hold.reason)
+
+        val loopbackHold = EditorGuard.checkSave(
+            VerifyIp.ADMIN,
+            shared = false,
+            readOnly = false,
+            ownerIp = "127.0.0.1",
+            ownerStillAllowed = true,
+            clientIp = "203.0.113.5",
+            onlineAdminIps = ["127.0.0.1"],
+        ) as EditorGuard.SaveDecision.Hold
+        assertTrue(loopbackHold.reason.contains("loopback"), loopbackHold.reason)
     }
 
     @Test

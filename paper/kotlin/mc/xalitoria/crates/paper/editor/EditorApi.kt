@@ -70,6 +70,7 @@ internal class EditorApi(
         val ownerIp: String? = null,
         val ownerUuid: UUID? = null,
         val clientIp: String? = null,
+        val viaRelay: Boolean = false,
     )
 
     /** Outgoing HTTP or relay response returned by [EditorApi.handle]. */
@@ -136,6 +137,7 @@ internal class EditorApi(
             clientIp = caller.clientIp,
             onlineAdminIps = adminIps,
             onlineNonAdminIps = nonAdminIps,
+            relayTrustIpDisabled = caller.viaRelay && !plugin.config.data.editor.relay.trustIp,
         )
         return decision to matched
     }
