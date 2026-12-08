@@ -38,6 +38,7 @@ import mc.xalitoria.crates.paper.editor.PendingEdits
 import mc.xalitoria.crates.paper.external.CratesExpansion
 import mc.xalitoria.crates.paper.external.EconomyHook
 import mc.xalitoria.crates.paper.external.MenuHook
+import mc.xalitoria.crates.paper.external.NexoHook
 import mc.xalitoria.crates.paper.external.RedeemHook
 import mc.xalitoria.crates.paper.gui.editor.CrateEditorManager
 import mc.xalitoria.crates.paper.hologram.HologramService
@@ -53,6 +54,7 @@ import mc.xalitoria.crates.paper.service.KeyService
 import mc.xalitoria.crates.paper.service.LuckyChestService
 import mc.xalitoria.crates.paper.service.PlacedCrateService
 import mc.xalitoria.crates.paper.service.ProximityHider
+import mc.xalitoria.crates.paper.service.WorldObjectBridge
 import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.event.HoverEvent
 import net.xalitoria.crates.XaliCratesApi
@@ -143,6 +145,13 @@ class XaliCrates : JavaPlugin() {
         private set
 
     var economyHook: EconomyHook? = null
+        private set
+
+    /** Isolated optional bridge for multi-block custom furniture and blocks (e.g. Nexo). */
+    var worldBridge: WorldObjectBridge? = null
+        private set
+
+    internal lateinit var listeners: CrateListeners
         private set
 
     var hasPlaceholders: Boolean = false
@@ -254,7 +263,15 @@ class XaliCrates : JavaPlugin() {
         }
 
         server.servicesManager.register(XaliCratesApi::class.java, CratesApiImpl(this), this, ServicePriority.Normal)
-        pm.registerEvents(CrateListeners(this), this)
+        listeners = CrateListeners(this)
+        pm.registerEvents(listeners, this)
+        if (pm.isPluginEnabled("Nexo")) {
+            runCatching {
+                val hook = NexoHook(this)
+                worldBridge = hook
+                pm.registerEvents(hook, this)
+            }.onFailure { logger.warning("Failed to hook Nexo furniture support: ${it.message}") }
+        }
 
         scope.launch {
             runCatching { mc.xalitoria.crates.paper.data.db.repository.CooldownRepository.purgeExpired() }

@@ -346,18 +346,24 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         }
     }
 
+    private fun targetBlockLocation(player: Player): Location? {
+        plugin.worldBridge?.targetFurnitureLocation(player, 6.0)?.let { return it }
+        val block = player.getTargetBlockExact(6) ?: return null
+        return plugin.worldBridge?.canonicalLocation(block.location) ?: block.location
+    }
+
     private fun setCrateHere(player: Player, crateId: String) {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: run {
             player fail msg.commands.unknownCrate(plugin.filler, crateId)
             return
         }
-        val block = player.getTargetBlockExact(6) ?: run {
+        val target = targetBlockLocation(player) ?: run {
             player send msg.admin.noCrateTargeted
             return
         }
-        plugin.placed.place(block.location, id, setBlock = false)
-        player send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(id, crate), "${block.x}, ${block.y}, ${block.z}")
+        val placed = plugin.placed.place(target, id, setBlock = false) ?: return
+        player send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(id, crate), "${placed.x}, ${placed.y}, ${placed.z}")
     }
 
     private fun spawnCrateAt(sender: CommandSender, crateId: String, worldName: String, x: Int, y: Int, z: Int) {
@@ -376,11 +382,11 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     }
 
     private fun deleteTargetCrate(player: Player) {
-        val block = player.getTargetBlockExact(6) ?: run {
+        val target = targetBlockLocation(player) ?: run {
             player send msg.admin.noCrateTargeted
             return
         }
-        val removed = plugin.placed.removeAt(block.location, clearBlock = false) ?: run {
+        val removed = plugin.placed.removeAt(target, clearBlock = false) ?: run {
             player send msg.admin.notAPlacedCrate
             return
         }

@@ -10,12 +10,14 @@ import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.db.repository.PhysicalKeyRepository
+import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
 import mc.xalitoria.crates.paper.data.db.tables.KeyState
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
 import mc.xalitoria.crates.paper.gui.Clients
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.GameMode
+import org.bukkit.Location
 import org.bukkit.block.BlockFace
 import org.bukkit.block.Crafter
 import org.bukkit.entity.FallingBlock
@@ -107,7 +109,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         }
     }
 
-    private fun scheduleResync(player: Player, sweep: Boolean = false) {
+    internal fun scheduleResync(player: Player, sweep: Boolean = false) {
         val id = player.uniqueId
         var scheduled = false
         resyncPending.compute(id) { _, existing ->
@@ -125,6 +127,85 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             if (shouldSweep || player.gameMode == GameMode.CREATIVE) GuiGuard.sweep(player)
             player.updateInventory()
         }
+    }
+
+    /** Handles a right-click on a placed crate (block, entity, or custom furniture hitbox) with same-tick deduplication. */
+    internal fun handlePlacedRightClick(player: Player, placed: PlacedCrateRecord) {
+        guardedInteract(player) {
+            plugin.openService.open(
+                player = player,
+                crateId = placed.crateId,
+                placed = placed,
+                force = false,
+                skipAnimation = false,
+                virtual = false,
+                openAllShiftClick = player.isSneaking,
+            )
+        }
+    }
+
+    /** Handles a left-click on a placed crate (block, entity, or custom furniture hitbox) with same-tick deduplication. */
+    internal fun handlePlacedLeftClick(player: Player, placed: PlacedCrateRecord) {
+        guardedInteract(player) {
+            val crate = plugin.crates[placed.crateId]
+            if (crate != null && !crate.isMultiCrate) {
+                plugin.menuHook.openPreview(player, placed.crateId)
+            }
+        }
+    }
+
+    /** Handles breaking a placed crate (block or custom furniture), removing it only when an admin is sneaking. */
+    internal fun handlePlacedBreak(player: Player, placed: PlacedCrateRecord) {
+        if (!player.hasPermission(Permissions.ADMIN)) return
+        if (player.isSneaking) {
+            if (plugin.placed.removeAt(placed.blockKey, clearBlock = true) != null) {
+                val display = plugin.crates[placed.crateId]?.let { plugin.displayNameOf(placed.crateId, it) } ?: placed.crateId
+                player send plugin.messageConfig.data.crate.removedSuccess(plugin.filler, display)
+            }
+        } else {
+            player send plugin.messageConfig.data.crate.cannotBreakCrate
+        }
+    }
+
+    /**
+     * Validates and registers a physical crate item placed at [location]. Returns `true` when placement is allowed
+     * (or when [crateId] is unknown), or `false` when the calling place event should be cancelled.
+     */
+    internal fun placeCrateFromItem(
+        player: Player,
+        crateId: String,
+        location: Location,
+        checkHeadroom: Boolean = true,
+    ): Boolean {
+        val crate = plugin.crates[crateId] ?: return true
+        val msg = plugin.messageConfig.data
+        if (!crate.enabled) {
+            player send msg.crate.disabled
+            return false
+        }
+        if (checkHeadroom && !location.block.getRelative(BlockFace.UP).type.isAir) {
+            player send msg.crate.deniedPlace
+            return false
+        }
+        if (player.gameMode == GameMode.CREATIVE && !plugin.config.data.crates.placeCreative) {
+            player send msg.crate.denyCreative
+            return false
+        }
+        if (crate.obtain == ObtainMethod.STATIC &&
+            !player.hasPermission(Permissions.ADMIN) &&
+            !player.hasPermission(Permissions.PLACE_BYPASS)
+        ) {
+            player send msg.crate.deniedPlaceStatic
+            return false
+        }
+        val placed = plugin.placed.place(location, crateId, setBlock = false) ?: return true
+        player send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(crateId, crate), "${placed.x}, ${placed.y}, ${placed.z}")
+        if (crate.obtain == ObtainMethod.DYNAMIC && !crate.key.required) {
+            player.runTaskLater(plugin, 1L) {
+                plugin.openService.open(player, crateId, placed, force = false, skipAnimation = false, virtual = false)
+            }
+        }
+        return true
     }
 
     private fun hasCratesGuiOpen(player: Player): Boolean {
@@ -531,29 +612,20 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         }
         val action = event.action
 
-        // Clicked a placed crate block
-        if ((action == Action.RIGHT_CLICK_BLOCK || action == Action.LEFT_CLICK_BLOCK) && event.clickedBlock != null) {
-            val block = event.clickedBlock!!
-            val placed = plugin.placed.at(block.location)
+        // Clicked a placed crate block (or furniture barrier)
+        if (action == Action.RIGHT_CLICK_BLOCK || action == Action.LEFT_CLICK_BLOCK) {
+            val block = event.clickedBlock ?: event.interactionPoint?.block
+            val placed = block?.let { plugin.placed.at(it.location) }
             if (placed != null) {
+                if (action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) {
+                    // Let sneaking admins break placed crates without opening the preview GUI.
+                    return
+                }
                 event.isCancelled = true
-                guardedInteract(player) {
-                    if (action == Action.RIGHT_CLICK_BLOCK) {
-                        plugin.openService.open(
-                            player = player,
-                            crateId = placed.crateId,
-                            placed = placed,
-                            force = false,
-                            skipAnimation = false,
-                            virtual = false,
-                            openAllShiftClick = player.isSneaking,
-                        )
-                    } else {
-                        val crate = plugin.crates[placed.crateId]
-                        if (crate != null && !crate.isMultiCrate) {
-                            plugin.menuHook.openPreview(player, placed.crateId)
-                        }
-                    }
+                if (action == Action.RIGHT_CLICK_BLOCK) {
+                    handlePlacedRightClick(player, placed)
+                } else {
+                    handlePlacedLeftClick(player, placed)
                 }
                 return
             }
@@ -583,7 +655,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
                     }
                     return
                 }
-                if (!item.type.isBlock) {
+                if (!item.type.isBlock && !(action == Action.RIGHT_CLICK_BLOCK && plugin.worldBridge?.isPlaceableItem(item) == true)) {
                     event.isCancelled = true
                     return
                 }
@@ -671,37 +743,8 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             plugin.luckyChests.recordPlacedBlock(event.block)
             return
         }
-        val crate = plugin.crates[crateId] ?: return
-        val msg = plugin.messageConfig.data
-        if (!crate.enabled) {
+        if (!placeCrateFromItem(player, crateId, event.block.location, checkHeadroom = true)) {
             event.isCancelled = true
-            player send msg.crate.disabled
-            return
-        }
-        if (!event.block.getRelative(BlockFace.UP).type.isAir) {
-            event.isCancelled = true
-            player send msg.crate.deniedPlace
-            return
-        }
-        if (player.gameMode == GameMode.CREATIVE && !plugin.config.data.crates.placeCreative) {
-            event.isCancelled = true
-            player send msg.crate.denyCreative
-            return
-        }
-        if (crate.obtain == ObtainMethod.STATIC &&
-            !player.hasPermission(Permissions.ADMIN) &&
-            !player.hasPermission(Permissions.PLACE_BYPASS)
-        ) {
-            event.isCancelled = true
-            player send msg.crate.deniedPlaceStatic
-            return
-        }
-        val placed = plugin.placed.place(event.block.location, crateId, setBlock = false) ?: return
-        player send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(crateId, crate), "${event.block.x}, ${event.block.y}, ${event.block.z}")
-        if (crate.obtain == ObtainMethod.DYNAMIC && !crate.key.required) {
-            player.runTaskLater(plugin, 1L) {
-                plugin.openService.open(player, crateId, placed, force = false, skipAnimation = false, virtual = false)
-            }
         }
     }
 
@@ -711,16 +754,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         val placed = plugin.placed.at(block.location)
         if (placed != null) {
             event.isCancelled = true
-            val player = event.player
-            if (player.hasPermission(Permissions.ADMIN)) {
-                if (player.isSneaking) {
-                    plugin.placed.removeAt(block.location, clearBlock = true)
-                    val display = plugin.crates[placed.crateId]?.let { plugin.displayNameOf(placed.crateId, it) } ?: placed.crateId
-                    player send plugin.messageConfig.data.crate.removedSuccess(plugin.filler, display)
-                } else {
-                    player send plugin.messageConfig.data.crate.cannotBreakCrate
-                }
-            }
+            handlePlacedBreak(event.player, placed)
             return
         }
         if (plugin.luckyChests.handleBlockBreak(event.player, block)) {

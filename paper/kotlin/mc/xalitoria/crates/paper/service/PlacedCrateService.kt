@@ -95,10 +95,17 @@ class PlacedCrateService(private val plugin: XaliCrates) {
 
     fun countOf(crateId: String): Int = placed.values.count { it.crateId.equals(crateId, ignoreCase = true) }
 
+    /** Direct map lookup by [BlockPos] without consulting multi-block furniture bridges. */
+    internal fun atBlockPos(pos: BlockPos): PlacedCrateRecord? = placed[pos]
+
     fun at(location: Location): PlacedCrateRecord? {
         if (placed.isEmpty()) return null
         val world = location.world?.name ?: return null
-        return placed[BlockPos(world, location.blockX, location.blockY, location.blockZ)]
+        val pos = BlockPos(world, location.blockX, location.blockY, location.blockZ)
+        val bridge = plugin.worldBridge
+        return PlacedLookup.find(pos, placed) { lookup ->
+            bridge?.findLinked(location, lookup)
+        }
     }
 
     fun byEntity(entity: Entity): PlacedCrateRecord? {
@@ -125,19 +132,25 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         val world = location.world ?: return null
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return null
-        val pos = BlockPos(world.name, location.blockX, location.blockY, location.blockZ)
+        val canonicalLoc = plugin.worldBridge?.canonicalLocation(location) ?: location
+        val pos = BlockPos(world.name, canonicalLoc.blockX, canonicalLoc.blockY, canonicalLoc.blockZ)
+        // If an older crate record was anchored to a different barrier of this same furniture, migrate it cleanly.
+        val linkedExisting = at(canonicalLoc)
+        if (linkedExisting != null && linkedExisting.blockKey != pos) {
+            removeAt(linkedExisting.blockKey, clearBlock = false)
+        }
         val now = System.currentTimeMillis()
         val effectiveExpires = if (expiresAt > 0L) expiresAt else computeExpiry(crate, now)
         val provisional = PlacedCrateRecord(0L, world.name, pos.x, pos.y, pos.z, id, now, effectiveExpires)
         if (placed.containsKey(pos)) {
-            cleanupVisuals(pos, location, clearBlock = false)
+            cleanupVisuals(pos, canonicalLoc, clearBlock = false)
         }
         claimedSingleUse.remove(pos)
         indexRecord(provisional)
         if (setBlock || crate.display.kind == CrateDisplayKind.ENTITY) {
-            applyWorldDisplay(location, crate, pos)
+            applyWorldDisplay(canonicalLoc, crate, pos)
         } else {
-            spawnHologram(location, crate, pos)
+            spawnHologram(canonicalLoc, crate, pos)
         }
         plugin.scope.launch {
             val saved = PlacedCrateRepository.put(world.name, pos.x, pos.y, pos.z, id, now, effectiveExpires)
@@ -149,8 +162,8 @@ class PlacedCrateService(private val plugin: XaliCrates) {
     }
 
     fun removeAt(location: Location, clearBlock: Boolean = false): PlacedCrateRecord? {
-        val world = location.world ?: return null
-        return removeAt(BlockPos(world.name, location.blockX, location.blockY, location.blockZ), clearBlock)
+        val rec = at(location) ?: return null
+        return removeAt(rec.blockKey, clearBlock)
     }
 
     /** Removes a placed crate by [BlockPos], working even when its world is currently unloaded. */
@@ -330,6 +343,11 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         loc.runTask(plugin) {
             when (crate.display.kind) {
                 CrateDisplayKind.BLOCK -> {
+                    val bridge = plugin.worldBridge
+                    if (bridge != null && (bridge.isCustomObjectAt(loc) || bridge.placeForMaterial(crate.crateItem.material, loc))) {
+                        spawnHologram(loc, crate, pos)
+                        return@runTask
+                    }
                     val mat = Material.matchMaterial(crate.crateItem.material.substringBefore(';'))
                         ?.takeIf { it.isBlock } ?: Material.CHEST
                     if (loc.block.type != mat) loc.block.type = mat
@@ -417,7 +435,12 @@ class PlacedCrateService(private val plugin: XaliCrates) {
             loc.runTask(plugin) {
                 hologram?.remove()
                 entId?.let { Bukkit.getEntity(it)?.remove() }
-                if (clearBlock) loc.block.type = Material.AIR
+                if (clearBlock) {
+                    val removedCustom = plugin.worldBridge?.removeAt(loc) == true
+                    if (!removedCustom || !loc.block.type.isAir) {
+                        loc.block.type = Material.AIR
+                    }
+                }
             }
         } else {
             hologram?.let { runCatching { it.remove() } }
