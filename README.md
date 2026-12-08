@@ -297,7 +297,7 @@ have staff exchange them with `give`.
 
 Built-in player placeholders from `util` (`{player_name}`, `{player_uuid}`, `{player_level}`, `{player_health_rounded}`, `{player_world}`, `{player_ping}`, `{player_colored_ping}`, `{player_has_permission_<node>}`, etc.) work without PlaceholderAPI across all player-scoped crate text entries: open/tier actions, reward commands, key commands, invalid-key commands, inventory/animation titles, reward/key/crate/animation item materials, names & lore, reward holograms, XaliMenu catalogs, and per-viewer packet holograms (`packetevents` / `ProtocolLib`).
 
-Requires PlaceholderAPI (`%xcrates_<key>%`):
+Requires PlaceholderAPI (`%xcrates_<key>%`; reported via `getPlaceholders()` for `/papi parse` tab-completion and `/papi info xcrates`, including loaded crate IDs):
 `keys_<crate>`, `physical_keys_<crate>`, `total_keys_<crate>`, `total_virtual_keys`, `crates_<crate>`, `cooldown_<crate>`, `crate_name_<crate>`, `reward_name_<crate>_<reward>`, `reward_chance_<crate>_<reward>`, `last_player_<crate>`, `last_reward_<crate>`, `last_reward_name_<crate>`, `lucky_enabled`, `opens_<period>`, `opens_<crate>_<period>`, `top_<period>_<n>_player`, `top_<period>_<n>_opens`, `top_<crate>_<period>_<n>_player`, `top_<crate>_<period>_<n>_opens`.
 
 ## Tests
@@ -325,7 +325,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/GuiGuardTest.kt` | Animation/editor click filtering, bottom-inventory action allowlist, ViaVersion/ViaBackwards (1.13–26.3) pre-hashed client protocol bands, and cancelled-click resync rules. |
 | `crates/paper/test/AnimationTitleTest.kt` | Animation and stage `inventory-title` precedence, placeholder formatting, hex legacy serialization, in-place title updates without closing/reopening, and YAML round-trip. |
 | `crates/paper/test/CustomFurnitureTest.kt` | Multi-barrier Nexo/ItemsAdder furniture crate lookup across every hitbox barrier (including legacy single-barrier records and nearby-chunk fallback), base-first fast-path lookup, cross-world isolation, `nexo:`/`itemsadder:`/`ia:`/head spec parsing, and `CompositeWorldObjectBridge` delegation. |
-| `crates/paper/test/PlayerPlaceholdersTest.kt` | Built-in `util` `{player_...}` `Placeholderable` expansion, `%`-shielding when combined with PlaceholderAPI, dynamic item preview cache bypass, and per-viewer packet hologram rendering/deduplication. |
+| `crates/paper/test/PlayerPlaceholdersTest.kt` | Built-in `util` `{player_...}` `Placeholderable` expansion, `%`-shielding when combined with PlaceholderAPI, dynamic item preview cache bypass, per-viewer packet hologram rendering/deduplication, and PlaceholderAPI `getPlaceholders()` tab-completion suggestions. |
 | `crates/paper/test/RelayCryptoTest.kt` | PBKDF2 derivation and AES-256-GCM relay frame sealing/opening. |
 | `crates/editor/test/SchemaTest.kt` | Ensures `crates/editor/web/schema.json` matches the Kotlin model. |
 | `crates/editor/web/test/` | Node.js tests for web editor module boot/item normalization, in-place animation preview playback, YAML round-trip, validation, store dirty/undo/redo, relay crypto/link parsing, and schema. |

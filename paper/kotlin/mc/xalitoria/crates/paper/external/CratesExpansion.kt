@@ -2,6 +2,7 @@ package mc.xalitoria.crates.paper.external
 
 import com.xalitoria.util.time.Period
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.service.RewardRoller
 import mc.xalitoria.crates.paper.service.RollContext
 import me.clip.placeholderapi.PlaceholderAPI
@@ -31,6 +32,7 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
     override fun getAuthor() = "audizian"
     override fun getVersion() = plugin.pluginMeta.version
     override fun persist() = true
+    override fun getPlaceholders(): List<String> = crateExpansionPlaceholders(plugin.crates)
 
     override fun onRequest(offline: OfflinePlayer?, params: String): String? {
         val lower = params.lowercase()
@@ -170,4 +172,65 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
         fun parse(player: Player, text: String): String =
             if ('%' !in text) text else PlaceholderAPI.setPlaceholders(player, text)
     }
+}
+
+private const val MAX_DYNAMIC_CRATES = 16
+
+private val CRATES_STATIC_PLACEHOLDERS: List<String> = listOf(
+    "%xcrates_placed%",
+    "%xcrates_total_virtual_keys%",
+    "%xcrates_virtual_keys_total%",
+    "%xcrates_lucky_enabled%",
+    "%xcrates_last_crate_opened%",
+    "%xcrates_last_crate_opened_rewards%",
+    "%xcrates_opens_all%",
+    "%xcrates_opens_day%",
+    "%xcrates_opens_week%",
+    "%xcrates_opens_month%",
+    "%xcrates_opens_year%",
+    "%xcrates_opens_rolling_day%",
+    "%xcrates_opens_rolling_week%",
+    "%xcrates_opens_rolling_month%",
+    "%xcrates_opens_rolling_year%",
+    "%xcrates_top_all_1_player%",
+    "%xcrates_top_all_1_opens%",
+    "%xcrates_top_<period>_<n>_player%",
+    "%xcrates_top_<period>_<n>_opens%",
+    "%xcrates_keys_<crate>%",
+    "%xcrates_virtual_keys_<crate>%",
+    "%xcrates_physical_keys_<crate>%",
+    "%xcrates_total_keys_<crate>%",
+    "%xcrates_crates_<crate>%",
+    "%xcrates_virtual_crates_<crate>%",
+    "%xcrates_cooldown_<crate>%",
+    "%xcrates_last_player_<crate>%",
+    "%xcrates_last_reward_<crate>%",
+    "%xcrates_last_reward_name_<crate>%",
+    "%xcrates_crate_name_<crate>%",
+    "%xcrates_reward_name_<crate>_<reward>%",
+    "%xcrates_reward_chance_<crate>_<reward>%",
+    "%xcrates_opens_<crate>_<period>%",
+    "%xcrates_top_<crate>_<period>_<n>_player%",
+    "%xcrates_top_<crate>_<period>_<n>_opens%",
+)
+
+/** Placeholder list reported to PlaceholderAPI for `/papi parse` tab-completion and `/papi info`. */
+internal fun crateExpansionPlaceholders(crates: Map<String, CrateConfig> = emptyMap()): List<String> {
+    if (crates.isEmpty()) return CRATES_STATIC_PLACEHOLDERS
+    val out = ArrayList<String>(CRATES_STATIC_PLACEHOLDERS.size + minOf(crates.size, MAX_DYNAMIC_CRATES) * 10)
+    out.addAll(CRATES_STATIC_PLACEHOLDERS)
+    for ([id, crate] in crates.entries.sortedBy { it.key }.take(MAX_DYNAMIC_CRATES)) {
+        out.add("%xcrates_crate_name_$id%")
+        if (crate.isMultiCrate) continue
+        out.add("%xcrates_keys_$id%")
+        out.add("%xcrates_physical_keys_$id%")
+        out.add("%xcrates_total_keys_$id%")
+        out.add("%xcrates_crates_$id%")
+        out.add("%xcrates_cooldown_$id%")
+        out.add("%xcrates_last_player_$id%")
+        out.add("%xcrates_last_reward_$id%")
+        out.add("%xcrates_last_reward_name_$id%")
+        out.add("%xcrates_opens_${id}_all%")
+    }
+    return out
 }

@@ -1,6 +1,9 @@
 package mc.xalitoria.crates.paper
 
+import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
+import mc.xalitoria.crates.paper.data.model.MultiCrateConfig
+import mc.xalitoria.crates.paper.external.crateExpansionPlaceholders
 import mc.xalitoria.crates.paper.hologram.DataField
 import mc.xalitoria.crates.paper.hologram.DisplayData
 import mc.xalitoria.crates.paper.hologram.HologramProvider
@@ -206,5 +209,28 @@ class PlayerPlaceholdersTest {
             setOf("update:Ana:Welcome Ana\nLevel: 6", "update:Bob:Welcome Bob\nLevel: 12"),
             sent.toSet(),
         )
+    }
+
+    @Test
+    fun placeholderApiExpansionListsStaticAndLoadedCrateSuggestions() {
+        val base = crateExpansionPlaceholders()
+        assertTrue(base.all { it.startsWith("%xcrates_") && it.endsWith("%") }, "all entries must be full %xcrates_...% tokens for /papi parse")
+        assertTrue("%xcrates_placed%" in base)
+        assertTrue("%xcrates_opens_all%" in base)
+        assertTrue("%xcrates_opens_rolling_week%" in base)
+        assertTrue("%xcrates_keys_<crate>%" in base)
+        assertTrue("%xcrates_top_<crate>_<period>_<n>_player%" in base)
+
+        val crates = mapOf(
+            "common" to CrateConfig(),
+            "hub" to CrateConfig(multiCrate = MultiCrateConfig(enabled = true, crates = ["common"])),
+        )
+        val live = crateExpansionPlaceholders(crates)
+        assertTrue("%xcrates_crate_name_common%" in live)
+        assertTrue("%xcrates_keys_common%" in live)
+        assertTrue("%xcrates_total_keys_common%" in live)
+        assertTrue("%xcrates_opens_common_all%" in live)
+        assertTrue("%xcrates_crate_name_hub%" in live)
+        assertFalse("%xcrates_keys_hub%" in live, "multi-crates should not suggest per-crate key placeholders")
     }
 }
