@@ -23,6 +23,7 @@ import mc.xalitoria.crates.paper.data.db.repository.VirtualBalanceRepository
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
+import mc.xalitoria.crates.paper.data.model.PhysicalKeyLocation
 import mc.xalitoria.crates.paper.data.model.RedeemDeliveryMode
 import net.xalitoria.crates.CrateOpenEvent
 import net.xalitoria.crates.CratePreOpenEvent
@@ -346,7 +347,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
             player send msg.crate.alreadyOpening
             return false
         }
-        val isBatchMode = !force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll &&
+        var isBatchMode = !force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll &&
             crate.obtain == ObtainMethod.STATIC && crate.key.required && !hasCooldown
         val effectiveSkipAnimation = skipAnimation || (!force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll && crate.obtain == ObtainMethod.STATIC && !crate.key.required)
 
@@ -402,6 +403,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 pushBack(player, placed != null)
                 return false
             }
+            if (isBatchMode && !hasKeyNow) {
+                // Paying with economy under key-or-economy: fall back to normal single open.
+                isBatchMode = false
+            }
             // Confirmation flow for normal open or shift-click open-all
             val needsConfirm = if (isBatchMode) {
                 plugin.config.data.keys.shiftClickConfirm
@@ -416,7 +421,12 @@ class CrateOpenService(private val plugin: XaliCrates) {
                     val timeoutMs = runCatching { parseDuration("confirm-timeout", plugin.config.data.crates.confirmTimeout).inWholeMilliseconds }.getOrDefault(3000L)
                     confirmUntil[key] = now + timeoutMs
                     val seconds = (timeoutMs + 999L) / 1000L
-                    player send if (isBatchMode) msg.crate.confirmOpenAll(plugin.filler, seconds, crateDisplay) else msg.crate.confirmOpen(plugin.filler, seconds, crateDisplay)
+                    player send if (isBatchMode) {
+                        val batchCount = estimateBatchCount(player, id, crate, virtual).coerceAtLeast(1)
+                        msg.crate.confirmOpenAll(plugin.filler, seconds, crateDisplay, batchCount)
+                    } else {
+                        msg.crate.confirmOpen(plugin.filler, seconds, crateDisplay)
+                    }
                     return false
                 }
                 confirmUntil.remove(key)
@@ -476,10 +486,16 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
     private fun tellMissingKey(player: Player, crateId: String, crate: CrateConfig) {
         val msg = plugin.messageConfig.data
-        player send when {
-            plugin.keys.holdsUntrackedAcceptedKey(player, crateId) -> msg.keys.untracked
-            !plugin.keys.mayUsePhysical(player) && plugin.keys.countAcceptedPhysicalKeys(player, crateId) > 0 -> msg.keys.notInCreative
-            else -> msg.crate.missingKey(plugin.filler, plugin.displayNameOf(crateId, crate), crate.key.item.name ?: crate.key.item.material)
+        val crateDisplay = plugin.displayNameOf(crateId, crate)
+        val keyDisplay = crate.key.item.name ?: crate.key.item.material
+        player send when (plugin.keys.diagnoseMissingKey(player, crateId, crate)) {
+            MissingKeyReason.UNTRACKED -> msg.keys.untracked
+            MissingKeyReason.NOT_IN_CREATIVE -> msg.keys.notInCreative
+            MissingKeyReason.HOLD_IN_HAND -> msg.crate.holdKey(plugin.filler, crateDisplay, keyDisplay)
+            MissingKeyReason.HOLD_IN_MAIN_HAND -> msg.crate.holdKeyMainHand(plugin.filler, crateDisplay, keyDisplay)
+            MissingKeyReason.PHYSICAL_ONLY_HAS_VIRTUAL -> msg.crate.physicalKeyRequired(plugin.filler, crateDisplay, keyDisplay)
+            MissingKeyReason.VIRTUAL_ONLY_HAS_PHYSICAL -> msg.crate.virtualKeyRequired(plugin.filler, crateDisplay, keyDisplay)
+            MissingKeyReason.MISSING -> msg.crate.missingKey(plugin.filler, crateDisplay, keyDisplay)
         }
     }
 
@@ -497,8 +513,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
     ): Boolean {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
-        val preferPhysical = plugin.config.data.keys.prioritizePhysical
-        val resolvedKey = plugin.keys.resolveSpendKey(player, crateId, preferPhysical)
+        val resolvedKey = plugin.keys.resolveSpendKey(player, crateId)
         val hasKey = resolvedKey != null
         val cost = crate.cost.amount.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val eco = plugin.economyHook
@@ -548,7 +563,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
         }
 
         // The item leaves the inventory here, before the ledger is asked, so a second click finds nothing to use.
-        val taken = if (useKey && !takeVirtualKey) plugin.keys.takePhysicalKeys(player, spendKeyId, 1) else []
+        val physicalLocation = plugin.keys.effectivePhysicalLocation(crate)
+        val taken = if (useKey && !takeVirtualKey) plugin.keys.takePhysicalKeys(player, spendKeyId, 1, physicalLocation) else []
         if (useKey && !takeVirtualKey && taken.isEmpty()) {
             refundMoney()
             tellMissingKey(player, crateId, crate)
@@ -635,6 +651,63 @@ class CrateOpenService(private val plugin: XaliCrates) {
         return true
     }
 
+    private data class BatchAvailability(
+        val keyIds: List<String>,
+        val physicalByKey: Map<String, Int>,
+        val virtualByKey: Map<String, Int>,
+        val physicalTotal: Int,
+        val virtualTotal: Int,
+    )
+
+    private fun batchAvailability(player: Player, crateId: String, crate: CrateConfig): BatchAvailability {
+        val source = plugin.keys.effectiveKeySource(crate)
+        val location = plugin.keys.effectivePhysicalLocation(crate)
+        val keyIds = plugin.keys.acceptedKeyIds(crateId)
+        val canUsePhysical = source.allowsPhysical && plugin.keys.mayUsePhysical(player) &&
+            plugin.keys.countAcceptedPhysicalKeys(player, crateId, location) > 0
+        val physicalByKey = linkedMapOf<String, Int>()
+        val virtualByKey = linkedMapOf<String, Int>()
+        var physicalTotal = 0
+        var virtualTotal = 0
+        for (keyId in keyIds) {
+            val phys = if (canUsePhysical) plugin.keys.countPhysicalKeys(player, keyId, PhysicalKeyLocation.INVENTORY) else 0
+            val virt = if (source.allowsVirtual) plugin.keys.cachedBalance(player.uniqueId, keyId).keys else 0
+            if (phys > 0) physicalByKey[keyId] = phys
+            if (virt > 0) virtualByKey[keyId] = virt
+            physicalTotal += phys
+            virtualTotal += virt
+        }
+        return BatchAvailability(keyIds, physicalByKey, virtualByKey, physicalTotal, virtualTotal)
+    }
+
+    private fun estimateBatchCount(player: Player, crateId: String, crate: CrateConfig, virtual: Boolean): Int {
+        val avail = batchAvailability(player, crateId, crate)
+        var want = minOf(plugin.config.data.keys.maxShiftClickOpening, avail.physicalTotal + avail.virtualTotal)
+        if (virtual && plugin.config.data.virtual.requireVirtualCrateAndKey) {
+            want = minOf(want, plugin.keys.cachedBalance(player.uniqueId, crateId).crates)
+        }
+        val neededSlots = if (crate.opening.requiredSlots >= 0) crate.opening.requiredSlots else plugin.config.data.crates.requiredSlots
+        if (effectiveFullInventoryPolicy(crate) == FullInventoryPolicy.DENY && neededSlots > 0) {
+            want = minOf(want, freeSlots(player) / neededSlots)
+        }
+        if (want <= 0) return 0
+        want = RewardRoller.maxBatchOpens(crate, rollContextFor(player, crateId), want)
+        val needEco = crate.cost.amount.isFinite() && crate.cost.amount > 0.0 && !crate.cost.keyOrEconomy
+        if (needEco && want > 0) {
+            val eco = plugin.economyHook ?: return 0
+            var affordable = 0
+            for (n in want downTo 1) {
+                val totalCost = crate.cost.amount * n
+                if (totalCost.isFinite() && eco.has(player, totalCost, crate.cost.currency)) {
+                    affordable = n
+                    break
+                }
+            }
+            want = affordable
+        }
+        return want
+    }
+
     private fun openBatch(
         player: Player,
         crateId: String,
@@ -645,20 +718,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
         val maxBatch = plugin.config.data.keys.maxShiftClickOpening
-        val keyIds = plugin.keys.acceptedKeyIds(crateId)
-        val allowPhysical = plugin.keys.mayUsePhysical(player)
-        val physicalAvailByKey = linkedMapOf<String, Int>()
-        val virtualAvailByKey = linkedMapOf<String, Int>()
-        var physicalAvail = 0
-        var virtualAvail = 0
-        for (keyId in keyIds) {
-            val phys = if (allowPhysical) plugin.keys.countPhysicalKeys(player, keyId) else 0
-            val virt = plugin.keys.cachedBalance(player.uniqueId, keyId).keys
-            if (phys > 0) physicalAvailByKey[keyId] = phys
-            if (virt > 0) virtualAvailByKey[keyId] = virt
-            physicalAvail += phys
-            virtualAvail += virt
-        }
+        val source = plugin.keys.effectiveKeySource(crate)
+        val avail = batchAvailability(player, crateId, crate)
         val cachedBal = plugin.keys.cachedBalance(player.uniqueId, crateId)
         val openLoc = placed?.let { rec ->
             Bukkit.getWorld(rec.world)?.let { Location(it, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble()) }
@@ -675,7 +736,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return false
         }
         val consumeVirtualCrates = virtual && plugin.config.data.virtual.requireVirtualCrateAndKey
-        var want = minOf(maxBatch, physicalAvail + virtualAvail)
+        var want = minOf(maxBatch, avail.physicalTotal + avail.virtualTotal)
         if (consumeVirtualCrates) want = minOf(want, cachedBal.crates)
         val neededSlots = if (crate.opening.requiredSlots >= 0) crate.opening.requiredSlots else plugin.config.data.crates.requiredSlots
         if (effectiveFullInventoryPolicy(crate) == FullInventoryPolicy.DENY && neededSlots > 0) {
@@ -700,10 +761,6 @@ class CrateOpenService(private val plugin: XaliCrates) {
         }
         want = maxByWins
 
-        val keyEvent = KeyUseEvent(player, crateId, physicalAvail <= 0)
-        plugin.server.pluginManager.callEvent(keyEvent)
-        if (keyEvent.isCancelled) return false
-
         if (needEco) {
             var affordable = 0
             for (n in want downTo 1) {
@@ -721,30 +778,29 @@ class CrateOpenService(private val plugin: XaliCrates) {
             want = affordable
         }
 
+        val plan = KeyRules.planBatchKeys(source, want, avail.keyIds, avail.physicalByKey, avail.virtualByKey)
+        if (plan.total <= 0) {
+            tellMissingKey(player, crateId, crate)
+            pushBack(player, placed != null)
+            return false
+        }
+
+        val keyEvent = KeyUseEvent(player, crateId, plan.primaryIsVirtual)
+        plugin.server.pluginManager.callEvent(keyEvent)
+        if (keyEvent.isCancelled) return false
+
         if (!openingInFlight.add(player.uniqueId)) {
             player send msg.crate.alreadyOpening
             return false
         }
 
-        var remainingWant = want
         val takenByKey = linkedMapOf<String, List<TakenKey>>()
-        for ([keyId, avail] in physicalAvailByKey) {
-            if (remainingWant <= 0) break
-            val take = plugin.keys.takePhysicalKeys(player, keyId, minOf(remainingWant, avail))
-            if (take.isNotEmpty()) {
-                takenByKey[keyId] = take
-                remainingWant -= take.size
-            }
+        for ([keyId, count] in plan.physical) {
+            val take = plugin.keys.takePhysicalKeys(player, keyId, count, PhysicalKeyLocation.INVENTORY)
+            if (take.isNotEmpty()) takenByKey[keyId] = take
         }
         val takeVirtualByKey = linkedMapOf<String, Int>()
-        for ([keyId, avail] in virtualAvailByKey) {
-            if (remainingWant <= 0) break
-            val take = minOf(remainingWant, avail)
-            if (take > 0) {
-                takeVirtualByKey[keyId] = take
-                remainingWant -= take
-            }
-        }
+        takeVirtualByKey.putAll(plan.virtual)
         val playerId = player.uniqueId
 
         plugin.scope.launch {

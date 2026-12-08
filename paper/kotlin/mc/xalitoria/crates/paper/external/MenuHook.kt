@@ -210,13 +210,7 @@ class MenuHook(private val plugin: XaliCrates) {
                 val totalKeys = balance.keys + physical
                 if (ownedOnly && totalKeys <= 0 && balance.crates <= 0) return@mapNotNull null
                 val cooldownSec = plugin.openService.remainingCooldownSeconds(ctx.player, id, null)
-                val canOpen = crate.enabled && !crate.isMultiCrate &&
-                    (crate.permission.isNullOrBlank() || ctx.player.hasPermission(crate.permission)) &&
-                    cooldownSec <= 0L && run {
-                        val hasKey = !crate.key.required || totalKeys > 0
-                        val hasMoney = crate.cost.amount <= 0.0 || (plugin.economyHook?.has(ctx.player, crate.cost.amount, crate.cost.currency) == true)
-                        if (crate.key.required && crate.cost.amount > 0.0 && crate.cost.keyOrEconomy) hasKey || hasMoney else hasKey && hasMoney
-                    }
+                val canOpen = plugin.openService.canOpenNow(ctx.player, id)
                 mapOf(
                     "id" to id,
                     "name" to PlayerPlaceholders.apply(ctx.player, plugin.displayNameOf(id, crate)),

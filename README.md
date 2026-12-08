@@ -204,6 +204,10 @@ Because of the serial **physical keys do not stack**. A give or a claim fills th
 
 | Key | Default | Meaning |
 |---|---|---|
+| `keys.source` | `PHYSICAL_FIRST` | Which key types may open a crate and in what order: `PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, or `VIRTUAL_ONLY`. Overridable per crate via `key.source`. Existing configs with `keys.prioritize-physical: false` map to `VIRTUAL_FIRST`. |
+| `keys.physical-location` | `INVENTORY` | Where a physical key must be to open a crate: `INVENTORY` (anywhere), `EITHER_HAND` (main hand or off-hand), or `MAIN_HAND`. Overridable per crate via `key.physical-location`. |
+| `keys.shift-click-open-all` | `true` | Allow shift-right-clicking a static crate to open multiple keys at once (up to `keys.max-shift-click-opening`). |
+| `keys.shift-click-confirm` | `true` | Warn with the count of keys to open and require a second shift-right-click within `crates.confirm-timeout` before bulk-opening. |
 | `keys.accept-untracked` | `false` | Accept key items without a serial (made by 0.8 or earlier). Every copy of such an item works, so turn it off once they are gone. |
 | `keys.use-in-creative` | `false` | Let players in creative use physical keys (`xalicrates.admin` always may). |
 | `keys.alert-staff` | `true` | Tell staff about refused keys. |
@@ -319,6 +323,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`; reported via `getPlaceholders()` for
 | `crates/paper/test/Phase3FeaturesTest.kt` | Reroll exponential & linear cost scaling, validation of `slot-machine`/`match`/`choose` animations, `reroll`, and `key.accepted-keys`, plus CrazyCrates and ExcellentCrates fixture migrations. |
 | `crates/paper/test/CrateEditingTest.kt` | In-game changes: made to the file as it is now, refused when the crate would not load, never over a broken file, copy and delete, reward order and ids. |
 | `crates/paper/test/KeyLedgerTest.kt` | Physical key serials: one use under concurrency, copies in one batch, forged, edited and revoked keys, giving back, deposit and claim in one transaction, conversion to virtual keys at most once, lookup. |
+| `crates/paper/test/KeyRulesTest.kt` | Key source modes (`PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, `VIRTUAL_ONLY`), physical key slot restrictions (`INVENTORY`, `EITHER_HAND`, `MAIN_HAND`), batch key planning, actionable missing-key diagnostics, legacy `prioritize-physical` migration, and shift-click confirmation messages. |
 | `crates/paper/test/SpecializedCratesMigratorTest.kt` | Full migration of crates, multi-crates, animations, menus, and flatfile data. |
 | `crates/paper/test/HologramTest.kt` | Provider choice (`AUTO` order, PacketEvents over ProtocolLib, fallback), tick period, host-safe names, the plugin's own colors per line, text-display metadata, and the packet hologram's viewers (range, edge margin, offline and forgotten players, text updates, removal). |
 | `crates/paper/test/EditorSecurityTest.kt` | Web editor IP checks, save authorization, privileged-command scan, byte ranges, skin addresses, and session limits. |

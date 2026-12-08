@@ -1486,6 +1486,35 @@
           "doc": "Whether a physical or virtual key is required to open this crate."
         },
         {
+          "key": "source",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "PHYSICAL_FIRST",
+              "VIRTUAL_FIRST",
+              "PHYSICAL_ONLY",
+              "VIRTUAL_ONLY"
+            ]
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Which key types may open this crate and in what order (`PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, or `VIRTUAL_ONLY`). Null inherits `keys.source` from `config.yml`."
+        },
+        {
+          "key": "physical-location",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "INVENTORY",
+              "EITHER_HAND",
+              "MAIN_HAND"
+            ]
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Where a physical key must be to open this crate (`INVENTORY`, `EITHER_HAND`, or `MAIN_HAND`). Null inherits `keys.physical-location` from `config.yml`."
+        },
+        {
           "key": "item",
           "type": {
             "kind": "object",

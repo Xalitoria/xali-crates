@@ -60,6 +60,8 @@ export function starterCrate() {
     },
     key: {
       required: true,
+      source: null,
+      'physical-location': null,
       item: {
         material: 'tripwire_hook',
         name: '&d&lStarter Crate Key',

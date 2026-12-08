@@ -8,6 +8,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
+import mc.xalitoria.crates.paper.data.model.KeySource
+import mc.xalitoria.crates.paper.data.model.PhysicalKeyLocation
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.hologram.HologramProvider
 
@@ -40,9 +42,14 @@ data class MainConfig(
     val animations: BuiltInAnimationsConfig = BuiltInAnimationsConfig(),
     val editor: EditorSettings = EditorSettings(),
 ) {
-    /** Physical key verification, shift-open-all, anti-dupe alerts, and spending preferences. */
+    /** Physical key verification, spending rules, shift-open-all, and anti-dupe alerts. */
     @Serializable
     data class KeysSettings(
+        @YamlComment("Which key types may open a crate and in what order: PHYSICAL_FIRST, VIRTUAL_FIRST, PHYSICAL_ONLY, or VIRTUAL_ONLY. Can be overridden per crate under key.source.")
+        val source: KeySource = KeySource.PHYSICAL_FIRST,
+        @SerialName("physical-location")
+        @YamlComment("Where a physical key must be to open a crate: INVENTORY (anywhere), EITHER_HAND (main hand or off-hand), or MAIN_HAND. Can be overridden per crate under key.physical-location.")
+        val physicalLocation: PhysicalKeyLocation = PhysicalKeyLocation.INVENTORY,
         @SerialName("require-pdc-tag")
         @YamlComment("Require the xalicrates:key PDC tag on physical keys. Disable only when migrating legacy untracked keys.")
         val requirePdcTag: Boolean = true,
@@ -54,6 +61,7 @@ data class MainConfig(
         @YamlComment("Allow shift-right-clicking a static crate to instantly open multiple keys.")
         val shiftClickOpenAll: Boolean = true,
         @SerialName("shift-click-confirm")
+        @YamlComment("Warn and require a second shift-right-click within crates.confirm-timeout before opening all keys at once.")
         val shiftClickConfirm: Boolean = true,
         @SerialName("max-shift-click-opening")
         val maxShiftClickOpening: Int = 100,
@@ -74,9 +82,6 @@ data class MainConfig(
         val onInvalidCommands: List<String> = [],
         @SerialName("allow-left-click-interaction")
         val allowLeftClickInteraction: Boolean = false,
-        @SerialName("prioritize-physical")
-        @YamlComment("When a player holds both a physical key and virtual keys, consume the physical key first.")
-        val prioritizePhysical: Boolean = true,
         @SerialName("allow-key-sending")
         val allowKeySending: Boolean = true,
     )

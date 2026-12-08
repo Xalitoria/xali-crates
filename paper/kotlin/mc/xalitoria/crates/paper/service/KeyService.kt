@@ -18,7 +18,10 @@ import mc.xalitoria.crates.paper.data.db.repository.RejectedKey
 import mc.xalitoria.crates.paper.data.db.repository.VirtualBalance
 import mc.xalitoria.crates.paper.data.db.repository.VirtualBalanceRepository
 import mc.xalitoria.crates.paper.data.db.tables.KeyState
+import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
+import mc.xalitoria.crates.paper.data.model.KeySource
+import mc.xalitoria.crates.paper.data.model.PhysicalKeyLocation
 import net.xalitoria.crates.KeyGiveEvent
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
@@ -98,32 +101,44 @@ class KeyService(private val plugin: XaliCrates) {
         return out
     }
 
-    /** Whether [player] carries a key of [crateId] that is refused only because it has no serial. */
-    fun holdsUntrackedKey(player: Player, crateId: String): Boolean {
+    /** Effective key source policy for [crateId] (`key.source` override or global `keys.source`). */
+    fun effectiveKeySource(crateId: String): KeySource = effectiveKeySource(plugin.crates[crateId.lowercase()])
+
+    /** Effective key source policy for [crate] (`key.source` override or global `keys.source`). */
+    fun effectiveKeySource(crate: CrateConfig?): KeySource = crate?.key?.source ?: plugin.config.data.keys.source
+
+    /** Effective physical key location requirement for [crateId] (`key.physical-location` override or global `keys.physical-location`). */
+    fun effectivePhysicalLocation(crateId: String): PhysicalKeyLocation = effectivePhysicalLocation(plugin.crates[crateId.lowercase()])
+
+    /** Effective physical key location requirement for [crate] (`key.physical-location` override or global `keys.physical-location`). */
+    fun effectivePhysicalLocation(crate: CrateConfig?): PhysicalKeyLocation =
+        crate?.key?.physicalLocation ?: plugin.config.data.keys.physicalLocation
+
+    /** Whether [player] carries a key of [crateId] in [location] that is refused only because it has no serial. */
+    fun holdsUntrackedKey(player: Player, crateId: String, location: PhysicalKeyLocation = PhysicalKeyLocation.INVENTORY): Boolean {
         val id = crateId.lowercase()
-        return keySlots(player).any { slot ->
+        return keySlots(player, location).any { slot ->
             val stack = player.inventory.getItem(slot)
             stack != null && plugin.items.keyCrateIdOf(stack) == id && usableKeyCrate(stack) == null
         }
     }
 
-    /** Whether [player] carries an untracked key matching [crateId] or any of its `key.accepted-keys`. */
-    fun holdsUntrackedAcceptedKey(player: Player, crateId: String): Boolean =
-        acceptedKeyIds(crateId).any { holdsUntrackedKey(player, it) }
+    /** Whether [player] carries an untracked key matching [crateId] or any of its `key.accepted-keys` in [location]. */
+    fun holdsUntrackedAcceptedKey(player: Player, crateId: String, location: PhysicalKeyLocation = PhysicalKeyLocation.INVENTORY): Boolean =
+        acceptedKeyIds(crateId).any { holdsUntrackedKey(player, it, location) }
 
-    /** The slots a key is taken from, in order: main hand, off hand, then the rest of the storage. */
-    private fun keySlots(player: Player): List<Int> {
+    /** The slots a key is checked or taken from under [location], in priority order. */
+    private fun keySlots(player: Player, location: PhysicalKeyLocation = PhysicalKeyLocation.INVENTORY): List<Int> {
         val inventory = player.inventory
-        val held = inventory.heldItemSlot
-        return listOf(held, OFF_HAND_SLOT) + inventory.storageContents.indices.filter { it != held }
+        return KeyRules.physicalSlotOrder(inventory.heldItemSlot, OFF_HAND_SLOT, inventory.storageContents.indices, location)
     }
 
     /** How many keys a slot holds: a serial is one key however many of the item are stacked on it. */
     private fun keysIn(stack: ItemStack): Int = if (plugin.items.keySerialOf(stack) != null) 1 else stack.amount
 
-    fun countPhysicalKeys(player: Player, crateId: String): Int {
+    fun countPhysicalKeys(player: Player, crateId: String, location: PhysicalKeyLocation = PhysicalKeyLocation.INVENTORY): Int {
         val id = crateId.lowercase()
-        return keySlots(player).sumOf { slot ->
+        return keySlots(player, location).sumOf { slot ->
             val stack = player.inventory.getItem(slot)
             if (stack != null && usableKeyCrate(stack) == id) keysIn(stack) else 0
         }
@@ -140,53 +155,69 @@ class KeyService(private val plugin: XaliCrates) {
         return counts
     }
 
-    /** Counts physical keys across [crateId] and any shared keys in `key.accepted-keys`. */
-    fun countAcceptedPhysicalKeys(player: Player, crateId: String): Int =
-        acceptedKeyIds(crateId).sumOf { countPhysicalKeys(player, it) }
+    /** Counts physical keys across [crateId] and any shared keys in `key.accepted-keys` within [location]. */
+    fun countAcceptedPhysicalKeys(player: Player, crateId: String, location: PhysicalKeyLocation = PhysicalKeyLocation.INVENTORY): Int =
+        acceptedKeyIds(crateId).sumOf { countPhysicalKeys(player, it, location) }
 
     /** Counts virtual keys across [crateId] and any shared keys in `key.accepted-keys`. */
     fun countAcceptedVirtualKeys(playerId: UUID, crateId: String): Int =
         acceptedKeyIds(crateId).sumOf { cachedBalance(playerId, it).keys }
 
     /**
-     * Resolves which accepted key crate id and medium (physical vs virtual) to spend to open [crateId].
-     * Returns `(keyCrateId to isVirtual)` or `null` when [player] holds no usable key for [crateId].
+     * Resolves which accepted key crate id and medium (physical vs virtual) to spend to open [crateId],
+     * respecting the crate's effective [KeySource] and [PhysicalKeyLocation].
+     * Returns `(keyCrateId to isVirtual)` or `null` when [player] has no usable key for [crateId].
      */
-    fun resolveSpendKey(player: Player, crateId: String, preferPhysical: Boolean): Pair<String, Boolean>? {
-        val ids = acceptedKeyIds(crateId)
-        val allowPhys = mayUsePhysical(player)
-        fun findPhysical(): Pair<String, Boolean>? {
-            if (!allowPhys) return null
-            for (keyId in ids) {
-                if (countPhysicalKeys(player, keyId) > 0) return keyId to false
-            }
-            return null
-        }
-        fun findVirtual(): Pair<String, Boolean>? {
-            for (keyId in ids) {
-                if (cachedBalance(player.uniqueId, keyId).keys > 0) return keyId to true
-            }
-            return null
-        }
-        return if (preferPhysical) findPhysical() ?: findVirtual() else findVirtual() ?: findPhysical()
+    fun resolveSpendKey(player: Player, crateId: String): Pair<String, Boolean>? {
+        val id = crateId.lowercase()
+        val crate = plugin.crates[id]
+        val source = effectiveKeySource(crate)
+        val location = effectivePhysicalLocation(crate)
+        val ids = acceptedKeyIds(id)
+        val allowPhys = source.allowsPhysical && mayUsePhysical(player)
+        val physicalByKey = if (allowPhys) ids.associateWith { countPhysicalKeys(player, it, location) } else emptyMap()
+        val virtualByKey = if (source.allowsVirtual) ids.associateWith { cachedBalance(player.uniqueId, it).keys } else emptyMap()
+        return KeyRules.selectSpendKey(source, ids, physicalByKey, virtualByKey)
     }
 
-    fun hasAnyKey(player: Player, crateId: String): Boolean =
-        (mayUsePhysical(player) && countAcceptedPhysicalKeys(player, crateId) > 0) ||
-            countAcceptedVirtualKeys(player.uniqueId, crateId) > 0
+    fun hasAnyKey(player: Player, crateId: String): Boolean = resolveSpendKey(player, crateId) != null
+
+    /** Diagnoses why [player] could not provide a usable key for [crateId] under its effective key settings. */
+    fun diagnoseMissingKey(player: Player, crateId: String, crate: CrateConfig? = plugin.crates[crateId.lowercase()]): MissingKeyReason {
+        val id = crateId.lowercase()
+        val source = effectiveKeySource(crate)
+        val location = effectivePhysicalLocation(crate)
+        val mayPhys = mayUsePhysical(player)
+        return KeyRules.diagnoseMissingKey(
+            source = source,
+            physicalLocation = location,
+            mayUsePhysical = mayPhys,
+            hasUntrackedInEligibleSlot = holdsUntrackedAcceptedKey(player, id, location),
+            hasUntrackedInInventory = holdsUntrackedAcceptedKey(player, id, PhysicalKeyLocation.INVENTORY),
+            physicalInEligibleSlot = countAcceptedPhysicalKeys(player, id, location),
+            physicalInInventory = countAcceptedPhysicalKeys(player, id, PhysicalKeyLocation.INVENTORY),
+            virtualCount = countAcceptedVirtualKeys(player.uniqueId, id),
+        )
+    }
 
     /** Whether [player] may use physical keys at all: not in creative mode, unless the config or `xalicrates.admin` says so. */
     fun mayUsePhysical(player: Player): Boolean =
         player.gameMode != GameMode.CREATIVE || plugin.config.data.keys.useInCreative || player.hasPermission(Permissions.ADMIN)
 
     /**
-     * Takes up to [max] physical keys of [crateId] out of [player]'s inventory. Nothing has been checked yet: the serials
-     * still have to be used in the ledger. An item with a serial is taken whole, since a stack on one serial is copies.
+     * Takes up to [max] physical keys of [crateId] out of [player]'s inventory within [location]. Nothing has been checked
+     * yet: the serials still have to be used in the ledger. An item with a serial is taken whole, since a stack on one
+     * serial is copies.
      */
-    fun takePhysicalKeys(player: Player, crateId: String, max: Int): List<TakenKey> {
+    fun takePhysicalKeys(
+        player: Player,
+        crateId: String,
+        max: Int,
+        location: PhysicalKeyLocation = PhysicalKeyLocation.INVENTORY,
+    ): List<TakenKey> {
         val id = crateId.lowercase()
         val taken = mutableListOf<TakenKey>()
-        for (slot in keySlots(player)) {
+        for (slot in keySlots(player, location)) {
             if (taken.size >= max) break
             val stack = player.inventory.getItem(slot) ?: continue
             if (usableKeyCrate(stack) != id) continue

@@ -15,8 +15,10 @@ import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FallbackRewardConfig
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
 import mc.xalitoria.crates.paper.data.model.GiveItemConfig
+import mc.xalitoria.crates.paper.data.model.KeySource
 import mc.xalitoria.crates.paper.data.model.LuckyChestConfig
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
+import mc.xalitoria.crates.paper.data.model.PhysicalKeyLocation
 import mc.xalitoria.crates.paper.data.model.RedeemDeliveryMode
 import mc.xalitoria.crates.paper.data.model.RewardConfig
 import mc.xalitoria.crates.paper.data.model.Validation
@@ -265,6 +267,15 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         screen.put(31, listButton(Material.OAK_SIGN, "Hologram Lines", crate.hologram.lines)) { p, click, _ ->
             editList(p, id, reopen, click, "the hologram line to add", { it.hologram.lines }) { c, lines -> c.copy(hologram = c.hologram.copy(lines = lines)) }
         }
+        screen.put(32, button(Material.COMPARATOR, "&eKey Source: &f${crate.key.source?.name ?: "from config.yml"}", [
+            "&7Effective: &f${plugin.keys.effectiveKeySource(crate).name}",
+            "&7Click to cycle PHYSICAL_FIRST / VIRTUAL_FIRST / PHYSICAL_ONLY / VIRTUAL_ONLY",
+        ])) { p, _, _ ->
+            change(p) {
+                val choices: List<KeySource?> = listOf(null) + KeySource.entries
+                it.copy(key = it.key.copy(source = choices[(choices.indexOf(it.key.source) + 1) % choices.size]))
+            }
+        }
         if (!crate.isMultiCrate) {
             screen.put(33, button(Material.TRIAL_KEY, "&aGive Yourself a Key", ["&7Left-click 1 | Shift-click 10", "&7Needs ${Permissions.ADMIN_GIVE}"])) { p, click, _ ->
                 if (!allowed(p, Permissions.ADMIN_GIVE)) return@put
@@ -299,6 +310,15 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         }
         val problems = plugin.problems["crates/$id"].orEmpty()
         if (problems.isNotEmpty()) screen.put(41, button(Material.REDSTONE_TORCH, "&eProblems &7(${problems.size})", problemLines(id)))
+        screen.put(42, button(Material.GLOW_ITEM_FRAME, "&ePhysical Key Location: &f${crate.key.physicalLocation?.name ?: "from config.yml"}", [
+            "&7Effective: &f${plugin.keys.effectivePhysicalLocation(crate).name}",
+            "&7Click to cycle INVENTORY / EITHER_HAND / MAIN_HAND",
+        ])) { p, _, _ ->
+            change(p) {
+                val choices: List<PhysicalKeyLocation?> = listOf(null) + PhysicalKeyLocation.entries
+                it.copy(key = it.key.copy(physicalLocation = choices[(choices.indexOf(it.key.physicalLocation) + 1) % choices.size]))
+            }
+        }
         screen.put(43, button(Material.TNT, "&cDelete Crate", ["&7Asks first"])) { p, _, _ ->
             confirm(p, "&cDelete crate $id?", ["&7Removes its file (kept as .bak)", "&7and its ${plugin.placed.countOf(id)} placed crate(s).", "&7Blocks stay in the world."], reopen) { q ->
                 if (plugin.crateStore.delete(id)) {

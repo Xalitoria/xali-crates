@@ -164,6 +164,18 @@ data class MessageConfig(
         @YamlComment("Placeholders: {crate}, {key}")
         @SerialName("missing-key")
         private val missingKey: String = "&cYou need a {key}&c to open {crate}&c.",
+        @YamlComment("Placeholders: {crate}, {key}")
+        @SerialName("hold-key")
+        private val holdKey: String = "&cHold a {key}&c in your hand to open {crate}&c.",
+        @YamlComment("Placeholders: {crate}, {key}")
+        @SerialName("hold-key-main-hand")
+        private val holdKeyMainHand: String = "&cHold a {key}&c in your main hand to open {crate}&c.",
+        @YamlComment("Placeholders: {crate}, {key}")
+        @SerialName("physical-key-required")
+        private val physicalKeyRequired: String = "&cYou need a physical {key}&c to open {crate}&c. Use &f/crates claim &cto withdraw virtual keys.",
+        @YamlComment("Placeholders: {crate}, {key}")
+        @SerialName("virtual-key-required")
+        private val virtualKeyRequired: String = "&cYou need a virtual {key}&c to open {crate}&c. Use &f/crates deposit &cto deposit physical keys.",
         @YamlComment("Placeholders: {crate}")
         @SerialName("missing-virtual-crate")
         private val missingVirtualCrate: String = "&cYou don't have a virtual {crate}&c crate.",
@@ -181,9 +193,9 @@ data class MessageConfig(
         @YamlComment("Placeholders: {time}, {crate}")
         @SerialName("confirm-open")
         private val confirmOpen: String = "$PREFIX&eClick again within &f{time|duration}&e to confirm opening {crate}&e.",
-        @YamlComment("Placeholders: {time}, {crate}")
+        @YamlComment("Placeholders: {time}, {crate}, {count}")
         @SerialName("confirm-open-all")
-        private val confirmOpenAll: String = "$PREFIX&eShift-click again within &f{time|duration}&e to open all keys for {crate}&e.",
+        private val confirmOpenAll: String = "$PREFIX&eWarning: shift-click again within &f{time|duration}&e to open &f{count|number}x &r{crate}&e at once.",
         @YamlComment("Placeholders: {reward}, {fallback}")
         @SerialName("fallback-awarded")
         private val fallbackAwarded: String = "$PREFIX&eYou already unlocked {reward}&e, so you received {fallback}&e instead.",
@@ -226,6 +238,14 @@ data class MessageConfig(
             filler.fillExcept(overflowRedeem, setOf("reward"), "reward" to reward)
         fun missingKey(filler: SafeFiller, crate: String, key: String): String =
             filler.fillExcept(missingKey, setOf("crate", "key"), "crate" to crate, "key" to key)
+        fun holdKey(filler: SafeFiller, crate: String, key: String): String =
+            filler.fillExcept(holdKey, setOf("crate", "key"), "crate" to crate, "key" to key)
+        fun holdKeyMainHand(filler: SafeFiller, crate: String, key: String): String =
+            filler.fillExcept(holdKeyMainHand, setOf("crate", "key"), "crate" to crate, "key" to key)
+        fun physicalKeyRequired(filler: SafeFiller, crate: String, key: String): String =
+            filler.fillExcept(physicalKeyRequired, setOf("crate", "key"), "crate" to crate, "key" to key)
+        fun virtualKeyRequired(filler: SafeFiller, crate: String, key: String): String =
+            filler.fillExcept(virtualKeyRequired, setOf("crate", "key"), "crate" to crate, "key" to key)
         fun missingVirtualCrate(filler: SafeFiller, crate: String): String =
             filler.fillExcept(missingVirtualCrate, setOf("crate"), "crate" to crate)
         fun insufficientFunds(filler: SafeFiller, cost: String, crate: String): String =
@@ -234,8 +254,8 @@ data class MessageConfig(
             filler.fillExcept(cooldown, setOf("crate"), "time" to seconds, "crate" to crate)
         fun confirmOpen(filler: SafeFiller, seconds: Long, crate: String): String =
             filler.fillExcept(confirmOpen, setOf("crate"), "time" to seconds, "crate" to crate)
-        fun confirmOpenAll(filler: SafeFiller, seconds: Long, crate: String): String =
-            filler.fillExcept(confirmOpenAll, setOf("crate"), "time" to seconds, "crate" to crate)
+        fun confirmOpenAll(filler: SafeFiller, seconds: Long, crate: String, count: Int): String =
+            filler.fillExcept(confirmOpenAll, setOf("crate"), "time" to seconds, "crate" to crate, "count" to count)
         fun fallbackAwarded(filler: SafeFiller, original: String, fallback: String): String =
             filler.fillExcept(fallbackAwarded, setOf("reward", "fallback"), "reward" to original, "fallback" to fallback)
         fun placedSuccess(filler: SafeFiller, crate: String, location: String): String =

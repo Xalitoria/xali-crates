@@ -223,11 +223,55 @@ data class CrateDisplayConfig(
     val hideRadius: Double = 0.0,
 )
 
+/** Which key types may open a crate and in what priority order. */
+@Serializable
+enum class KeySource {
+    /** Spend a physical key first, falling back to a virtual key if none is available. */
+    PHYSICAL_FIRST,
+
+    /** Spend a virtual key first, falling back to a physical key if none is available. */
+    VIRTUAL_FIRST,
+
+    /** Only accept physical keys (never auto-spend virtual keys). */
+    PHYSICAL_ONLY,
+
+    /** Only accept virtual keys (ignore physical key items). */
+    VIRTUAL_ONLY;
+
+    val allowsPhysical: Boolean get() = this != VIRTUAL_ONLY
+    val allowsVirtual: Boolean get() = this != PHYSICAL_ONLY
+    val prefersPhysical: Boolean get() = this == PHYSICAL_FIRST || this == PHYSICAL_ONLY
+}
+
+/** Where a physical key must be located in a player's inventory to open a crate. */
+@Serializable
+enum class PhysicalKeyLocation {
+    /** Anywhere in the player's inventory (main hand, off-hand, or storage). */
+    INVENTORY,
+
+    /** Held in either the main hand or the off-hand. */
+    EITHER_HAND,
+
+    /** Held in the main hand only. */
+    MAIN_HAND,
+}
+
 /** Key item and interaction settings for a crate. */
 @Serializable
 data class KeyConfig(
     /** Whether a physical or virtual key is required to open this crate. */
     val required: Boolean = true,
+    /**
+     * Which key types may open this crate and in what order (`PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`,
+     * or `VIRTUAL_ONLY`). Null inherits `keys.source` from `config.yml`.
+     */
+    val source: KeySource? = null,
+    /**
+     * Where a physical key must be to open this crate (`INVENTORY`, `EITHER_HAND`, or `MAIN_HAND`).
+     * Null inherits `keys.physical-location` from `config.yml`.
+     */
+    @SerialName("physical-location")
+    val physicalLocation: PhysicalKeyLocation? = null,
     /** Physical key item definition. */
     val item: CrateItem = CrateItem(material = "tripwire_hook", name = "&eCrate Key", glow = true),
     /**

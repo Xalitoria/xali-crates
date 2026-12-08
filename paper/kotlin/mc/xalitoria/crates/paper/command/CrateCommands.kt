@@ -257,7 +257,14 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         sender send "{#a0a>}&lXALI{#fff<}&f&lCRATES &7> &d$id"
         sender send "&7Display: &r${plugin.displayNameOf(id, crate)} &8(${if (crate.enabled) "&aenabled" else "&cdisabled"}&8)"
         sender send "&7Obtain: &f${crate.obtain.name} &8| &7Animation: &f${crate.opening.animation} &8| &7Multi-crate: &f${crate.isMultiCrate}"
-        sender send "&7Key required: &f${crate.key.required} &8| &7Cost: &f$costText &8| &7Cooldown: &f$cooldownText"
+        val keyDetail = if (crate.key.required) {
+            val source = plugin.keys.effectiveKeySource(crate)
+            val loc = plugin.keys.effectivePhysicalLocation(crate)
+            "true &8(&f${source.name}&7, &f${loc.name}&8)"
+        } else {
+            "false"
+        }
+        sender send "&7Key required: &f$keyDetail &8| &7Cost: &f$costText &8| &7Cooldown: &f$cooldownText"
         sender send "&7Rewards: &f${crate.rewards.size} &8| &7Tiers: &f${crate.tiers.size} &8| &7Placed: &f${plugin.placed.countOf(id)}"
         for (problem in plugin.problems["crates/$id"].orEmpty()) sender send "&e! &7${problem.toString().verbatim()}"
     }
