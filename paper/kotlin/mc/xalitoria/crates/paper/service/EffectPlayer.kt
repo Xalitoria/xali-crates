@@ -182,7 +182,7 @@ class EffectPlayer(private val plugin: XaliCrates) {
             .replace("%rewards%", rewardNames)
             .replace("%rarity%", rarityDisplay)
             .replace("%tier%", rarityDisplay)
-        return if (plugin.hasPlaceholders) CratesExpansion.parse(player, result) else result
+        return PlayerPlaceholders.applyWithPapi(player, result, if (plugin.hasPlaceholders) CratesExpansion::parse else null)
     }
 
     companion object {

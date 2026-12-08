@@ -65,6 +65,12 @@ interface Hologram {
     /** Replaces the text, one component per line. */
     fun lines(lines: List<Component>)
 
+    /**
+     * Replaces the text from raw line templates so per-viewer backends (packet holograms) can resolve player
+     * placeholders (`{player_...}` / PlaceholderAPI) per viewer. World-shared backends use [fallback].
+     */
+    fun rawLines(templates: List<String>, fallback: List<Component>) = lines(fallback)
+
     /** False once the host has lost the hologram (a `TextDisplay` goes with its chunk), so it has to be made again. */
     val valid: Boolean get() = true
 
@@ -86,6 +92,10 @@ interface HologramBackend {
 
     /** Makes a hologram called [name] at [location] (a block corner; the host puts it above), or `null` when the host refused. */
     fun create(name: String, location: Location, lines: List<Component>): Hologram?
+
+    /** Variant of [create] that also supplies raw line templates for per-viewer placeholder rendering. */
+    fun create(name: String, location: Location, lines: List<Component>, rawTemplates: List<String>): Hologram? =
+        create(name, location, lines)
 
     /** Removes what an earlier run may have left behind (a host that saves its holograms). */
     fun purge() {}

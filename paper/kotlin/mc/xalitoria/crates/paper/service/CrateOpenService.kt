@@ -1100,13 +1100,13 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 val apiRewards = delivered.map { r ->
                     RewardInfo(
                         id = r.id,
-                        displayName = r.config.displayItem.name ?: r.id,
+                        displayName = PlayerPlaceholders.apply(player, r.config.displayItem.name ?: r.id),
                         weight = r.config.weight,
                         probabilityPercent = RewardRoller.probabilityPercent(crate, r.id),
                         rarity = r.config.rarity,
                         guaranteed = r.config.guaranteed,
                         fallbackOnly = r.config.fallbackOnly,
-                        displayStack = plugin.items.buildRewardPreviewItem(crateId, r.id),
+                        displayStack = plugin.items.buildRewardPreviewItem(crateId, r.id, player),
                     )
                 }
                 plugin.server.pluginManager.callEvent(CrateOpenEvent(player, crateId, apiRewards, openedCount, virtual))
@@ -1127,15 +1127,16 @@ class CrateOpenService(private val plugin: XaliCrates) {
         if (!visited.add(original.id)) return
         val [resolved, wasFallback] = RewardRoller.resolveFallback(crate, original) { perm -> player.hasPermission(perm) }
         if (wasFallback) {
-            player send plugin.messageConfig.data.crate.fallbackAwarded(plugin.filler,
-                original.config.displayItem.name ?: original.id,
-                resolved.config.displayItem.name ?: resolved.id,
+            player send plugin.messageConfig.data.crate.fallbackAwarded(
+                plugin.filler,
+                PlayerPlaceholders.apply(player, original.config.displayItem.name ?: original.id),
+                PlayerPlaceholders.apply(player, resolved.config.displayItem.name ?: resolved.id),
             )
         }
         delivered.add(resolved)
         val cfg = resolved.config
-        val rewardDisplay = cfg.displayItem.name ?: resolved.id
-        val crateDisplay = plugin.displayNameOf(crateId, crate)
+        val rewardDisplay = PlayerPlaceholders.apply(player, cfg.displayItem.name ?: resolved.id)
+        val crateDisplay = PlayerPlaceholders.apply(player, plugin.displayNameOf(crateId, crate))
 
         // Check explicit static XaliRedeem voucher grant
         val redeemHook = plugin.redeemHook
@@ -1147,10 +1148,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
         // non-stackable items (swords, tools, shulkers) never create illegal stacks on vanilla or ViaBackwards clients.
         val itemsToGive = mutableListOf<ItemStack>()
         if (cfg.giveItem.enabled) {
-            plugin.items.buildRewardGrantItem(crateId, resolved.id)?.let { addSplitStacks(itemsToGive, it) }
+            plugin.items.buildRewardGrantItem(crateId, resolved.id, player)?.let { addSplitStacks(itemsToGive, it) }
         }
         for (extra in cfg.items) {
-            addSplitStacks(itemsToGive, plugin.items.build(extra))
+            addSplitStacks(itemsToGive, plugin.items.build(extra, player = player))
         }
 
         val expandedConsoleCmds = cfg.commands.map { expandRewardCommand(player, crateId, crate, resolved, it) }
@@ -1161,7 +1162,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
         // Route entire ad-hoc reward into XaliRedeem when redeem.mode == ALWAYS (or when player died mid-animation)
         if ((cfg.redeem.mode == RedeemDeliveryMode.ALWAYS || forceRedeemForDead) && redeemHook != null && plugin.config.data.redeem.enabled) {
-            val icon = plugin.items.buildRewardPreviewItem(crateId, resolved.id) ?: itemsToGive.firstOrNull()
+            val icon = plugin.items.buildRewardPreviewItem(crateId, resolved.id, player) ?: itemsToGive.firstOrNull()
             redeemHook.storeReward(
                 player = player.uniqueId,
                 crateId = crateId,

@@ -24,6 +24,7 @@ import org.bukkit.NamespacedKey
 import org.bukkit.attribute.AttributeModifier
 import org.bukkit.block.ShulkerBox
 import org.bukkit.block.banner.Pattern
+import org.bukkit.entity.Player
 import org.bukkit.inventory.EquipmentSlotGroup
 import org.bukkit.inventory.ItemFlag
 import org.bukkit.inventory.ItemStack
@@ -97,6 +98,7 @@ class ItemFactory(private val plugin: XaliCrates) {
         placeholders: Map<String, String> = emptyMap(),
         keepName: Boolean = true,
         keepLore: Boolean = true,
+        player: Player? = null,
     ): ItemStack {
         val decoded = spec.data?.let(::decodeItem)
         val stack = if (decoded != null) {
@@ -110,18 +112,24 @@ class ItemFactory(private val plugin: XaliCrates) {
             }
             decoded
         } else {
-            resolveBaseStack(spec.material).clone()
+            resolveBaseStack(PlayerPlaceholders.apply(player, spec.material)).clone()
         }
         stack.amount = (amountOverride ?: spec.amount).coerceIn(1, 99)
 
         stack.editMeta { meta ->
             if (keepName && spec.name != null) {
-                meta.customName(applyVars(spec.name, placeholders).toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
+                val renderedName = PlayerPlaceholders.apply(player, applyVars(spec.name, placeholders))
+                meta.customName(renderedName.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
             } else if (!keepName) {
                 meta.customName(null)
             }
             if (keepLore && spec.lore.isNotEmpty()) {
-                meta.lore(spec.lore.map { applyVars(it, placeholders).toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) })
+                meta.lore(
+                    spec.lore.map {
+                        val renderedLine = PlayerPlaceholders.apply(player, applyVars(it, placeholders))
+                        renderedLine.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)
+                    },
+                )
             } else if (!keepLore) {
                 meta.lore(null)
             }
@@ -203,10 +211,10 @@ class ItemFactory(private val plugin: XaliCrates) {
         return stack
     }
 
-    fun buildCrateItem(crateId: String, amount: Int = 1): ItemStack? {
+    fun buildCrateItem(crateId: String, amount: Int = 1, player: Player? = null): ItemStack? {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return null
-        val stack = build(crate.crateItem, amountOverride = amount)
+        val stack = build(crate.crateItem, amountOverride = amount, player = player)
         stack.editMeta { it.persistentDataContainer.set(crateTagKey, PersistentDataType.STRING, id) }
         return stack
     }
@@ -215,20 +223,20 @@ class ItemFactory(private val plugin: XaliCrates) {
      * What the key of [crateId] looks like. It carries no serial, so it opens nothing (unless `keys.accept-untracked`):
      * it is for menus and for comparing. A key to hand out comes from [buildIssuedKey].
      */
-    fun buildKeyItem(crateId: String, amount: Int = 1): ItemStack? = buildKey(crateId, amount, NO_SERIAL)
+    fun buildKeyItem(crateId: String, amount: Int = 1, player: Player? = null): ItemStack? = buildKey(crateId, amount, NO_SERIAL, player)
 
     /** The item of the one key recorded as [serial]. It never stacks: one item is one use. */
-    fun buildIssuedKey(crateId: String, serial: UUID): ItemStack? {
-        val stack = buildKey(crateId, 1, serial.toString().take(8)) ?: return null
+    fun buildIssuedKey(crateId: String, serial: UUID, player: Player? = null): ItemStack? {
+        val stack = buildKey(crateId, 1, serial.toString().take(8), player) ?: return null
         stack.editMeta { it.persistentDataContainer.set(keySerialTagKey, PersistentDataType.STRING, serial.toString()) }
         stack.setData(DataComponentTypes.MAX_STACK_SIZE, 1)
         return stack
     }
 
-    private fun buildKey(crateId: String, amount: Int, shortSerial: String): ItemStack? {
+    private fun buildKey(crateId: String, amount: Int, shortSerial: String, player: Player? = null): ItemStack? {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return null
-        val stack = build(crate.key.item, amountOverride = amount, placeholders = mapOf("%serial%" to shortSerial))
+        val stack = build(crate.key.item, amountOverride = amount, placeholders = mapOf("%serial%" to shortSerial), player = player)
         stack.editMeta { it.persistentDataContainer.set(keyTagKey, PersistentDataType.STRING, id) }
         return stack
     }
@@ -248,15 +256,20 @@ class ItemFactory(private val plugin: XaliCrates) {
     /** Whether the item says it is a key because XaliCrates tagged it, not because it looks like one. */
     fun hasKeyTag(stack: ItemStack): Boolean = stack.persistentDataContainer.has(keyTagKey)
 
-    fun buildRewardPreviewItem(crateId: String, rewardId: String): ItemStack? {
+    fun buildRewardPreviewItem(crateId: String, rewardId: String, player: Player? = null): ItemStack? {
         val id = crateId.lowercase()
         val currentCrates = plugin.crates
         val crate = currentCrates[id] ?: return null
         val reward = crate.rewards[rewardId] ?: return null
-        val cache = previewCache?.takeIf { it.cratesRef === currentCrates }
-            ?: PreviewCache(currentCrates).also { previewCache = it }
+        val dynamic = player != null && PlayerPlaceholders.hasDynamicPlaceholders(reward.displayItem)
+        val cache = if (dynamic) {
+            null
+        } else {
+            previewCache?.takeIf { it.cratesRef === currentCrates }
+                ?: PreviewCache(currentCrates).also { previewCache = it }
+        }
         val cacheKey = "$id/$rewardId"
-        cache.items[cacheKey]?.let { return it.clone() }
+        cache?.items?.get(cacheKey)?.let { return it.clone() }
         val pct = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
         val vars = mapOf(
             "%rewardname%" to rewardId,
@@ -265,13 +278,16 @@ class ItemFactory(private val plugin: XaliCrates) {
             "%writtenchance%" to reward.weight.toString(),
             "%rarity%" to (crate.tiers[reward.rarity]?.displayName ?: reward.rarity),
         )
-        val stack = build(reward.displayItem, placeholders = vars)
+        val stack = build(reward.displayItem, placeholders = vars, player = if (dynamic) player else null)
         stack.editMeta { it.persistentDataContainer.set(rewardTagKey, PersistentDataType.STRING, rewardId) }
-        cache.items[cacheKey] = stack
-        return stack.clone()
+        if (cache != null) {
+            cache.items[cacheKey] = stack
+            return stack.clone()
+        }
+        return stack
     }
 
-    fun buildRewardGrantItem(crateId: String, rewardId: String): ItemStack? {
+    fun buildRewardGrantItem(crateId: String, rewardId: String, player: Player? = null): ItemStack? {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return null
         val reward = crate.rewards[rewardId] ?: return null
@@ -279,6 +295,7 @@ class ItemFactory(private val plugin: XaliCrates) {
             reward.displayItem,
             keepName = reward.giveItem.keepName,
             keepLore = reward.giveItem.keepLore,
+            player = player,
         )
         if (reward.shulkerContents.isNotEmpty() && stack.itemMeta is BlockStateMeta) {
             val meta = stack.itemMeta as BlockStateMeta
@@ -286,7 +303,14 @@ class ItemFactory(private val plugin: XaliCrates) {
             if (state is ShulkerBox) {
                 for (childId in reward.shulkerContents) {
                     val child = crate.rewards[childId] ?: continue
-                    state.inventory.addItem(build(child.displayItem, keepName = child.giveItem.keepName, keepLore = child.giveItem.keepLore))
+                    state.inventory.addItem(
+                        build(
+                            child.displayItem,
+                            keepName = child.giveItem.keepName,
+                            keepLore = child.giveItem.keepLore,
+                            player = player,
+                        ),
+                    )
                 }
                 meta.blockState = state
                 stack.itemMeta = meta

@@ -299,12 +299,15 @@ class KeyService(private val plugin: XaliCrates) {
                 }
             }
             for (command in settings.onInvalidCommands) {
-                val filled = command.removePrefix("/")
-                    .replace("{player}", player.name)
-                    .replace("{uuid}", player.uniqueId.toString())
-                    .replace("{crate}", crateId)
-                    .replace("{serial}", serial)
-                    .replace("{type}", type)
+                val filled = PlayerPlaceholders.apply(
+                    player,
+                    command.removePrefix("/")
+                        .replace("{player}", player.name)
+                        .replace("{uuid}", player.uniqueId.toString())
+                        .replace("{crate}", crateId)
+                        .replace("{serial}", serial)
+                        .replace("{type}", type),
+                ).filter { !it.isISOControl() }
                 plugin.runConsoleCommand(filled)
             }
         }
@@ -339,7 +342,7 @@ class KeyService(private val plugin: XaliCrates) {
             val serials = PhysicalKeyRepository.issue(id, owner, issuedBy, items, virtual = amount - items)
             if (serials.isNotEmpty()) {
                 val unplaced: List<UUID>? = onPlayer(player) {
-                    val stacks = serials.mapNotNull { serial -> plugin.items.buildIssuedKey(id, serial)?.let { serial to it } }
+                    val stacks = serials.mapNotNull { serial -> plugin.items.buildIssuedKey(id, serial, player)?.let { serial to it } }
                     val over = stacks.filter { player.inventory.addItem(it.second).isNotEmpty() }
                     val redeem = plugin.redeemHook
                     when {
@@ -405,7 +408,7 @@ class KeyService(private val plugin: XaliCrates) {
         if (amount <= 0) return false
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return false
-        val template = plugin.items.buildCrateItem(id, 1) ?: return false
+        val template = plugin.items.buildCrateItem(id, 1, player) ?: return false
         val maxStack = template.maxStackSize.coerceAtLeast(1)
         val overflow = mutableListOf<ItemStack>()
         var remaining = amount.coerceAtMost(MAX_CRATE_GIVE)
@@ -546,7 +549,7 @@ class KeyService(private val plugin: XaliCrates) {
                     val placed: Map<String, List<UUID>>? = onPlayer(player) {
                         claimed.mapValues { [id, serials] ->
                             serials.filter { serial ->
-                                val stack = plugin.items.buildIssuedKey(id, serial)
+                                val stack = plugin.items.buildIssuedKey(id, serial, player)
                                 stack != null && player.inventory.addItem(stack).isEmpty()
                             }
                         }

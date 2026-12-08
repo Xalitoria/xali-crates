@@ -52,8 +52,11 @@ class HologramService(private val plugin: XaliCrates) {
         }
     }
 
-    fun create(name: String, location: Location, lines: List<Component>): Hologram? =
-        runCatching { backend.create(name, location, lines) }
+    fun create(name: String, location: Location, lines: List<Component>, rawTemplates: List<String>? = null): Hologram? =
+        runCatching {
+            if (rawTemplates != null) backend.create(name, location, lines, rawTemplates)
+            else backend.create(name, location, lines)
+        }
             .onFailure { plugin.logger.warning("Hologram $name could not be made through ${backend.provider}: ${it.message}") }
             .getOrNull()
 

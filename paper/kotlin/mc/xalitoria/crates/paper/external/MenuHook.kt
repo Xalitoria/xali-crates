@@ -3,6 +3,7 @@ package mc.xalitoria.crates.paper.external
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.message.toComponent
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.service.PlayerPlaceholders
 import mc.xalitoria.crates.paper.service.RewardRoller
 import net.kyori.adventure.text.format.TextDecoration
 import net.xalitoria.menu.Action
@@ -218,7 +219,7 @@ class MenuHook(private val plugin: XaliCrates) {
                     }
                 mapOf(
                     "id" to id,
-                    "name" to plugin.displayNameOf(id, crate),
+                    "name" to PlayerPlaceholders.apply(ctx.player, plugin.displayNameOf(id, crate)),
                     "material" to "xalicrates:crate/$id",
                     "keys" to balance.keys.toString(),
                     "physical_keys" to physical.toString(),
@@ -253,7 +254,7 @@ class MenuHook(private val plugin: XaliCrates) {
                     mapOf(
                         "id" to rewardId,
                         "crate" to crateId,
-                        "name" to (reward.displayItem.name ?: rewardId),
+                        "name" to PlayerPlaceholders.apply(ctx.player, reward.displayItem.name ?: rewardId),
                         "material" to "xalicrates:reward/$crateId/$rewardId",
                         "chance" to RewardRoller.formatPercent(pct),
                         "weight" to reward.weight.toString(),
@@ -278,7 +279,7 @@ class MenuHook(private val plugin: XaliCrates) {
                     if (onlyOwned && bal.keys <= 0 && physical <= 0 && bal.crates <= 0) return@mapNotNull null
                     mapOf(
                         "id" to id,
-                        "name" to plugin.displayNameOf(id, crate),
+                        "name" to PlayerPlaceholders.apply(ctx.player, plugin.displayNameOf(id, crate)),
                         "material" to "xalicrates:key/$id",
                         "keys" to bal.keys.toString(),
                         "physical_keys" to physical.toString(),

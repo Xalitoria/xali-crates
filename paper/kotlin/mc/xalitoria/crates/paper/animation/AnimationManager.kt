@@ -17,6 +17,7 @@ import mc.xalitoria.crates.paper.external.CratesExpansion
 import mc.xalitoria.crates.paper.external.TitleTags
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.NamedReward
+import mc.xalitoria.crates.paper.service.PlayerPlaceholders
 import mc.xalitoria.crates.paper.service.RewardRoller
 import mc.xalitoria.crates.paper.service.RollContext
 import net.kyori.adventure.text.Component
@@ -301,8 +302,12 @@ class AnimationManager(private val plugin: XaliCrates) {
                 stageNumber = stageNumber,
                 totalStages = totalStages,
             )
-            val withPapi = if (plugin.hasPlaceholders) CratesExpansion.parse(player, formatted) else formatted
-            val withGlyphs = TitleTags.expand(withPapi)
+            val withPlaceholders = PlayerPlaceholders.applyWithPapi(
+                player,
+                formatted,
+                if (plugin.hasPlaceholders) CratesExpansion::parse else null,
+            )
+            val withGlyphs = TitleTags.expand(withPlaceholders)
             return withGlyphs.toComponent()
         }
 
@@ -328,14 +333,16 @@ class AnimationManager(private val plugin: XaliCrates) {
 
         protected fun rewardStack(reward: NamedReward): ItemStack =
             rewardStackCache.getOrPut(reward.id) {
-                GuiGuard.mark(plugin.items.buildRewardPreviewItem(crateId, reward.id) ?: ItemStack(Material.DIAMOND))
+                GuiGuard.mark(plugin.items.buildRewardPreviewItem(crateId, reward.id, player) ?: ItemStack(Material.DIAMOND))
             }
 
         protected fun fillerStack(materialName: String, name: String = " "): ItemStack =
             fillerStackCache.getOrPut(materialName to name) {
-                val mat = Material.matchMaterial(materialName.substringBefore(';')) ?: Material.GRAY_STAINED_GLASS_PANE
+                val resolvedMaterial = PlayerPlaceholders.apply(player, materialName)
+                val resolvedName = PlayerPlaceholders.apply(player, name)
+                val mat = Material.matchMaterial(resolvedMaterial.substringBefore(';')) ?: Material.GRAY_STAINED_GLASS_PANE
                 val stack = ItemStack(if (mat.isItem) mat else Material.GRAY_STAINED_GLASS_PANE)
-                stack.editMeta { it.customName(name.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
+                stack.editMeta { it.customName(resolvedName.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)) }
                 GuiGuard.mark(stack)
             }
 
@@ -349,7 +356,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                 customModelData = item.customModelData,
                 itemModel = item.itemModel,
             )
-            return GuiGuard.mark(plugin.items.build(spec))
+            return GuiGuard.mark(plugin.items.build(spec, player = player))
         }
 
         protected open val includeGuaranteedOnDeliver: Boolean = true
@@ -427,7 +434,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                 drop.isPersistent = false
                 drop.isInvulnerable = true
                 drop.velocity = Vector(0.0, 0.08, 0.0)
-                drop.customName((picked.config.displayItem.name ?: picked.id).toComponent())
+                drop.customName(PlayerPlaceholders.apply(player, picked.config.displayItem.name ?: picked.id).toComponent())
                 drop.isCustomNameVisible = true
                 drop.persistentDataContainer.set(rollItemMarkerKey, PersistentDataType.BYTE, 1)
                 itemId = drop.uniqueId
@@ -722,6 +729,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                         name = cfg.coverName.replace("%number%", (slot + 1).toString()),
                         lore = [cfg.coverLore.replace("%remaining%", remaining.toString())],
                     ),
+                    player = player,
                 )
                 inv.setItem(slot, GuiGuard.mark(stack))
             }
@@ -1273,6 +1281,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                         name = cfg.coverName.replace("%number%", (idx + 1).toString()),
                         lore = [cfg.coverLore.replace("%needed%", matchCount.toString())],
                     ),
+                    player = player,
                 )
                 inv.setItem(slot, GuiGuard.mark(cover))
             }
@@ -1366,8 +1375,10 @@ class AnimationManager(private val plugin: XaliCrates) {
                         val lore = meta.lore()?.toMutableList() ?: mutableListOf()
                         lore.add(net.kyori.adventure.text.Component.empty())
                         lore.add(
-                            cfg.hintLore
-                                .replace("%remaining%", remaining.toString())
+                            PlayerPlaceholders.apply(
+                                player,
+                                cfg.hintLore.replace("%remaining%", remaining.toString()),
+                            )
                                 .toComponent()
                                 .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE),
                         )
@@ -1493,6 +1504,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                     lore = claimLore,
                     glow = true,
                 ),
+                player = player,
             )
             inv.setItem(SLOT_CLAIM, GuiGuard.mark(claimBtn))
 
@@ -1514,6 +1526,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                         ],
                         glow = true,
                     ),
+                    player = player,
                 )
             } else {
                 plugin.items.build(
@@ -1522,6 +1535,7 @@ class AnimationManager(private val plugin: XaliCrates) {
                         name = "&c&lNo Rerolls Left",
                         lore = ["&7Click &aClaim Reward &7to collect your prize."],
                     ),
+                    player = player,
                 )
             }
             inv.setItem(SLOT_REROLL, GuiGuard.mark(rerollBtn))

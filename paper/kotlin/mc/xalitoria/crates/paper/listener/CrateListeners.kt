@@ -13,8 +13,10 @@ import mc.xalitoria.crates.paper.data.db.repository.PhysicalKeyRepository
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
 import mc.xalitoria.crates.paper.data.db.tables.KeyState
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
+import mc.xalitoria.crates.paper.external.CratesExpansion
 import mc.xalitoria.crates.paper.gui.Clients
 import mc.xalitoria.crates.paper.gui.GuiGuard
+import mc.xalitoria.crates.paper.service.PlayerPlaceholders
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.GameMode
 import org.bukkit.Location
@@ -914,8 +916,10 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     }
 
     private fun runKeyCommands(player: Player, commands: List<String>) {
+        val papi = if (plugin.hasPlaceholders) CratesExpansion::parse else null
         for (raw in commands) {
-            val expanded = raw.replace("%player%", player.name).replace("{player}", player.name).filter { !it.isISOControl() }
+            val base = raw.replace("%player%", player.name).replace("{player}", player.name)
+            val expanded = PlayerPlaceholders.applyWithPapi(player, base, papi).filter { !it.isISOControl() }
             if (expanded.startsWith("player:", ignoreCase = true)) {
                 val cmd = expanded.substringAfter(':').trim().removePrefix("/")
                 player.runTask(plugin) { player.performCommand(cmd) }

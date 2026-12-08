@@ -260,7 +260,7 @@ class PlacedCrateService(private val plugin: XaliCrates) {
             if (!rewardHoloUntil.remove(pos, deadline)) return@runTaskLater
             val current = placed[pos] ?: return@runTaskLater
             val c = plugin.crates[current.crateId] ?: return@runTaskLater
-            holograms[pos]?.lines(renderHologramLines(current.crateId, c, 0L))
+            holograms[pos]?.rawLines(renderHologramRawLines(c, 0L), renderHologramLines(current.crateId, c, 0L))
         }
     }
 
@@ -334,7 +334,7 @@ class PlacedCrateService(private val plugin: XaliCrates) {
                             }
                         }
                         if (needHoloUpdate) {
-                            holograms[rec.blockKey]?.lines(renderHologramLines(rec.crateId, crate, step))
+                            holograms[rec.blockKey]?.rawLines(renderHologramRawLines(crate, step), renderHologramLines(rec.crateId, crate, step))
                         }
                         if (needHoloRefresh) {
                             holograms[rec.blockKey]?.refresh()
@@ -429,12 +429,29 @@ class PlacedCrateService(private val plugin: XaliCrates) {
             val anchor = loc.clone().add(0.5, yOffset, 0.5)
             val name = HologramProviders.name(pos.world, pos.x, pos.y, pos.z)
             val crateId = placed[pos]?.crateId ?: ""
-            plugin.holograms.create(name, anchor, renderHologramLines(crateId, crate, 0L))?.let { holograms[pos] = it }
+            plugin.holograms.create(name, anchor, renderHologramLines(crateId, crate, 0L), renderHologramRawLines(crate, 0L))?.let { holograms[pos] = it }
+        }
+    }
+
+    private fun renderHologramRawLines(crate: CrateConfig, step: Long): List<String> {
+        val lines = crate.hologram.lines
+        val anim = crate.hologram.animation
+        if (anim.type == HologramAnimationType.NONE || anim.prefixes.isEmpty()) return lines
+        val frameIdx = ((step / anim.interval.coerceAtLeast(1)) % anim.prefixes.size).toInt()
+        return when (anim.type) {
+            HologramAnimationType.TEXT_CHANGE -> {
+                val prefix = anim.prefixes[frameIdx]
+                lines.mapIndexed { i, line -> if (i == 0) "$prefix$line" else line }
+            }
+            HologramAnimationType.MULTI_LINE_CHANGE -> lines.mapIndexed { i, line ->
+                val prefix = anim.prefixes[(frameIdx + i) % anim.prefixes.size]
+                "$prefix$line"
+            }
+            HologramAnimationType.NONE -> lines
         }
     }
 
     private fun renderHologramLines(crateId: String, crate: CrateConfig, step: Long): List<Component> {
-        val lines = crate.hologram.lines
         val anim = crate.hologram.animation
         val frameIdx = if (anim.type == HologramAnimationType.NONE || anim.prefixes.isEmpty()) {
             0
@@ -445,21 +462,7 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         if (cacheKey != null) {
             holoFrameCache[cacheKey]?.let { return it }
         }
-        val rendered = if (anim.type == HologramAnimationType.NONE || anim.prefixes.isEmpty()) {
-            lines
-        } else {
-            when (anim.type) {
-                HologramAnimationType.TEXT_CHANGE -> {
-                    val prefix = anim.prefixes[frameIdx]
-                    lines.mapIndexed { i, line -> if (i == 0) "$prefix$line" else line }
-                }
-                HologramAnimationType.MULTI_LINE_CHANGE -> lines.mapIndexed { i, line ->
-                    val prefix = anim.prefixes[(frameIdx + i) % anim.prefixes.size]
-                    "$prefix$line"
-                }
-                HologramAnimationType.NONE -> lines
-            }
-        }
+        val rendered = renderHologramRawLines(crate, step)
         val built = HologramText.lines(rendered)
         if (cacheKey != null) holoFrameCache[cacheKey] = built
         return built
