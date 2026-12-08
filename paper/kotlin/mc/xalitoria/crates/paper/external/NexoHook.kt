@@ -2,6 +2,10 @@ package mc.xalitoria.crates.paper.external
 
 import com.nexomc.nexo.api.NexoBlocks
 import com.nexomc.nexo.api.NexoFurniture
+import com.nexomc.nexo.api.events.custom_block.NexoBlockBreakEvent
+import com.nexomc.nexo.api.events.custom_block.NexoBlockDamageEvent
+import com.nexomc.nexo.api.events.custom_block.NexoBlockInteractEvent
+import com.nexomc.nexo.api.events.custom_block.NexoBlockPlaceEvent
 import com.nexomc.nexo.api.events.furniture.NexoFurnitureBreakEvent
 import com.nexomc.nexo.api.events.furniture.NexoFurnitureDamageEvent
 import com.nexomc.nexo.api.events.furniture.NexoFurnitureInteractEvent
@@ -18,6 +22,7 @@ import mc.xalitoria.crates.paper.service.PlacedLookup
 import mc.xalitoria.crates.paper.service.WorldObjectBridge
 import org.bukkit.Location
 import org.bukkit.block.BlockFace
+import org.bukkit.entity.Entity
 import org.bukkit.entity.ItemDisplay
 import org.bukkit.entity.Player
 import org.bukkit.event.Event
@@ -43,6 +48,16 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
     override fun <T> findLinked(location: Location, lookup: (BlockPos) -> T?): T? {
         if (location.world == null) return null
         val base = runCatching { NexoFurniture.baseEntity(location) }.getOrNull() ?: return null
+        if (base.isDead) return null
+        return findForBase(base, mechanic = null, lookup = lookup)
+    }
+
+    override fun <T> findLinkedEntity(entity: Entity, lookup: (BlockPos) -> T?): T? {
+        if (entity.isDead) return null
+        val base = when {
+            entity is ItemDisplay && runCatching { NexoFurniture.isFurniture(entity) }.getOrDefault(false) -> entity
+            else -> runCatching { NexoFurniture.baseEntity(entity.entityId, entity.world) }.getOrNull()
+        } ?: return null
         if (base.isDead) return null
         return findForBase(base, mechanic = null, lookup = lookup)
     }
@@ -246,6 +261,71 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
         }
         val crateId = plugin.items.crateIdOf(item) ?: return
         if (!plugin.listeners.placeCrateFromItem(player, crateId, event.baseEntity.location, checkHeadroom = false)) {
+            event.isCancelled = true
+        }
+    }
+
+    // ---- Custom block listeners
+
+    /** Cancels Nexo custom block click mechanics on placed crates and routes clicks to crate open/preview. */
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    fun onBlockInteract(event: NexoBlockInteractEvent) {
+        val placed = plugin.placed.at(event.block.location) ?: return
+        val player = event.player
+        if (event.hand == EquipmentSlot.OFF_HAND) {
+            event.isCancelled = true
+            return
+        }
+        if (event.action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) {
+            return
+        }
+        event.isCancelled = true
+        if (event.action == Action.RIGHT_CLICK_BLOCK) {
+            plugin.listeners.handlePlacedRightClick(player, placed)
+        } else if (event.action == Action.LEFT_CLICK_BLOCK) {
+            plugin.listeners.handlePlacedLeftClick(player, placed)
+        }
+    }
+
+    /** Cancels survival mining damage on placed Nexo custom block crates unless a sneaking admin is removing them. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onBlockDamage(event: NexoBlockDamageEvent) {
+        val placed = plugin.placed.at(event.block.location) ?: return
+        val player = event.player
+        if (player.isSneaking && player.hasPermission(Permissions.ADMIN)) return
+        event.isCancelled = true
+        plugin.listeners.handlePlacedLeftClick(player, placed)
+    }
+
+    /** Protects placed Nexo custom block crates from breaking and lets sneaking admins remove them without loot drops. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onBlockBreak(event: NexoBlockBreakEvent) {
+        val placed = plugin.placed.at(event.block.location) ?: return
+        event.isCancelled = true
+        event.drop = Drop.emptyDrop()
+        plugin.listeners.handlePlacedBreak(event.player, placed)
+    }
+
+    /** Registers physical crate items whose material is a Nexo custom block and blocks key/GUI/overlap placement. */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onBlockPlace(event: NexoBlockPlaceEvent) {
+        val player = event.player
+        val item = event.itemInHand
+        if (GuiGuard.isGuiItem(item)) {
+            event.isCancelled = true
+            plugin.listeners.scheduleResync(player, sweep = true)
+            return
+        }
+        if (plugin.items.keyCrateIdOf(item) != null) {
+            event.isCancelled = true
+            return
+        }
+        if (plugin.placed.at(event.block.location) != null) {
+            event.isCancelled = true
+            return
+        }
+        val crateId = plugin.items.crateIdOf(item) ?: return
+        if (!plugin.listeners.placeCrateFromItem(player, crateId, event.block.location, checkHeadroom = true)) {
             event.isCancelled = true
         }
     }

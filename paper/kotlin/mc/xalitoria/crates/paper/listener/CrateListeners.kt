@@ -168,23 +168,14 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     }
 
     /**
-     * Validates and registers a physical crate item placed at [location]. Returns `true` when placement is allowed
-     * (or when [crateId] is unknown), or `false` when the calling place event should be cancelled.
+     * Checks whether [player] is allowed to place a physical crate item for [crateId] (enabled, creative rules,
+     * static-crate permission), sending the matching denial message when refused.
      */
-    internal fun placeCrateFromItem(
-        player: Player,
-        crateId: String,
-        location: Location,
-        checkHeadroom: Boolean = true,
-    ): Boolean {
+    internal fun canPlaceCrateFromItem(player: Player, crateId: String): Boolean {
         val crate = plugin.crates[crateId] ?: return true
         val msg = plugin.messageConfig.data
         if (!crate.enabled) {
             player send msg.crate.disabled
-            return false
-        }
-        if (checkHeadroom && !location.block.getRelative(BlockFace.UP).type.isAir) {
-            player send msg.crate.deniedPlace
             return false
         }
         if (player.gameMode == GameMode.CREATIVE && !plugin.config.data.crates.placeCreative) {
@@ -196,6 +187,26 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             !player.hasPermission(Permissions.PLACE_BYPASS)
         ) {
             player send msg.crate.deniedPlaceStatic
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Validates and registers a physical crate item placed at [location]. Returns `true` when placement is allowed
+     * (or when [crateId] is unknown), or `false` when the calling place event should be cancelled.
+     */
+    internal fun placeCrateFromItem(
+        player: Player,
+        crateId: String,
+        location: Location,
+        checkHeadroom: Boolean = true,
+    ): Boolean {
+        val crate = plugin.crates[crateId] ?: return true
+        val msg = plugin.messageConfig.data
+        if (!canPlaceCrateFromItem(player, crateId)) return false
+        if (checkHeadroom && !location.block.getRelative(BlockFace.UP).type.isAir) {
+            player send msg.crate.deniedPlace
             return false
         }
         val placed = plugin.placed.place(location, crateId, setBlock = false) ?: return true
@@ -697,28 +708,17 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             if (isProtectedCrateOrKey(held)) event.isCancelled = true
             return
         }
-        if (event.hand == EquipmentSlot.OFF_HAND) return
         event.isCancelled = true
-        guardedInteract(event.player) {
-            plugin.openService.open(
-                player = event.player,
-                crateId = placed.crateId,
-                placed = placed,
-                force = false,
-                skipAnimation = false,
-                virtual = false,
-                openAllShiftClick = event.player.isSneaking,
-            )
-        }
+        if (event.hand == EquipmentSlot.OFF_HAND) return
+        handlePlacedRightClick(event.player, placed)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onEntityLeftClick(event: EntityDamageByEntityEvent) {
-        val placed = plugin.placed.byEntity(event.entity) ?: return
+        val placed = plugin.placed.byDisplayEntity(event.entity) ?: return
         event.isCancelled = true
         val player = event.damager as? Player ?: return
-        val crate = plugin.crates[placed.crateId] ?: return
-        if (!crate.isMultiCrate) plugin.menuHook.openPreview(player, placed.crateId)
+        handlePlacedLeftClick(player, placed)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -733,12 +733,16 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             event.isCancelled = true
             return
         }
+        val crateId = plugin.items.crateIdOf(event.itemInHand)
+        if (crateId != null && plugin.worldBridge?.handlesCustomPlace(event.itemInHand) == true) {
+            // Custom block and furniture crate items are validated and registered by their hook's own place event.
+            return
+        }
         // Never allow placing any block (or dynamic crate) on top of an existing placed block/entity crate.
         if (plugin.placed.at(event.block.location) != null) {
             event.isCancelled = true
             return
         }
-        val crateId = plugin.items.crateIdOf(event.itemInHand)
         if (crateId == null) {
             plugin.luckyChests.recordPlacedBlock(event.block)
             return

@@ -37,6 +37,7 @@ import mc.xalitoria.crates.paper.editor.EditorSessions
 import mc.xalitoria.crates.paper.editor.PendingEdits
 import mc.xalitoria.crates.paper.external.CratesExpansion
 import mc.xalitoria.crates.paper.external.EconomyHook
+import mc.xalitoria.crates.paper.external.ItemsAdderHook
 import mc.xalitoria.crates.paper.external.MenuHook
 import mc.xalitoria.crates.paper.external.NexoHook
 import mc.xalitoria.crates.paper.external.RedeemHook
@@ -44,6 +45,7 @@ import mc.xalitoria.crates.paper.gui.editor.CrateEditorManager
 import mc.xalitoria.crates.paper.hologram.HologramService
 import mc.xalitoria.crates.paper.listener.CrateListeners
 import mc.xalitoria.crates.paper.service.BukkitNames
+import mc.xalitoria.crates.paper.service.CompositeWorldObjectBridge
 import mc.xalitoria.crates.paper.service.CrateLeaderboardService
 import mc.xalitoria.crates.paper.service.CrateOpenService
 import mc.xalitoria.crates.paper.service.CrateRegistry
@@ -147,7 +149,7 @@ class XaliCrates : JavaPlugin() {
     var economyHook: EconomyHook? = null
         private set
 
-    /** Isolated optional bridge for multi-block custom furniture and blocks (e.g. Nexo). */
+    /** Isolated optional bridge for multi-block custom furniture and blocks (Nexo, ItemsAdder). */
     var worldBridge: WorldObjectBridge? = null
         private set
 
@@ -265,12 +267,25 @@ class XaliCrates : JavaPlugin() {
         server.servicesManager.register(XaliCratesApi::class.java, CratesApiImpl(this), this, ServicePriority.Normal)
         listeners = CrateListeners(this)
         pm.registerEvents(listeners, this)
+        val bridges = mutableListOf<WorldObjectBridge>()
         if (pm.isPluginEnabled("Nexo")) {
             runCatching {
                 val hook = NexoHook(this)
-                worldBridge = hook
+                bridges.add(hook)
                 pm.registerEvents(hook, this)
-            }.onFailure { logger.warning("Failed to hook Nexo furniture support: ${it.message}") }
+            }.onFailure { logger.warning("Failed to hook Nexo furniture/block support: ${it.message}") }
+        }
+        if (pm.isPluginEnabled("ItemsAdder")) {
+            runCatching {
+                val hook = ItemsAdderHook(this)
+                bridges.add(hook)
+                pm.registerEvents(hook, this)
+            }.onFailure { logger.warning("Failed to hook ItemsAdder furniture/block support: ${it.message}") }
+        }
+        worldBridge = when (bridges.size) {
+            0 -> null
+            1 -> bridges[0]
+            else -> CompositeWorldObjectBridge(bridges)
         }
 
         scope.launch {

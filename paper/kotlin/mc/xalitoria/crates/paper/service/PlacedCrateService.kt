@@ -98,6 +98,31 @@ class PlacedCrateService(private val plugin: XaliCrates) {
     /** Direct map lookup by [BlockPos] without consulting multi-block furniture bridges. */
     internal fun atBlockPos(pos: BlockPos): PlacedCrateRecord? = placed[pos]
 
+    /** Placed crate positions in [world] within Chebyshev distance [radius] of ([x], [y], [z]), using the chunk index. */
+    internal fun nearbyPositions(world: String, x: Int, y: Int, z: Int, radius: Int = 8): List<BlockPos> {
+        if (byChunk.isEmpty()) return []
+        val minCx = (x - radius) shr 4
+        val maxCx = (x + radius) shr 4
+        val minCz = (z - radius) shr 4
+        val maxCz = (z + radius) shr 4
+        var out: MutableList<BlockPos>? = null
+        for (cx in minCx..maxCx) {
+            for (cz in minCz..maxCz) {
+                val set = byChunk[ChunkKey(world, cx, cz)] ?: continue
+                for (pos in set) {
+                    if (kotlin.math.abs(pos.x - x) <= radius &&
+                        kotlin.math.abs(pos.y - y) <= radius &&
+                        kotlin.math.abs(pos.z - z) <= radius
+                    ) {
+                        if (out == null) out = ArrayList(4)
+                        out.add(pos)
+                    }
+                }
+            }
+        }
+        return out ?: []
+    }
+
     fun at(location: Location): PlacedCrateRecord? {
         if (placed.isEmpty()) return null
         val world = location.world?.name ?: return null
@@ -108,10 +133,17 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         }
     }
 
-    fun byEntity(entity: Entity): PlacedCrateRecord? {
+    /** Looks up a placed crate owned by one of XaliCrates' own display entities (`display.kind: ENTITY`). */
+    internal fun byDisplayEntity(entity: Entity): PlacedCrateRecord? {
         if (byPosKey.isEmpty()) return null
         val posKey = entity.persistentDataContainer.get(entityMarkerKey, PersistentDataType.STRING) ?: return null
         return byPosKey[posKey]
+    }
+
+    fun byEntity(entity: Entity): PlacedCrateRecord? {
+        byDisplayEntity(entity)?.let { return it }
+        if (placed.isEmpty()) return null
+        return plugin.worldBridge?.findLinkedEntity(entity) { pos -> placed[pos] }
     }
 
     suspend fun loadAllFromDb() {
@@ -345,6 +377,12 @@ class PlacedCrateService(private val plugin: XaliCrates) {
                 CrateDisplayKind.BLOCK -> {
                     val bridge = plugin.worldBridge
                     if (bridge != null && (bridge.isCustomObjectAt(loc) || bridge.placeForMaterial(crate.crateItem.material, loc))) {
+                        spawnHologram(loc, crate, pos)
+                        return@runTask
+                    }
+                    if (PlacedLookup.isHeadSpec(crate.crateItem.material) &&
+                        (loc.block.type == Material.PLAYER_HEAD || loc.block.type == Material.PLAYER_WALL_HEAD)
+                    ) {
                         spawnHologram(loc, crate, pos)
                         return@runTask
                     }

@@ -31,7 +31,7 @@
 ## Dependencies
 
 - **Required**: `XaliMenu` 0.8.0 or newer — renders all player-facing menus (virtual crates hub, multi-crates, reward previews, virtual keys, and opening history) from customizable `.conf` files. Admin in-game crate editor screens (`gui/editor/`) are hardcoded non-editable Bukkit inventories owned by XaliCrates.
-- **Optional**: `XaliRedeem` (stores overflow items and `redeem.mode: ALWAYS` dynamic rewards as pending rewards without static voucher configs), `Vault` / `VaultUnlocked`, `PlaceholderAPI`, `Nexo` (custom items, title glyphs, custom blocks, and multi-barrier/interaction furniture crates), `ItemsAdder`, `HeadDatabase`. For [holograms](#holograms): `DecentHolograms`, `CMI`, `HolographicDisplays`, `packetevents`, `ProtocolLib`.
+- **Optional**: `XaliRedeem` (stores overflow items and `redeem.mode: ALWAYS` dynamic rewards as pending rewards without static voucher configs), `Vault` / `VaultUnlocked`, `PlaceholderAPI`, `Nexo` and `ItemsAdder` (custom items, title glyphs, custom blocks, and single/multi-block furniture crates), `HeadDatabase`. For [holograms](#holograms): `DecentHolograms`, `CMI`, `HolographicDisplays`, `packetevents`, `ProtocolLib`.
 
 ## Commands
 
@@ -66,8 +66,8 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `/xalicrates list` | `xalicrates.admin` | Lists the crates, whether each is on, its rewards and how many stand in worlds, and the ones that did not load. |
 | `/xalicrates info <crate>` | `xalicrates.admin` | Shows one crate and its configuration problems. |
 | `/xalicrates enable\|disable <crate>` | `xalicrates.admin` | Emergency switch: turns a crate off (or on) at once, with no reload, and saves `enabled` to its file so it stays that way after a restart. A disabled crate cannot be opened (by command, key click or menu), and is left out of the menus that list only enabled crates. |
-| `/xalicrates set <crate> [<world> <x> <y> <z>]` | `xalicrates.admin.edit` | Places a crate on the block or Nexo furniture you look at (anchored at the furniture's base so every barrier and interaction hitbox works), or at a position. |
-| `/xalicrates unset [all <crate>]` | `xalicrates.admin.edit` | Removes the placed crate (block or Nexo furniture) you look at, or with `all` every placed instance of a crate. |
+| `/xalicrates set <crate> [<world> <x> <y> <z>]` | `xalicrates.admin.edit` | Places a crate on the block or Nexo/ItemsAdder furniture you look at (anchored at the furniture's base so every barrier and entity hitbox works), or at a position. |
+| `/xalicrates unset [all <crate>]` | `xalicrates.admin.edit` | Removes the placed crate (block or Nexo/ItemsAdder furniture) you look at, or with `all` every placed instance of a crate. |
 
 **Staff: crates as files, odds and keys**
 
@@ -268,13 +268,13 @@ display:
 
 Players who stand within `hide-radius` blocks (straight line from the middle of the crate block, same world) of the same placed crate cannot see each other until one of them steps out. The default is `0`, and a radius of `0` or less turns it off. It is checked every 5 ticks on each player's own thread, so it works on Folia. Only players this plugin hid are shown again: the radius being lowered or set to `0`, the crate being removed, disabled or reloaded away, a player leaving, and the plugin stopping all show them. A vanish plugin's own hiding is not touched.
 
-## Nexo furniture
+## Custom furniture and blocks (Nexo and ItemsAdder)
 
-When `Nexo` is installed, placed crates work seamlessly with single-block and multi-block Nexo furniture (including multi-barrier hitboxes such as `-1..1,0..1,-1..1` and interaction/shulker/ghast hitboxes):
+When `Nexo` and/or `ItemsAdder` is installed, placed crates work seamlessly with custom blocks as well as single-block and multi-block custom furniture (including multi-barrier hitboxes such as `-1..1,0..1,-1..1`, Nexo interaction/shulker/ghast hitboxes, and ItemsAdder solid barrier or non-solid `ArmorStand`/`ItemFrame`/`ItemDisplay` furniture):
 
-- **Setting and unsetting**: Look at any barrier or interaction hitbox of a placed Nexo furniture and run `/xalicrates set <crate>` or `/xalicrates unset`. The crate is anchored to the furniture's base entity so its hologram is centered and every hitbox opens the crate (right-click) or preview (left-click). Crates previously saved on a single barrier also resolve from every other barrier of that furniture.
-- **Physical crate items**: Setting `crate-item.material: nexo:<furniture_id>` allows placing the furniture item directly (even when its underlying Bukkit material is not a block) to register a placed crate, and spawns the Nexo furniture when placed by coordinates or as a lucky chest.
-- **Protection and removal**: Clicking any barrier cancels Nexo block placement, furniture actions, and breaking for non-admins; `crates.keep-block-consistent` never overwrites an existing Nexo furniture or custom block with a vanilla chest. Admins with `xalicrates.admin` can sneak-break any hitbox to remove both the crate and the furniture cleanly without dropping duplicate loot (dynamic/lucky furniture crates are also removed cleanly when consumed or expired).
+- **Setting and unsetting**: Look at any barrier, custom block, or entity/interaction hitbox of a placed Nexo or ItemsAdder furniture and run `/xalicrates set <crate>` or `/xalicrates unset`. The crate is anchored to the furniture's base entity so its hologram is centered and every hitbox opens the crate (right-click) or preview (left-click). Crates previously saved on a single barrier also resolve from every other hitbox of that furniture.
+- **Physical crate items**: Setting `crate-item.material` to `nexo:<id>`, `itemsadder:<namespace>:<id>`, or `ia:<namespace>:<id>` allows placing custom furniture and custom block crate items directly (even when the underlying Bukkit material is not a block) to register a placed crate, and spawns the custom furniture or block when placed by coordinates or as a lucky chest.
+- **Protection and removal**: Clicking any hitbox cancels custom block placement, furniture actions, and breaking for non-admins (and protects furniture entities from damage/explosions); `crates.keep-block-consistent` never overwrites an existing Nexo/ItemsAdder furniture, custom block, or custom player head (`hdb:`/`head:`/`texture:`) with a vanilla chest. Admins with `xalicrates.admin` can sneak-break any hitbox to remove both the crate and the custom furniture/block cleanly without dropping duplicate loot (dynamic/lucky crates are also removed cleanly when consumed or expired). Both `Nexo` and `ItemsAdder` can be active together on the same server.
 
 ## Migration from other crate plugins
 
@@ -322,7 +322,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`):
 | `crates/paper/test/EditorSecurityTest.kt` | Web editor IP checks, save authorization, privileged-command scan, byte ranges, skin addresses, and session limits. |
 | `crates/paper/test/GuiGuardTest.kt` | Animation/editor click filtering, bottom-inventory action allowlist, ViaVersion/ViaBackwards (1.13–26.3) pre-hashed client protocol bands, and cancelled-click resync rules. |
 | `crates/paper/test/AnimationTitleTest.kt` | Animation and stage `inventory-title` precedence, placeholder formatting, hex legacy serialization, in-place title updates without closing/reopening, and YAML round-trip. |
-| `crates/paper/test/NexoFurnitureTest.kt` | Multi-barrier Nexo furniture crate lookup across every hitbox barrier (including legacy single-barrier records), base-first fast-path lookup, cross-world isolation, and `nexo:<id>` spec parsing. |
+| `crates/paper/test/CustomFurnitureTest.kt` | Multi-barrier Nexo/ItemsAdder furniture crate lookup across every hitbox barrier (including legacy single-barrier records and nearby-chunk fallback), base-first fast-path lookup, cross-world isolation, `nexo:`/`itemsadder:`/`ia:`/head spec parsing, and `CompositeWorldObjectBridge` delegation. |
 | `crates/paper/test/RelayCryptoTest.kt` | PBKDF2 derivation and AES-256-GCM relay frame sealing/opening. |
 | `crates/editor/test/SchemaTest.kt` | Ensures `crates/editor/web/schema.json` matches the Kotlin model. |
 | `crates/editor/web/test/` | Node.js tests for web editor module boot/item normalization, in-place animation preview playback, YAML round-trip, validation, store dirty/undo/redo, relay crypto/link parsing, and schema. |
