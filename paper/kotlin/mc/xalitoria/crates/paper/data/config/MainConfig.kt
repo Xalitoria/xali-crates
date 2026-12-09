@@ -172,15 +172,15 @@ data class MainConfig(
         @YamlComment("Writes the default menus that are missing from plugins/XaliCrates/menus (XaliMenu reads them as xalicrates:crates, xalicrates:history and so on). A file that is there is never changed: edit it and run /xmenu reload. /xalicrates menus reset [menu] puts the shipped one back and keeps yours as .conf.bak.")
         val writeDefaults: Boolean = true,
         @YamlComment("The XaliMenu menu opened by /crates: an id such as xalicrates:crates, or the name of a menu of your own.")
-        val crates: String = "crates",
+        val crates: String = "xalicrates:crates",
         @YamlComment("XaliMenu menu opened for a placed multi-crate (receives the multi-crate id as arg 0).")
-        val multi: String = "multi",
+        val multi: String = "xalicrates:multi",
         @YamlComment("Default XaliMenu menu opened for reward previews (receives crate id as arg 0).")
-        val preview: String = "preview",
+        val preview: String = "xalicrates:preview",
         @YamlComment("XaliMenu menu opened by /keys.")
-        val keys: String = "keys",
+        val keys: String = "xalicrates:keys",
         @YamlComment("XaliMenu menu opened for crate history.")
-        val history: String = "history",
+        val history: String = "xalicrates:history",
     )
 
     /** XaliRedeem overflow reward storage settings. */

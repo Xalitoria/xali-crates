@@ -88,4 +88,14 @@ class ShippedMenusTest {
         assertEquals("multi", ShippedMenus.current("crates-multi"))
         assertEquals("my-history", ShippedMenus.current("my-history"), "a menu of the server's own is not renamed")
     }
+
+    @Test
+    fun mainConfigMenuDefaultsUseNamespacedIds() {
+        val defaults = mc.xalitoria.crates.paper.data.config.MainConfig.MenusSettings()
+        assertEquals("xalicrates:crates", defaults.crates)
+        assertEquals("xalicrates:multi", defaults.multi)
+        assertEquals("xalicrates:preview", defaults.preview)
+        assertEquals("xalicrates:keys", defaults.keys)
+        assertEquals("xalicrates:history", defaults.history)
+    }
 }
