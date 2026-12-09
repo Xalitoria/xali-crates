@@ -7,8 +7,19 @@ import mc.xalitoria.crates.paper.command.CratesCommand
 import mc.xalitoria.crates.paper.command.HoldingOptions
 import mc.xalitoria.crates.paper.command.MigrateOptions
 import mc.xalitoria.crates.paper.command.OpenOptions
+import mc.xalitoria.crates.paper.command.TestRewardOptions
 import mc.xalitoria.crates.paper.data.config.MessageConfig
 import mc.xalitoria.crates.paper.data.constants.Permissions
+import mc.xalitoria.crates.paper.data.model.CrateActionConfig
+import mc.xalitoria.crates.paper.data.model.CrateActionType
+import mc.xalitoria.crates.paper.data.model.CrateConfig
+import mc.xalitoria.crates.paper.data.model.CrateItem
+import mc.xalitoria.crates.paper.data.model.FallbackRewardConfig
+import mc.xalitoria.crates.paper.data.model.GiveItemConfig
+import mc.xalitoria.crates.paper.data.model.RewardConfig
+import mc.xalitoria.crates.paper.data.model.TierConfig
+import mc.xalitoria.crates.paper.service.CrateOpenService
+import mc.xalitoria.crates.paper.service.RollContext
 import org.bukkit.command.CommandSender
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -108,6 +119,8 @@ class CommandMapTest {
             odds <crate>
             simulate <crate>
             simulate <crate> <rolls>
+            test <crate> <reward>
+            test <crate> <reward> <options>
             grant <player> <crate> <reward>
             placed
             placed <crate>
@@ -193,10 +206,16 @@ class CommandMapTest {
         )
         assertFalse(admin.any { it.startsWith("give ") || it.startsWith("take ") || it.startsWith("set ") || it.startsWith("unset") || it.startsWith("editor") || it.startsWith("migrate") })
         assertTrue("odds <crate>" in admin && "reset cooldown <player>" in admin && "lookup key <serial>" in admin)
-        assertFalse(admin.any { it.startsWith("create") || it.startsWith("delete") || it.startsWith("grant") || it.startsWith("revoke") })
+        assertFalse(admin.any { it.startsWith("create") || it.startsWith("delete") || it.startsWith("test") || it.startsWith("grant") || it.startsWith("revoke") })
 
         val give = usage(players + Permissions.ADMIN_GIVE)
-        assertTrue("give <player> <crate>" in give && "give <player> <crate> <options>" in give && "grant <player> <crate> <reward>" in give)
+        assertTrue(
+            "give <player> <crate>" in give &&
+                "give <player> <crate> <options>" in give &&
+                "test <crate> <reward>" in give &&
+                "test <crate> <reward> <options>" in give &&
+                "grant <player> <crate> <reward>" in give,
+        )
         assertFalse(give.any { it.startsWith("take ") || it.startsWith("enable") || it == "reload" })
 
         val take = usage(players + Permissions.ADMIN_TAKE)
@@ -262,7 +281,9 @@ class CommandMapTest {
             "web", "web stop", "web starter auto-reload", "web auto-reload starter",
             "share", "share readonly starter", "share starter readonly", "share stop",
             "create vip", "clone starter vip", "delete starter", "delete starter confirm", "add reward starter", "add reward starter 25",
-            "odds starter", "simulate starter", "simulate starter 500", "grant Notch starter diamonds",
+            "odds starter", "simulate starter", "simulate starter 500",
+            "test starter diamonds", "test starter diamonds dry", "test starter diamonds -s", "test starter diamonds Notch dry -silent",
+            "grant Notch starter diamonds",
             "placed", "placed starter", "placed starter 2", "reset cooldown Notch", "reset cooldown Notch starter",
             "lookup", "lookup key 1a2b3c4d", "lookup player Notch", "revoke 1a2b3c4d",
             "edits", "edits inspect 1", "edits apply 3", "edits drop 2",
@@ -405,5 +426,94 @@ class CommandMapTest {
         assertEquals(MigrateOptions(path = "/srv/old", dryRun = true, skipData = true), MigrateOptions.parse("--skip-data /srv/old --DRY-RUN"))
         assertEquals(MigrateOptions(path = "a", overwrite = true), MigrateOptions.parse("  a   --overwrite  b "))
         assertNull(MigrateOptions.parse("--overwrite").path)
+    }
+
+    @Test
+    fun testRewardOptionsParsing() {
+        assertEquals(TestRewardOptions.Result.Ok(TestRewardOptions()), TestRewardOptions.parse(""))
+        assertEquals(TestRewardOptions.Result.Ok(TestRewardOptions(target = null, dry = true, silent = false)), TestRewardOptions.parse("dry"))
+        assertEquals(TestRewardOptions.Result.Ok(TestRewardOptions(target = null, dry = true, silent = true)), TestRewardOptions.parse("--dry-run -s"))
+        assertEquals(TestRewardOptions.Result.Ok(TestRewardOptions(target = "Notch", dry = true, silent = true)), TestRewardOptions.parse("-silent Notch dry"))
+        assertTrue(TestRewardOptions.parse("Notch extra") is TestRewardOptions.Result.Invalid)
+
+        assertEquals(listOf("Notch", "dry", "-s", "-silent"), TestRewardOptions.suggestions(emptyList(), listOf("Notch")))
+        assertEquals(listOf("dry", "-s", "-silent"), TestRewardOptions.suggestions(listOf("Notch"), listOf("Notch")))
+        assertEquals(listOf("-s", "-silent"), TestRewardOptions.suggestions(listOf("Notch", "dry"), listOf("Notch")))
+        assertEquals(emptyList<String>(), TestRewardOptions.suggestions(listOf("Notch", "dry", "-s"), listOf("Notch")))
+    }
+
+    @Test
+    fun rewardTestInspectionResolvesFallbackLinkedChancesAndEffects() {
+        val crate = CrateConfig(
+            tiers = mapOf(
+                "legendary" to TierConfig(
+                    displayName = "&6Legendary",
+                    actions = [CrateActionConfig(type = CrateActionType.BROADCAST, value = "Won {reward} ({chance}%)")],
+                ),
+            ),
+            rewards = mapOf(
+                "vip" to RewardConfig(
+                    weight = 20.0,
+                    rarity = "legendary",
+                    maxWins = 2,
+                    displayItem = CrateItem(material = "diamond_sword", name = "&6VIP ({chance}%)"),
+                    giveItem = GiveItemConfig(enabled = true),
+                    commands = ["lp user {player} parent add vip"],
+                    linkedRewards = ["bonus"],
+                    fallback = FallbackRewardConfig(permission = "group.vip", reward = "coins", bypassPermission = ""),
+                ),
+                "coins" to RewardConfig(
+                    weight = 80.0,
+                    fallbackOnly = true,
+                    displayItem = CrateItem(material = "gold_ingot", name = "&eFallback Coins"),
+                    giveItem = GiveItemConfig(enabled = false),
+                    commands = ["eco give {player} 500 ({chance}%)"],
+                    linkedRewards = ["bonus"],
+                ),
+                "bonus" to RewardConfig(
+                    weight = 10.0,
+                    displayItem = CrateItem(material = "emerald", name = "&aBonus"),
+                    giveItem = GiveItemConfig(enabled = true),
+                    items = [CrateItem(material = "apple")],
+                    linkedRewards = ["vip"], // cycle guard test
+                ),
+            ),
+        )
+
+        val direct = CrateOpenService.inspectReward(
+            crateId = "starter",
+            crate = crate,
+            crateDisplayName = "&dStarter",
+            rewardId = "vip",
+            rollCtx = RollContext(playerWins = mapOf("vip" to 1)),
+            hasPermission = { false },
+            dry = true,
+        )!!
+        assertEquals("vip", direct.resolvedId)
+        assertFalse(direct.fallbackTriggered)
+        assertEquals("&6Legendary", direct.rarity)
+        assertEquals("66.67", direct.chance)
+        assertEquals(1, direct.wins)
+        assertEquals(2, direct.maxWins)
+        assertTrue(direct.obtainable)
+        assertEquals(3, direct.itemCount) // vip display + bonus display + bonus extra apple
+        assertEquals(["bonus"], direct.linkedRewards)
+        assertEquals(["lp user {player} parent add vip"], direct.consoleCommands)
+        assertTrue(direct.hasEffects)
+
+        val fallback = CrateOpenService.inspectReward(
+            crateId = "starter",
+            crate = crate,
+            crateDisplayName = "&dStarter",
+            rewardId = "vip",
+            hasPermission = { it == "group.vip" },
+            dry = true,
+        )!!
+        assertEquals("coins", fallback.resolvedId)
+        assertTrue(fallback.fallbackTriggered)
+        assertEquals("group.vip", fallback.fallbackPermission)
+        assertEquals(["eco give {player} 500 (0%)"], fallback.consoleCommands)
+        assertEquals(["bonus"], fallback.linkedRewards)
+        assertEquals(2, fallback.itemCount) // bonus display + bonus apple (coins has giveItem=false)
     }
 }

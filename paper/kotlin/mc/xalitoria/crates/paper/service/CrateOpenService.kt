@@ -478,7 +478,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
     /**
      * Gives [player] the reward [rewardId] of a crate as if they had won it, without a key, a roll, effects or a history
-     * entry: for testing a reward and for making up a lost one. On the player's thread.
+     * entry: for making up a lost reward. On the player's thread.
      */
     fun grant(player: Player, crateId: String, rewardId: String): Boolean {
         val id = crateId.lowercase()
@@ -486,6 +486,50 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val reward = crate.rewards[rewardId] ?: return false
         deliverSingleReward(player, id, crate, NamedReward(rewardId, reward), mutableListOf(), HashSet())
         return true
+    }
+
+    /**
+     * Tests [rewardId] of [crateId] for [player] without consuming keys/money/cooldowns, incrementing win caps,
+     * recording history/leaderboards, or firing [CrateOpenEvent]. On the player's thread.
+     *
+     * When [dry] is `false`, delivers the reward (including fallback and linked rewards) and plays the crate's opening
+     * and rarity-tier effects (respecting [silent] to suppress server-wide broadcasts/public effects).
+     * When [dry] is `true`, resolves placeholders, fallback rules, win caps, items, commands, and effects without
+     * mutating the player or world.
+     */
+    fun testReward(
+        player: Player,
+        crateId: String,
+        rewardId: String,
+        dry: Boolean = false,
+        silent: Boolean = false,
+    ): RewardTestReport? {
+        val id = crateId.lowercase()
+        val crate = plugin.crates[id] ?: return null
+        val reward = crate.rewards[rewardId] ?: return null
+        val rollCtx = rollContextFor(player, id)
+        val crateDisplay = plugin.displayNameOf(id, crate)
+
+        val report = inspectReward(
+            crateId = id,
+            crate = crate,
+            crateDisplayName = crateDisplay,
+            rewardId = rewardId,
+            rollCtx = rollCtx,
+            hasPermission = { perm -> player.hasPermission(perm) },
+            expandCommand = { resolved, raw -> expandRewardCommand(player, id, crate, resolved, raw) },
+            dry = dry,
+            silent = silent,
+        ) ?: return null
+
+        if (!dry) {
+            val delivered = mutableListOf<NamedReward>()
+            deliverSingleReward(player, id, crate, NamedReward(rewardId, reward), delivered, HashSet())
+            if (delivered.isNotEmpty()) {
+                plugin.effects.playOpenEffects(player, player.location, id, crate, delivered, silent = silent)
+            }
+        }
+        return report
     }
 
     private fun tellMissingKey(player: Player, crateId: String, crate: CrateConfig) {
@@ -1317,4 +1361,111 @@ class CrateOpenService(private val plugin: XaliCrates) {
             remaining -= batch
         }
     }
+
+    companion object {
+        /**
+         * Pure inspection of how [rewardId] in [crate] resolves for a player with [rollCtx] and [hasPermission],
+         * usable both by `/xalicrates test` (live & dry-run) and unit tests without a running server.
+         */
+        fun inspectReward(
+            crateId: String,
+            crate: CrateConfig,
+            crateDisplayName: String,
+            rewardId: String,
+            rollCtx: RollContext = RollContext.DEFAULT,
+            hasPermission: (String) -> Boolean = { false },
+            expandCommand: (NamedReward, String) -> String = { resolved, raw ->
+                val vals = RewardPlaceholders.compute(crateId, crate, crateDisplayName, resolved.id, resolved.config, rollCtx)
+                vals.setPlaceholders(RewardRoller.expandRandomAmounts(raw))
+            },
+            dry: Boolean = false,
+            silent: Boolean = false,
+        ): RewardTestReport? {
+            val originalCfg = crate.rewards[rewardId] ?: return null
+            val original = NamedReward(rewardId, originalCfg)
+            val [primaryResolved, fallbackTriggered] = RewardRoller.resolveFallback(crate, original, hasPermission)
+            val values = RewardPlaceholders.compute(crateId, crate, crateDisplayName, primaryResolved.id, primaryResolved.config, rollCtx)
+
+            val consoleCmds = mutableListOf<String>()
+            val playerCmds = mutableListOf<String>()
+            val linkedIds = mutableListOf<String>()
+            var itemCount = 0
+            val visited = HashSet<String>()
+
+            fun walk(entry: NamedReward, isLinked: Boolean) {
+                if (!visited.add(entry.id)) return
+                val [resolved, _] = RewardRoller.resolveFallback(crate, entry, hasPermission)
+                if (isLinked) linkedIds.add(resolved.id)
+                val cfg = resolved.config
+                if (cfg.giveItem.enabled) itemCount++
+                itemCount += cfg.items.size
+                for (cmd in cfg.commands) consoleCmds.add(expandCommand(resolved, cmd))
+                for (cmd in cfg.playerCommands) playerCmds.add(expandCommand(resolved, cmd))
+                for (nextId in cfg.linkedRewards) {
+                    val nextCfg = crate.rewards[nextId] ?: continue
+                    walk(NamedReward(nextId, nextCfg), isLinked = true)
+                }
+            }
+
+            walk(original, isLinked = false)
+
+            val tier = crate.tiers[primaryResolved.config.rarity]
+            val hasEffects = (tier != null && (tier.actions.isNotEmpty() || tier.sounds.isNotEmpty() || tier.particles.isNotEmpty() || tier.fireworks.isNotEmpty())) ||
+                crate.effects.actions.isNotEmpty() ||
+                crate.effects.sounds.isNotEmpty() ||
+                crate.effects.particles.isNotEmpty() ||
+                crate.effects.fireworks.isNotEmpty()
+
+            return RewardTestReport(
+                requestedId = rewardId,
+                resolvedId = primaryResolved.id,
+                fallbackTriggered = fallbackTriggered,
+                fallbackPermission = if (fallbackTriggered) originalCfg.fallback?.permission else null,
+                displayName = values.displayName,
+                chance = values.chance,
+                baseChance = values.baseChance,
+                weight = values.weight,
+                rarity = values.rarityDisplay,
+                obtainable = values.obtainable,
+                wins = values.wins,
+                maxWins = values.maxWins,
+                globalWins = values.globalWins,
+                globalMaxWins = values.globalMaxWins,
+                itemCount = itemCount,
+                consoleCommands = consoleCmds,
+                playerCommands = playerCmds,
+                linkedRewards = linkedIds,
+                voucher = primaryResolved.config.redeem.voucher?.takeIf { it.isNotBlank() },
+                hasEffects = hasEffects,
+                dry = dry,
+                silent = silent,
+            )
+        }
+    }
 }
+
+/** Diagnostic report returned by [CrateOpenService.testReward] and [CrateOpenService.inspectReward]. */
+data class RewardTestReport(
+    val requestedId: String,
+    val resolvedId: String,
+    val fallbackTriggered: Boolean,
+    val fallbackPermission: String?,
+    val displayName: String,
+    val chance: String,
+    val baseChance: String,
+    val weight: String,
+    val rarity: String,
+    val obtainable: Boolean,
+    val wins: Int,
+    val maxWins: Int,
+    val globalWins: Int,
+    val globalMaxWins: Int,
+    val itemCount: Int,
+    val consoleCommands: List<String>,
+    val playerCommands: List<String>,
+    val linkedRewards: List<String>,
+    val voucher: String?,
+    val hasEffects: Boolean,
+    val dry: Boolean,
+    val silent: Boolean,
+)

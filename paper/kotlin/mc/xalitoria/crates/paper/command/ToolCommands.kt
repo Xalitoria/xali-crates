@@ -6,6 +6,7 @@ import com.mojang.brigadier.context.CommandContext
 import com.xalitoria.util.bukkit.runOwned
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.bukkit.suggestMatching
+import com.xalitoria.util.bukkit.visiblePlayerNames
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
@@ -33,9 +34,66 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** Parsed modifiers for `/xalicrates test <crate> <reward> [player] [dry] [-s|-silent]`. */
+internal data class TestRewardOptions(
+    val target: String? = null,
+    val dry: Boolean = false,
+    val silent: Boolean = false,
+) {
+    /** Parse outcome for [TestRewardOptions.parse]. */
+    sealed interface Result {
+        /** Valid parsed [options]. */
+        data class Ok(val options: TestRewardOptions) : Result
+
+        /** Parse failure with player-facing [message]. */
+        data class Invalid(val message: String) : Result
+    }
+
+    companion object {
+        fun parse(raw: String): Result {
+            var target: String? = null
+            var dry = false
+            var silent = false
+            for (token in raw.trim().split(CommandGroup.WHITESPACE).filter { it.isNotEmpty() }) {
+                val lower = token.lowercase()
+                when {
+                    lower == "dry" || lower == "--dry-run" || lower == "-dry" -> dry = true
+                    CommandGroup.isSilentFlag(lower) -> silent = true
+                    target == null -> target = token
+                    else -> return Result.Invalid("Unknown option '$token'. Use [player] [dry] [-s|-silent].")
+                }
+            }
+            return Result.Ok(TestRewardOptions(target = target, dry = dry, silent = silent))
+        }
+
+        fun suggestions(prior: List<String>, playerNames: Collection<String>): List<String> {
+            var hasTarget = false
+            var hasDry = false
+            var hasSilent = false
+            for (token in prior) {
+                val lower = token.lowercase()
+                when {
+                    lower == "dry" || lower == "--dry-run" || lower == "-dry" -> hasDry = true
+                    CommandGroup.isSilentFlag(lower) -> hasSilent = true
+                    else -> hasTarget = true
+                }
+            }
+            return buildList {
+                if (!hasTarget) addAll(playerNames)
+                if (!hasDry) add("dry")
+                if (!hasSilent) {
+                    add("-s")
+                    add("-silent")
+                }
+            }
+        }
+    }
+}
+
 /**
- * Staff tools: looking at a crate's odds (`odds`, `simulate`), handing out one reward (`grant`), finding placed crates
- * (`placed`), clearing cooldowns (`reset cooldown`) and following physical keys by their serial (`lookup`, `revoke`).
+ * Staff tools: looking at a crate's odds (`odds`, `simulate`), testing or handing out one reward (`test`, `grant`),
+ * finding placed crates (`placed`), clearing cooldowns (`reset cooldown`) and following physical keys by their serial
+ * (`lookup`, `revoke`).
  */
 internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
@@ -48,6 +106,22 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                 crateArg()
                     .executes { run(it) { sender -> simulate(sender, str(it, "crate"), DEFAULT_ROLLS) } }
                     .then(amountArg("rolls").executes { run(it) { sender -> simulate(sender, str(it, "crate"), num(it, "rolls")) } }),
+            ),
+        Commands.literal("test").permission(Permissions.ADMIN_GIVE)
+            .then(
+                crateArg().then(
+                    Commands.argument("reward", StringArgumentType.word())
+                        .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
+                        .executes { run(it) { sender -> testReward(sender, str(it, "crate"), str(it, "reward"), "") } }
+                        .then(
+                            Commands.argument("options", StringArgumentType.greedyString())
+                                .suggests { ctx, b ->
+                                    val players = Bukkit.getServer().visiblePlayerNames(ctx.source.sender).toList()
+                                    b.suggestLastToken { prior -> TestRewardOptions.suggestions(prior, players) }
+                                }
+                                .executes { run(it) { sender -> testReward(sender, str(it, "crate"), str(it, "reward"), str(it, "options")) } },
+                        ),
+                ),
             ),
         Commands.literal("grant").permission(Permissions.ADMIN_GIVE)
             .then(
@@ -170,6 +244,80 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                     val share = String.format(Locale.ROOT, "%.2f%%", times * 100.0 / count)
                     val expected = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId)) + "%"
                     sender send msg.tools.simulatedEntry(plugin.filler, rewardId, times, share, expected)
+                }
+            }
+        }
+    }
+
+    private fun testReward(sender: CommandSender, crateId: String, rewardId: String, rawOptions: String) {
+        val [id, crate] = crateOf(sender, crateId) ?: return
+        if (rewardId !in crate.rewards) {
+            sender fail msg.tools.unknownReward(plugin.filler, rewardId, id)
+            return
+        }
+        val opts = when (val parsed = TestRewardOptions.parse(rawOptions)) {
+            is TestRewardOptions.Result.Invalid -> {
+                sender fail parsed.message
+                return
+            }
+            is TestRewardOptions.Result.Ok -> parsed.options
+        }
+        val target = if (opts.target == null) {
+            sender as? Player ?: run {
+                sender fail msg.commands.playerOnly
+                return
+            }
+        } else {
+            Bukkit.getPlayerExact(opts.target) ?: run {
+                sender fail msg.commands.playerNotFound(plugin.filler, opts.target)
+                return
+            }
+        }
+        target.runTask(plugin) {
+            val report = plugin.openService.testReward(target, id, rewardId, dry = opts.dry, silent = opts.silent) ?: return@runTask
+            val modeLabel = when {
+                report.dry -> msg.tools.testModeDry
+                report.silent -> msg.tools.testModeSilent
+                else -> msg.tools.testModeLive
+            }
+            if (!report.dry) {
+                plugin.logger.info("${sender.name} tested reward ${report.resolvedId} of $id on ${target.name} ($modeLabel).")
+            }
+            sender.runOwned(plugin) {
+                val crateDisplay = plugin.displayNameOf(id, crate)
+                sender send msg.tools.testHeader(plugin.filler, report.resolvedId, crateDisplay, target.name, modeLabel)
+                if (report.fallbackTriggered) {
+                    sender send msg.tools.testFallback(plugin.filler, report.requestedId, report.resolvedId, report.fallbackPermission.orEmpty())
+                }
+                sender send msg.tools.testStats(
+                    plugin.filler,
+                    report.chance,
+                    report.baseChance,
+                    report.weight,
+                    report.rarity,
+                    if (report.obtainable) "yes" else "no",
+                )
+                if (report.maxWins > 0 || report.globalMaxWins > 0 || report.wins > 0 || report.globalWins > 0) {
+                    sender send msg.tools.testWins(
+                        plugin.filler,
+                        report.wins,
+                        if (report.maxWins > 0) report.maxWins.toString() else "∞",
+                        report.globalWins,
+                        if (report.globalMaxWins > 0) report.globalMaxWins.toString() else "∞",
+                    )
+                }
+                val linkedText = if (report.linkedRewards.isEmpty()) "none" else report.linkedRewards.joinToString(", ")
+                val effectsText = when {
+                    !report.hasEffects -> "none"
+                    report.dry -> "skipped (dry-run)"
+                    report.silent -> "played (silent)"
+                    else -> "played"
+                }
+                val totalCmds = report.consoleCommands.size + report.playerCommands.size
+                sender send msg.tools.testDelivery(plugin.filler, report.itemCount, totalCmds, linkedText, effectsText)
+                if (report.dry) {
+                    for (cmd in report.consoleCommands) sender send msg.tools.testCommand(plugin.filler, "console", cmd)
+                    for (cmd in report.playerCommands) sender send msg.tools.testCommand(plugin.filler, "player", cmd)
                 }
             }
         }

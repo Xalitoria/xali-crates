@@ -80,6 +80,7 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `/xalicrates add reward <crate> [weight]` | `xalicrates.admin.edit` | Makes a reward that gives the item in your main hand (weight `10` by default). |
 | `/xalicrates odds <crate>` | `xalicrates.admin` | Lists the rewards with their chance, weight and rarity. |
 | `/xalicrates simulate <crate> [rolls]` | `xalicrates.admin` | Rolls the crate (10000 times by default, at most a million) without giving anything, and compares what came out with the chances. |
+| `/xalicrates test <crate> <reward> [player] [dry] [-s\|-silent]` | `xalicrates.admin.give` | Tests a reward on yourself (or `[player]`): delivers the reward and plays its opening/rarity effects without consuming keys, cooldowns, win caps, or recording history. Pass `dry` (`--dry-run`) to inspect resolved chances, fallback, items, and expanded commands without running them, or `-s`/`-silent` to suppress broadcasts/public effects. |
 | `/xalicrates grant <player> <crate> <reward>` | `xalicrates.admin.give` | Gives one reward to an online player, without a key, effects or a history entry. |
 | `/xalicrates placed [crate] [page]` | `xalicrates.admin` | Lists the placed crates; with `xalicrates.admin.edit`, click one to teleport. |
 | `/xalicrates reset cooldown <player> [crate]` | `xalicrates.admin` | Clears a player's cooldowns, online or offline. |
@@ -116,7 +117,7 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `xalicrates.place.bypass` | `op` | Bypass block-placement restrictions for static crates. |
 | `xalicrates.alerts` | `op` | Told when a copied, forged or revoked key is used. |
 | `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `odds`, `simulate`, `placed`, `reset cooldown`, `reset wins`, `lookup`, `errors`, `menus reset`, `reload`, `debug`, `particles`, and sneak-breaking placed crates to remove them. |
-| `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates) and `grant`. |
+| `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates), `test`, and `grant`. |
 | `xalicrates.admin.take` | `op` | `take` (physical or virtual keys and crates) and `revoke`. |
 | `xalicrates.admin.edit` | `op` | Changing what is in the world and the files: `create`, `clone`, `delete`, `add reward`, `set`, `unset`, the in-game editor, the web editor, `share` and `edits`. |
 | `xalicrates.admin.migrate` | `op` | Run migration commands. |

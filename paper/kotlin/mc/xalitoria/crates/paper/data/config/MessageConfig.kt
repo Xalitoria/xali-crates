@@ -79,6 +79,7 @@ data class MessageConfig(
         private val giveHelp: String = """
             &d/{label} &rgive <player|all> <crate> [amount] [key|crate] [virtual] [-s] &7- give keys or crates
             &d/{label} &rtake <player|all> <crate> [amount] [key|crate] [virtual] [-s] &7- take keys or crates
+            &d/{label} &rtest <crate> <reward> [player] [dry] [-s] &7- test a reward with its effects, or dry-run it
             &d/{label} &rgrant <player> <crate> <reward> &7- give one reward, without an opening
             &d/{label} &rrevoke <serial> &7- cancel a physical key
         """.trimIndent(),
@@ -713,6 +714,30 @@ data class MessageConfig(
         private val unknownReward: String = "There is no reward {reward} in {crate}.",
         @YamlComment("Placeholders: {reward}, {player}")
         private val granted: String = "&aGave reward &f{reward}&a to &f{player}&a.",
+        @YamlComment("Placeholders: {reward}, {crate}, {player}, {mode}")
+        @SerialName("test-header")
+        private val testHeader: String = "$PREFIX&dReward test: &f{reward} &7({crate}, {player}, {mode})",
+        @YamlComment("Placeholders: {from}, {to}, {permission}")
+        @SerialName("test-fallback")
+        private val testFallback: String = "&eFallback active: &f{from} &7-> &f{to} &8(has {permission})",
+        @YamlComment("Placeholders: {chance}, {base_chance}, {weight}, {rarity}, {obtainable}")
+        @SerialName("test-stats")
+        private val testStats: String = "&7Chance: &f{chance}% &8(base {base_chance}%, weight {weight}) &8| &7Rarity: &d{rarity} &8| &7Obtainable: &f{obtainable}",
+        @YamlComment("Placeholders: {wins}, {max_wins}, {global_wins}, {global_max_wins}")
+        @SerialName("test-wins")
+        private val testWins: String = "&7Wins: &f{wins}/{max_wins} &7player &8| &f{global_wins}/{global_max_wins} &7global",
+        @YamlComment("Placeholders: {items}, {commands}, {linked}, {effects}")
+        @SerialName("test-delivery")
+        private val testDelivery: String = "&7Items: &f{items|number} &8| &7Commands: &f{commands|number} &8| &7Linked: &f{linked} &8| &7Effects: &f{effects}",
+        @YamlComment("Placeholders: {kind}, {command}")
+        @SerialName("test-command")
+        private val testCommand: String = "&8  > &7[{kind}] &f{command}",
+        @SerialName("test-mode-live")
+        val testModeLive: String = "live",
+        @SerialName("test-mode-silent")
+        val testModeSilent: String = "live, silent",
+        @SerialName("test-mode-dry")
+        val testModeDry: String = "dry-run",
         @SerialName("none-placed")
         val nonePlaced: String = "&7No crates are placed.",
         @YamlComment("Placeholders: {count}, {page}, {pages}")
@@ -792,6 +817,32 @@ data class MessageConfig(
             filler.fill(simulatedEntry, "reward" to reward, "times" to times, "share" to share, "expected" to expected)
         fun unknownReward(filler: SafeFiller, reward: String, crate: String): String = filler.fill(unknownReward, "reward" to reward, "crate" to crate)
         fun granted(filler: SafeFiller, reward: String, player: String): String = filler.fill(granted, "reward" to reward, "player" to player)
+        fun testHeader(filler: SafeFiller, reward: String, crate: String, player: String, mode: String): String =
+            filler.fillExcept(testHeader, setOf("crate"), "reward" to reward, "crate" to crate, "player" to player, "mode" to mode)
+        fun testFallback(filler: SafeFiller, from: String, to: String, permission: String): String =
+            filler.fill(testFallback, "from" to from, "to" to to, "permission" to permission)
+        fun testStats(
+            filler: SafeFiller,
+            chance: String,
+            baseChance: String,
+            weight: String,
+            rarity: String,
+            obtainable: String,
+        ): String = filler.fillExcept(
+            testStats,
+            setOf("rarity"),
+            "chance" to chance,
+            "base_chance" to baseChance,
+            "weight" to weight,
+            "rarity" to rarity,
+            "obtainable" to obtainable,
+        )
+        fun testWins(filler: SafeFiller, wins: Int, maxWins: String, globalWins: Int, globalMaxWins: String): String =
+            filler.fill(testWins, "wins" to wins, "max_wins" to maxWins, "global_wins" to globalWins, "global_max_wins" to globalMaxWins)
+        fun testDelivery(filler: SafeFiller, items: Int, commands: Int, linked: String, effects: String): String =
+            filler.fill(testDelivery, "items" to items, "commands" to commands, "linked" to linked, "effects" to effects)
+        fun testCommand(filler: SafeFiller, kind: String, command: String): String =
+            filler.fill(testCommand, "kind" to kind, "command" to command)
         fun placedHeader(filler: SafeFiller, count: Int, page: Int, pages: Int): String =
             filler.fill(placedHeader, "count" to count, "page" to page, "pages" to pages)
         fun placedEntry(filler: SafeFiller, crate: String, world: String, location: String): String =
