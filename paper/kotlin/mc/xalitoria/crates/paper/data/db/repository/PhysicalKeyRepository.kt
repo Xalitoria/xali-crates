@@ -296,6 +296,34 @@ object PhysicalKeyRepository {
         converted
     }
 
+    /**
+     * Atomically rescues an active physical key that fell into the void by converting its serial to a virtual key for
+     * [holder] (whoever threw or died with it), falling back to the original issuer recipient when [holder] is null.
+     *
+     * @return the player UUID credited with the virtual key, or null if the serial is unknown, for another crate, or no longer active
+     */
+    suspend fun rescueToVirtual(serial: UUID, crateId: String, holder: UUID?, now: Long = System.currentTimeMillis()): UUID? = dbTransaction {
+        val record = read(serial) ?: return@dbTransaction null
+        if (record.crateId != crateId || record.state != KeyState.ACTIVE) return@dbTransaction null
+        val recipient = holder ?: record.issuedTo
+        val updated = PhysicalKeyTable.update({
+            (PhysicalKeyTable.serial eq serial.toKotlinUuid()) and
+                (PhysicalKeyTable.crateId eq crateId) and
+                (PhysicalKeyTable.state eq KeyState.ACTIVE)
+        }) {
+            it[state] = KeyState.CONVERTED
+            it[usedBy] = recipient.toKotlinUuid()
+            it[usedByName] = "void-rescue"
+            it[usedAt] = now
+        }
+        if (updated == 1) {
+            addKeys(recipient, crateId, 1)
+            recipient
+        } else {
+            null
+        }
+    }
+
     /** @return false when there is no such key or it can no longer be used anyway */
     suspend fun revoke(serial: UUID, by: String, now: Long = System.currentTimeMillis()): Boolean = dbTransaction {
         PhysicalKeyTable.update({ (PhysicalKeyTable.serial eq serial.toKotlinUuid()) and (PhysicalKeyTable.state eq KeyState.ACTIVE) }) {

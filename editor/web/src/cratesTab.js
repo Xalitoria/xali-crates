@@ -31,7 +31,7 @@ export class CratesTab {
       this.subtab = 'rewards'
       const rid = p.split('.')[1]
       if (rid) this.selectedReward = rid
-    } else if (p.startsWith('hologram') || p.startsWith('crate-item') || p.startsWith('key') || p.startsWith('display')) {
+    } else if (p.startsWith('hologram') || p.startsWith('crate-item') || p.startsWith('crate-protection') || p.startsWith('key') || p.startsWith('display')) {
       this.subtab = 'items'
     } else if (p.startsWith('ambient') || p.startsWith('effects') || p.startsWith('tiers')) {
       this.subtab = 'effects'
@@ -303,6 +303,14 @@ export class CratesTab {
           value: crate['crate-item'] ?? {},
           readOnly,
           onChange: (next) => mutate((c) => { c['crate-item'] = next }),
+        }),
+        el('div', { class: 'card-head', style: 'margin-top:14px' }, el('h3', {}, 'Crate Item Protection')),
+        renderObjectForm({
+          schema: this.schema,
+          typeName: 'ItemProtectionOverride',
+          value: crate['crate-protection'] ?? {},
+          readOnly,
+          onChange: (next) => mutate((c) => { c['crate-protection'] = next }),
         }),
       ),
       el('div', { class: 'card' },

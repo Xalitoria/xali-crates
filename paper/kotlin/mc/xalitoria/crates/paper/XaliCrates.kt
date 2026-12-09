@@ -52,6 +52,7 @@ import mc.xalitoria.crates.paper.service.CrateRegistry
 import mc.xalitoria.crates.paper.service.CrateStore
 import mc.xalitoria.crates.paper.service.EffectPlayer
 import mc.xalitoria.crates.paper.service.ItemFactory
+import mc.xalitoria.crates.paper.service.ItemProtectionService
 import mc.xalitoria.crates.paper.service.KeyService
 import mc.xalitoria.crates.paper.service.LuckyChestService
 import mc.xalitoria.crates.paper.service.PlacedCrateService
@@ -110,6 +111,9 @@ class XaliCrates : JavaPlugin() {
         private set
 
     lateinit var keys: KeyService
+        private set
+
+    lateinit var itemProtection: ItemProtectionService
         private set
 
     lateinit var holograms: HologramService
@@ -206,6 +210,7 @@ class XaliCrates : JavaPlugin() {
         items = ItemFactory(this)
         effects = EffectPlayer(this)
         keys = KeyService(this)
+        itemProtection = ItemProtectionService(this)
         holograms = HologramService(this).also { it.open() }
         placed = PlacedCrateService(this).also { it.particlesEnabled = config.data.particles.enabled }
         proximity = ProximityHider(this).also { it.start() }
@@ -267,6 +272,7 @@ class XaliCrates : JavaPlugin() {
         server.servicesManager.register(XaliCratesApi::class.java, CratesApiImpl(this), this, ServicePriority.Normal)
         listeners = CrateListeners(this)
         pm.registerEvents(listeners, this)
+        itemProtection.start()
         val bridges = mutableListOf<WorldObjectBridge>()
         if (pm.isPluginEnabled("Nexo")) {
             runCatching {
@@ -327,6 +333,7 @@ class XaliCrates : JavaPlugin() {
         if (::editorRelay.isInitialized) editorRelay.close()
         if (::editorServer.isInitialized) editorServer.stop()
         if (::animations.isInitialized) animations.shutdown()
+        if (::itemProtection.isInitialized) itemProtection.shutdown()
         if (::leaderboards.isInitialized) leaderboards.shutdown()
         if (::proximity.isInitialized) proximity.shutdown()
         if (::placed.isInitialized) placed.shutdown()
@@ -360,6 +367,7 @@ class XaliCrates : JavaPlugin() {
         holograms.open()
         placed.rebuildVisuals()
         placed.startTicker()
+        itemProtection.refreshAll()
         leaderboards.reload()
         val nextEditor = config.data.editor
         val bindChanged = prevEditor.host != nextEditor.host || prevEditor.port != nextEditor.port
@@ -391,6 +399,7 @@ class XaliCrates : JavaPlugin() {
         if (found.any { it.severity == ConfigProblem.Severity.ERROR }) return
         crates = crates + (cleanId to updated)
         placed.refreshVisuals(cleanId)
+        itemProtection.refreshAll()
     }
 
     fun toggleDebug(): Boolean = setDebug(!debugEnabled)

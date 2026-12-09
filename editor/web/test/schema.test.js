@@ -10,9 +10,14 @@ test('schema.json defines CrateConfig and AnimationConfig with defaults', () => 
   assert.equal(schema.crateRoot, 'CrateConfig')
   assert.equal(schema.animationRoot, 'AnimationConfig')
   assert.ok(schema.types.CrateConfig)
+  assert.ok(schema.types.ItemProtectionOverride)
   assert.ok(schema.types.RewardConfig)
   assert.ok(schema.types.AnimationConfig)
   assert.ok(schema.types.AnimationStage)
+
+  const crate = defaultObject(schema, 'CrateConfig')
+  assert.deepEqual(crate['crate-protection'], { invulnerable: null, 'no-despawn': null, 'void-rescue': null })
+  assert.deepEqual(crate.key.protection, { invulnerable: null, 'no-despawn': null, 'void-rescue': null })
 
   const reward = defaultObject(schema, 'RewardConfig')
   assert.equal(reward.weight, 10)

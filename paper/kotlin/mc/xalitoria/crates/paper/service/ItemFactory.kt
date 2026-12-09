@@ -250,7 +250,7 @@ class ItemFactory(private val plugin: XaliCrates) {
         val data = stack.persistentDataContainer
         if (!data.has(keySerialTagKey)) return null
         val raw = if (data.has(keySerialTagKey, PersistentDataType.STRING)) data.get(keySerialTagKey, PersistentDataType.STRING) else null
-        return raw?.takeIf { it.length == 36 }?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: UUID(0L, 0L)
+        return raw?.takeIf { it.length == 36 }?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: FORGED_SERIAL
     }
 
     /** Whether the item says it is a key because XaliCrates tagged it, not because it looks like one. */
@@ -472,6 +472,9 @@ class ItemFactory(private val plugin: XaliCrates) {
 
         /** What `%serial%` reads on a key item that has none. */
         private const val NO_SERIAL = "--------"
+
+        /** Sentinel serial returned when a key item has a malformed/forged serial tag. */
+        val FORGED_SERIAL = UUID(0L, 0L)
 
         fun normalizeKey(raw: String): String =
             raw.trim().lowercase().removePrefix("minecraft:").replace(' ', '_')

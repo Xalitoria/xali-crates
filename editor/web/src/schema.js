@@ -61,6 +61,11 @@ export function starterCrate() {
       lore: ['&7Right-click to open', '&7Left-click to preview rewards'],
       glow: true,
     },
+    'crate-protection': {
+      invulnerable: null,
+      'no-despawn': null,
+      'void-rescue': null,
+    },
     key: {
       required: true,
       source: null,
@@ -70,6 +75,11 @@ export function starterCrate() {
         name: '&d&lStarter Crate Key',
         lore: ['&7Use on a &dStarter Crate&7.'],
         glow: true,
+      },
+      protection: {
+        invulnerable: null,
+        'no-despawn': null,
+        'void-rescue': null,
       },
       'accepted-keys': [],
       'left-click-preview': true,

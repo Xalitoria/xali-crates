@@ -1,5 +1,6 @@
 package mc.xalitoria.crates.paper.data.model
 
+import com.charleskorn.kaml.YamlComment
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -256,6 +257,54 @@ enum class PhysicalKeyLocation {
     MAIN_HAND,
 }
 
+/** Ground-item protection settings for dropped physical keys or crate items (including inside shulker boxes and bundles). */
+@Serializable
+data class ItemProtectionConfig(
+    /** Protect dropped items from lava, fire, explosions, cactus, lightning, and mob pickup (`/kill` still removes them). */
+    @YamlComment("Protect dropped items from lava, fire, explosions, cactus, lightning, and mob pickup (/kill still removes them).")
+    val invulnerable: Boolean = false,
+    /** Prevent dropped items from despawning on the ground. */
+    @SerialName("no-despawn")
+    @YamlComment("Prevent dropped items from despawning on the ground.")
+    val noDespawn: Boolean = false,
+    /** Rescue dropped items that fall into the void onto the lowest safe floor in that column, or convert them to virtual storage when there is no floor. */
+    @SerialName("void-rescue")
+    @YamlComment("Rescue dropped items that fall into the void onto the lowest safe floor in that column, or convert them to virtual keys/crates when there is no floor.")
+    val voidRescue: Boolean = false,
+) {
+    val anyEnabled: Boolean get() = invulnerable || noDespawn || voidRescue
+
+    /** Combines two protection sets, enabling each safeguard if either requires it (e.g. a container holding multiple items). */
+    operator fun plus(other: ItemProtectionConfig): ItemProtectionConfig = ItemProtectionConfig(
+        invulnerable = invulnerable || other.invulnerable,
+        noDespawn = noDespawn || other.noDespawn,
+        voidRescue = voidRescue || other.voidRescue,
+    )
+
+    companion object {
+        val NONE = ItemProtectionConfig()
+    }
+}
+
+/** Per-crate ground-item protection overrides; `null` fields inherit from `config.yml`. */
+@Serializable
+data class ItemProtectionOverride(
+    /** Protect dropped items from lava, fire, explosions, cactus, lightning, and mob pickup (`null` inherits `config.yml`). */
+    val invulnerable: Boolean? = null,
+    /** Prevent dropped items from despawning on the ground (`null` inherits `config.yml`). */
+    @SerialName("no-despawn")
+    val noDespawn: Boolean? = null,
+    /** Rescue dropped items that fall into the void onto the lowest safe floor, or convert them to virtual storage when there is no floor (`null` inherits `config.yml`). */
+    @SerialName("void-rescue")
+    val voidRescue: Boolean? = null,
+) {
+    fun resolve(defaults: ItemProtectionConfig): ItemProtectionConfig = ItemProtectionConfig(
+        invulnerable = invulnerable ?: defaults.invulnerable,
+        noDespawn = noDespawn ?: defaults.noDespawn,
+        voidRescue = voidRescue ?: defaults.voidRescue,
+    )
+}
+
 /** Key item and interaction settings for a crate. */
 @Serializable
 data class KeyConfig(
@@ -274,6 +323,8 @@ data class KeyConfig(
     val physicalLocation: PhysicalKeyLocation? = null,
     /** Physical key item definition. */
     val item: CrateItem = CrateItem(material = "tripwire_hook", name = "&eCrate Key", glow = true),
+    /** Per-crate ground-item protection overrides for physical keys (`null` fields inherit `keys.protection` from `config.yml`). */
+    val protection: ItemProtectionOverride = ItemProtectionOverride(),
     /**
      * Additional crate ids whose physical or virtual keys may also open this crate (e.g. a shared `master` key).
      * The crate's own key is checked first, then each id listed here in order.
@@ -723,6 +774,9 @@ data class CrateConfig(
     /** Physical crate item given by `/xcrates give <player> <crate> crate` and shown in virtual crate menus. */
     @SerialName("crate-item")
     val crateItem: CrateItem = CrateItem(material = "chest", name = "&dCrate", glow = true),
+    /** Per-crate ground-item protection overrides for physical crate items (`null` fields inherit `crates.protection` from `config.yml`). */
+    @SerialName("crate-protection")
+    val crateProtection: ItemProtectionOverride = ItemProtectionOverride(),
     /** Key requirement, physical key item, and key click commands. */
     val key: KeyConfig = KeyConfig(),
     /** Optional Vault economy cost and key-or-economy rules. */

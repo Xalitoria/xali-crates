@@ -284,7 +284,7 @@ class KeyService(private val plugin: XaliCrates) {
                 .onFailure { plugin.logger.severe("Could not restore ${player.name}'s $id key(s) ${keys.serials}: ${it.message}") }
             val given = onPlayer(player) {
                 val over = player.inventory.addItem(*keys.map { it.item.clone() }.toTypedArray()).values
-                over.forEach { player.world.dropItemNaturally(player.location, it) }
+                over.forEach { player.world.dropItemNaturally(player.location, it) { dropped -> dropped.thrower = player.uniqueId } }
             }
             if (given == null) keepAsVirtual(player.uniqueId, id, keys.serials, keys.untracked)
         }
@@ -391,7 +391,7 @@ class KeyService(private val plugin: XaliCrates) {
                             []
                         }
                         else -> {
-                            over.forEach { player.world.dropItemNaturally(player.location, it.second) }
+                            over.forEach { player.world.dropItemNaturally(player.location, it.second) { dropped -> dropped.thrower = player.uniqueId } }
                             []
                         }
                     }
@@ -468,7 +468,7 @@ class KeyService(private val plugin: XaliCrates) {
                     icon = overflow.first(),
                 )
             } else {
-                overflow.forEach { player.world.dropItemNaturally(player.location, it) }
+                overflow.forEach { player.world.dropItemNaturally(player.location, it) { dropped -> dropped.thrower = player.uniqueId } }
             }
         }
         return true

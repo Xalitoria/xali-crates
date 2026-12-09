@@ -41,13 +41,18 @@ import org.bukkit.event.block.CrafterCraftEvent
 import org.bukkit.event.enchantment.EnchantItemEvent
 import org.bukkit.event.enchantment.PrepareItemEnchantEvent
 import org.bukkit.event.entity.EntityChangeBlockEvent
+import org.bukkit.event.entity.EntityCombustEvent
 import org.bukkit.event.entity.EntityDamageByEntityEvent
+import org.bukkit.event.entity.EntityDamageEvent
 import org.bukkit.event.entity.EntityExplodeEvent
 import org.bukkit.event.entity.EntityPickupItemEvent
 import org.bukkit.event.entity.EntityPortalEvent
+import org.bukkit.event.entity.EntityRemoveEvent
 import org.bukkit.event.entity.EntityTargetEvent
 import org.bukkit.event.entity.EntityTransformEvent
+import org.bukkit.event.entity.ItemDespawnEvent
 import org.bukkit.event.entity.ItemMergeEvent
+import org.bukkit.event.entity.ItemSpawnEvent
 import org.bukkit.event.entity.PlayerDeathEvent
 import org.bukkit.event.entity.PlayerLeashEntityEvent
 import org.bukkit.event.inventory.BrewEvent
@@ -79,6 +84,7 @@ import org.bukkit.event.player.PlayerSwapHandItemsEvent
 import org.bukkit.event.player.PlayerTakeLecternBookEvent
 import org.bukkit.event.vehicle.VehicleEnterEvent
 import org.bukkit.event.world.ChunkLoadEvent
+import org.bukkit.event.world.EntitiesLoadEvent
 import org.bukkit.event.world.StructureGrowEvent
 import org.bukkit.inventory.BeaconInventory
 import org.bukkit.inventory.CartographyInventory
@@ -386,6 +392,41 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         if (hasCratesGuiOpen(player) || plugin.animations.isInAnimation(player.uniqueId)) {
             plugin.animations.handleDeath(player)
         }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onDeathMonitor(event: PlayerDeathEvent) {
+        plugin.itemProtection.recordDeath(event.player)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onItemSpawn(event: ItemSpawnEvent) {
+        plugin.itemProtection.onItemSpawn(event)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onEntitiesLoad(event: EntitiesLoadEvent) {
+        plugin.itemProtection.onEntitiesLoaded(event.entities)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onEntityRemove(event: EntityRemoveEvent) {
+        plugin.itemProtection.onEntityRemove(event)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onItemDamage(event: EntityDamageEvent) {
+        plugin.itemProtection.onEntityDamage(event)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onItemCombust(event: EntityCombustEvent) {
+        plugin.itemProtection.onEntityCombust(event)
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onItemDespawn(event: ItemDespawnEvent) {
+        plugin.itemProtection.onItemDespawn(event)
     }
 
     private fun isProtectedCrateOrKey(stack: ItemStack?): Boolean =

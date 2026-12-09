@@ -25,6 +25,7 @@ import mc.xalitoria.crates.paper.data.model.Validation
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import mc.xalitoria.crates.paper.service.CrateSave
+import mc.xalitoria.crates.paper.service.ItemProtectionRules
 import mc.xalitoria.crates.paper.service.RewardRoller
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.event.ClickEvent
@@ -330,11 +331,98 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         }
 
         screen.put(45, button(Material.ARROW, "&eBack to Crates")) { p, _, _ -> openCrateList(p) }
+        val keyProt = plugin.itemProtection.effectiveKeyProtection(crate)
+        val crateProt = plugin.itemProtection.effectiveCrateProtection(crate)
+        screen.put(
+            47,
+            button(
+                Material.TOTEM_OF_UNDYING,
+                "&eGround Item Protection",
+                [
+                    "&7Key: &f${ItemProtectionRules.describe(keyProt)}",
+                    "&7Crate item: &f${ItemProtectionRules.describe(crateProt)}",
+                    "&7Click to configure invulnerable, no-despawn & void-rescue",
+                ],
+            ),
+        ) { p, _, _ -> openProtection(p, id) }
         screen.put(49, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
         screen.put(53, button(Material.COMPASS, "&bEdit in Web Editor", ["&7Starts a /xcrates web $id session"])) { p, _, _ ->
             p.closeInventory()
             plugin.startWebEditor(p, initialCrate = id, autoReload = true)
         }
+
+        player.openInventory(screen.inv)
+    }
+
+    /** Per-crate ground-item protection screen (cycles each flag through inherit / ON / OFF). */
+    fun openProtection(player: Player, crateId: String) {
+        val id = crateId.lowercase()
+        val crate = plugin.crates[id] ?: run { openCrateList(player); return }
+        val screen = screen(36, "&8Item Protection: &d$id")
+        val reopen = { p: Player -> openProtection(p, id) }
+        fun change(p: Player, change: (CrateConfig) -> CrateConfig) = edit(p, id, reopen, change)
+        fun cycle(current: Boolean?): Boolean? = when (current) {
+            null -> true
+            true -> false
+            false -> null
+        }
+        fun protButton(material: Material, label: String, override: Boolean?, effective: Boolean, note: String): ItemStack {
+            val raw = when (override) {
+                null -> "&7from config.yml"
+                true -> "&aON"
+                false -> "&cOFF"
+            }
+            val eff = if (effective) "&aON" else "&cOFF"
+            return button(material, "&e$label: $raw", ["&7Effective: $eff", note, "&7Click to cycle inherit / ON / OFF"])
+        }
+
+        val keyEff = plugin.itemProtection.effectiveKeyProtection(crate)
+        val crateEff = plugin.itemProtection.effectiveCrateProtection(crate)
+
+        // Row 1: Physical key protection
+        screen.put(10, button(Material.TRIPWIRE_HOOK, "&dPhysical Key Protection", ["&7Overrides keys.protection in config.yml"]))
+        screen.put(
+            12,
+            protButton(Material.LAVA_BUCKET, "Key Invulnerable", crate.key.protection.invulnerable, keyEff.invulnerable, "&7Blocks lava, fire, cactus, explosions, lightning & mob pickup"),
+        ) { p, _, _ ->
+            change(p) { it.copy(key = it.key.copy(protection = it.key.protection.copy(invulnerable = cycle(it.key.protection.invulnerable)))) }
+        }
+        screen.put(
+            14,
+            protButton(Material.CLOCK, "Key No Despawn", crate.key.protection.noDespawn, keyEff.noDespawn, "&7Prevents dropped keys from despawning"),
+        ) { p, _, _ ->
+            change(p) { it.copy(key = it.key.copy(protection = it.key.protection.copy(noDespawn = cycle(it.key.protection.noDespawn)))) }
+        }
+        screen.put(
+            16,
+            protButton(Material.ENDER_PEARL, "Key Void Rescue", crate.key.protection.voidRescue, keyEff.voidRescue, "&7Teleports out of the void or converts to a virtual key"),
+        ) { p, _, _ ->
+            change(p) { it.copy(key = it.key.copy(protection = it.key.protection.copy(voidRescue = cycle(it.key.protection.voidRescue)))) }
+        }
+
+        // Row 2: Physical crate item protection
+        screen.put(19, button(Material.CHEST, "&dPhysical Crate Item Protection", ["&7Overrides crates.protection in config.yml"]))
+        screen.put(
+            21,
+            protButton(Material.LAVA_BUCKET, "Crate Invulnerable", crate.crateProtection.invulnerable, crateEff.invulnerable, "&7Blocks lava, fire, cactus, explosions, lightning & mob pickup"),
+        ) { p, _, _ ->
+            change(p) { it.copy(crateProtection = it.crateProtection.copy(invulnerable = cycle(it.crateProtection.invulnerable))) }
+        }
+        screen.put(
+            23,
+            protButton(Material.CLOCK, "Crate No Despawn", crate.crateProtection.noDespawn, crateEff.noDespawn, "&7Prevents dropped crate items from despawning"),
+        ) { p, _, _ ->
+            change(p) { it.copy(crateProtection = it.crateProtection.copy(noDespawn = cycle(it.crateProtection.noDespawn))) }
+        }
+        screen.put(
+            25,
+            protButton(Material.ENDER_PEARL, "Crate Void Rescue", crate.crateProtection.voidRescue, crateEff.voidRescue, "&7Teleports out of the void or converts to a virtual crate"),
+        ) { p, _, _ ->
+            change(p) { it.copy(crateProtection = it.crateProtection.copy(voidRescue = cycle(it.crateProtection.voidRescue))) }
+        }
+
+        screen.put(27, button(Material.ARROW, "&eBack to Crate")) { p, _, _ -> openCrateDetail(p, id) }
+        screen.put(31, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
 
         player.openInventory(screen.inv)
     }

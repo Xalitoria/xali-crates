@@ -8,6 +8,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
+import mc.xalitoria.crates.paper.data.model.ItemProtectionConfig
 import mc.xalitoria.crates.paper.data.model.KeySource
 import mc.xalitoria.crates.paper.data.model.PhysicalKeyLocation
 import mc.xalitoria.crates.paper.data.model.SoundConfig
@@ -84,6 +85,8 @@ data class MainConfig(
         val allowLeftClickInteraction: Boolean = false,
         @SerialName("allow-key-sending")
         val allowKeySending: Boolean = true,
+        @YamlComment("Protects dropped physical keys (including inside shulker boxes and bundles). Overridable per crate under key.protection.")
+        val protection: ItemProtectionConfig = ItemProtectionConfig(),
     )
 
     /** Global crate opening, confirmation, full-inventory, knockback, and title timing settings. */
@@ -126,6 +129,8 @@ data class MainConfig(
         val titleStay: String = "4s",
         @SerialName("title-fade-out")
         val titleFadeOut: String = "1s",
+        @YamlComment("Protects dropped physical crate items (including inside shulker boxes and bundles). Overridable per crate under crate-protection.")
+        val protection: ItemProtectionConfig = ItemProtectionConfig(),
     )
 
     /** Block-break lucky chest spawning and despawn settings. */

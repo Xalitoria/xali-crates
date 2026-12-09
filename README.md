@@ -11,6 +11,7 @@
 - [Configuration](#configuration)
 - [In-game editor](#in-game-editor)
 - [Physical keys](#physical-keys)
+- [Ground-item protection](#ground-item-protection)
 - [XaliMenu integration](#xalimenu-integration)
 - [XaliRedeem integration](#xaliredeem-integration)
 - [Holograms](#holograms)
@@ -169,7 +170,8 @@ anew: comments in it are lost, and the file as it was is kept as `.bak`.
 | Screen | What it does |
 |---|---|
 | Crate list | Opens or creates a crate. Crates that did not load show as barriers with their problems. |
-| Crate | Switches, obtain method, key and money rules, cooldown, animation, items from your hand, name, permission, full-inventory policy and free slots, hologram and its lines, a key or crate item for yourself, preview, test open, duplicate, delete (asks first, keeps `.bak`). |
+| Crate | Switches, obtain method, key and money rules, cooldown, animation, items from your hand, name, permission, full-inventory policy and free slots, hologram and its lines, ground-item protection, a key or crate item for yourself, preview, test open, duplicate, delete (asks first, keeps `.bak`). |
+| Ground-item protection | Per-crate `invulnerable`, `no-despawn`, and `void-rescue` overrides for physical keys and crate items (cycles inherit / ON / OFF). |
 | Rewards | Opens a reward, moves it (shift-click), or makes one from the item on your cursor. |
 | Reward | Weight and chance, rarity, amount, name, lore, display item, extra items, console and player commands, linked rewards, fallback, XaliRedeem mode, duplicate, delete, or get the reward yourself. |
 | Placed crates | Teleport to or remove each placed instance. |
@@ -218,6 +220,24 @@ accepted as they are: that mode cannot protect against copies.
 
 Crate items (`give ... crate`) have no serial. `createKeyItem` of the API and the `xalicrates:key/<id>` item source make
 an item that only looks like a key.
+
+## Ground-item protection
+
+Physical keys and physical crate items lying on the ground — thrown, dropped on death, spilled from a broken chest, or
+dropped from a full inventory — can be protected against loss, including when carried inside shulker boxes and bundles.
+Each safeguard can be set globally in `config.yml` (`keys.protection` for physical keys, `crates.protection` for physical
+crate items) and overridden per crate in `crates/<id>.yml` (`key.protection` and `crate-protection`), in the in-game
+editor, or in the web editor.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `keys.protection.invulnerable` / `crates.protection.invulnerable` | `false` | Protects dropped items from lava, fire, explosions, cactus, lightning, and other damage, and prevents mobs from picking them up. `/kill` still removes them. Overridable per crate via `key.protection.invulnerable` / `crate-protection.invulnerable`. |
+| `keys.protection.no-despawn` / `crates.protection.no-despawn` | `false` | Gives dropped items unlimited lifetime and cancels despawning. Overridable per crate via `key.protection.no-despawn` / `crate-protection.no-despawn`. |
+| `keys.protection.void-rescue` / `crates.protection.void-rescue` | `false` | Rescues items dropped or falling below the world's minimum height onto the lowest safe floor in that column (avoiding the Nether roof and lava). When there is no floor at all (such as the End's void), active serialized keys are atomically converted into virtual keys for whoever threw or died with them (falling back to who the key was issued to), and owned physical crate items / untracked keys are credited to the player's virtual balance. Overridable per crate via `key.protection.void-rescue` / `crate-protection.void-rescue`. |
+
+Changes take effect on items already lying in loaded chunks on reload or crate edit, and when chunks load. Third-party
+item-clearing plugins (such as ClearLag) remove entities directly without firing damage or despawn events, so exclude
+protected keys and crates there if used.
 
 ## XaliMenu integration
 
@@ -324,6 +344,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`; reported via `getPlaceholders()` for
 | `crates/paper/test/CrateEditingTest.kt` | In-game changes: made to the file as it is now, refused when the crate would not load, never over a broken file, copy and delete, reward order and ids. |
 | `crates/paper/test/KeyLedgerTest.kt` | Physical key serials: one use under concurrency, copies in one batch, forged, edited and revoked keys, giving back, deposit and claim in one transaction, conversion to virtual keys at most once, lookup. |
 | `crates/paper/test/KeyRulesTest.kt` | Key source modes (`PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, `VIRTUAL_ONLY`), physical key slot restrictions (`INVENTORY`, `EITHER_HAND`, `MAIN_HAND`), batch key planning, actionable missing-key diagnostics, legacy `prioritize-physical` migration, and shift-click confirmation messages. |
+| `crates/paper/test/ItemProtectionTest.kt` | Global and per-crate ground-item protection inheritance (`invulnerable`, `no-despawn`, `void-rescue`), multi-item container flag union, damage filtering, lowest-safe-floor void landing search, Folia-safe death-drop attribution, YAML round-trip, void-rescue messages, and atomic `PhysicalKeyRepository.rescueToVirtual` conversion. |
 | `crates/paper/test/SpecializedCratesMigratorTest.kt` | Full migration of crates, multi-crates, animations, menus, and flatfile data. |
 | `crates/paper/test/HologramTest.kt` | Provider choice (`AUTO` order, PacketEvents over ProtocolLib, fallback), tick period, host-safe names, the plugin's own colors per line, text-display metadata, and the packet hologram's viewers (range, edge margin, offline and forgotten players, text updates, removal). |
 | `crates/paper/test/EditorSecurityTest.kt` | Web editor IP checks, save authorization, privileged-command scan, byte ranges, skin addresses, and session limits. |

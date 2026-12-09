@@ -21,6 +21,7 @@ import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.gui.editor.CrateEditorManager
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import mc.xalitoria.crates.paper.service.CrateSave
+import mc.xalitoria.crates.paper.service.ItemProtectionRules
 import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.command.CommandSender
@@ -265,6 +266,11 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             "false"
         }
         sender send "&7Key required: &f$keyDetail &8| &7Cost: &f$costText &8| &7Cooldown: &f$cooldownText"
+        val keyProt = plugin.itemProtection.effectiveKeyProtection(crate)
+        val crateProt = plugin.itemProtection.effectiveCrateProtection(crate)
+        if (keyProt.anyEnabled || crateProt.anyEnabled) {
+            sender send "&7Protection: &7key=&f${ItemProtectionRules.describe(keyProt)} &8| &7crate=&f${ItemProtectionRules.describe(crateProt)}"
+        }
         sender send "&7Rewards: &f${crate.rewards.size} &8| &7Tiers: &f${crate.tiers.size} &8| &7Placed: &f${plugin.placed.countOf(id)}"
         for (problem in plugin.problems["crates/$id"].orEmpty()) sender send "&e! &7${problem.toString().verbatim()}"
     }

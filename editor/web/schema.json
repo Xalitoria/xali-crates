@@ -765,6 +765,15 @@
           "doc": "Physical crate item given by `/xcrates give <player> <crate> crate` and shown in virtual crate menus."
         },
         {
+          "key": "crate-protection",
+          "type": {
+            "kind": "object",
+            "type": "ItemProtectionOverride"
+          },
+          "required": false,
+          "doc": "Per-crate ground-item protection overrides for physical crate items (`null` fields inherit `crates.protection` from `config.yml`)."
+        },
+        {
           "key": "key",
           "type": {
             "kind": "object",
@@ -1424,6 +1433,38 @@
         }
       ]
     },
+    "ItemProtectionOverride": {
+      "doc": "Per-crate ground-item protection overrides; `null` fields inherit from `config.yml`.",
+      "fields": [
+        {
+          "key": "invulnerable",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Protect dropped items from lava, fire, explosions, cactus, lightning, and mob pickup (`null` inherits `config.yml`)."
+        },
+        {
+          "key": "no-despawn",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Prevent dropped items from despawning on the ground (`null` inherits `config.yml`)."
+        },
+        {
+          "key": "void-rescue",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Rescue dropped items that fall into the void onto the lowest safe floor, or convert them to virtual storage when there is no floor (`null` inherits `config.yml`)."
+        }
+      ]
+    },
     "KeyClickCommands": {
       "doc": "Commands bound to clicks while holding a crate key. Prefix with `player:` to run as the player instead of console.",
       "fields": [
@@ -1522,6 +1563,15 @@
           },
           "required": false,
           "doc": "Physical key item definition."
+        },
+        {
+          "key": "protection",
+          "type": {
+            "kind": "object",
+            "type": "ItemProtectionOverride"
+          },
+          "required": false,
+          "doc": "Per-crate ground-item protection overrides for physical keys (`null` fields inherit `keys.protection` from `config.yml`)."
         },
         {
           "key": "accepted-keys",

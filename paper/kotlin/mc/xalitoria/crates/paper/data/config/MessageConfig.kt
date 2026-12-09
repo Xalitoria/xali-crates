@@ -231,6 +231,9 @@ data class MessageConfig(
         private val rerollDone: String = "$PREFIX&eRerolled! &7({remaining|number} {remaining|plural:reroll,rerolls} left)",
         @SerialName("reroll-none-left")
         val rerollNoneLeft: String = "&cYou have no rerolls left for this opening.",
+        @YamlComment("Placeholders: {amount}, {crate}")
+        @SerialName("void-rescued")
+        private val voidRescued: String = "$PREFIX&aRescued &f{amount|number}x &r{crate}&a {amount|plural:crate,crates} from the void into your virtual crates.",
     ) {
         fun inventoryFull(filler: SafeFiller, slots: Int): String =
             filler.fill(inventoryFull, "slots" to slots)
@@ -274,6 +277,8 @@ data class MessageConfig(
             filler.fillExcept(rerollInsufficientFunds, setOf("cost"), "cost" to cost)
         fun rerollDone(filler: SafeFiller, remaining: Int): String =
             filler.fill(rerollDone, "remaining" to remaining)
+        fun voidRescued(filler: SafeFiller, amount: Int, crate: String): String =
+            filler.fillExcept(voidRescued, setOf("crate"), "amount" to amount, "crate" to crate)
     }
 
     /** Physical and virtual key balance, send, deposit, and validation templates. */
@@ -335,6 +340,9 @@ data class MessageConfig(
         @YamlComment("Placeholders: {player}, {type}, {crate}, {serial}, {detail}")
         @SerialName("alert")
         private val alert: String = "$PREFIX&c{player} used a {type} key for {crate}: #{serial} &7{detail}",
+        @YamlComment("Placeholders: {amount}, {crate}")
+        @SerialName("void-rescued")
+        private val voidRescued: String = "$PREFIX&aRescued &f{amount|number}x &r{crate}&a {amount|plural:key,keys} from the void into your virtual keys.",
     ) {
         fun invalidUsed(filler: SafeFiller, serial: String): String = filler.fill(invalidUsed, "serial" to serial)
         fun invalidUnknown(filler: SafeFiller, serial: String): String = filler.fill(invalidUnknown, "serial" to serial)
@@ -359,6 +367,8 @@ data class MessageConfig(
             filler.fillExcept(noneToDeposit, setOf("crate"), "crate" to crate)
         fun noneToClaimCrate(filler: SafeFiller, crate: String): String =
             filler.fillExcept(noneToClaimCrate, setOf("crate"), "crate" to crate)
+        fun voidRescued(filler: SafeFiller, amount: Int, crate: String): String =
+            filler.fillExcept(voidRescued, setOf("crate"), "amount" to amount, "crate" to crate)
     }
 
     /** Lucky-chest spawn and toggle message templates. */
