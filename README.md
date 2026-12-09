@@ -98,6 +98,7 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `/xalicrates edits [inspect\|apply\|drop <id>]` | `xalicrates.admin.edit` | Lists, inspects, approves or discards the held edits. |
 | `/xalicrates errors` | `xalicrates.admin` | Shows the configuration problems found at the last load. |
 | `/xalicrates menus reset [menu]` | `xalicrates.admin` | Puts the shipped menu, or every one, back, keeping your file as `<name>.conf.bak`. |
+| `/xalicrates animations reset [animation]` | `xalicrates.admin` | Restores a default animation file (`csgo`, `roulette`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `open-chest`, `starburst`), or all of them, keeping any previous file as `<id>.yml.bak`. |
 | `/xalicrates reload` / `debug [on\|off]` / `particles [on\|off]` | `xalicrates.admin` | Reloads the configuration, toggles or sets debug logging, toggles or sets ambient crate particles. |
 | `/xalicrates migrate specializedcrates\|crazycrates\|excellentcrates [path] [--dry-run] [--overwrite] [--skip-data]` | `xalicrates.admin.migrate` | Migrates crate configs, placed crates, and player data from SpecializedCrates, CrazyCrates, or ExcellentCrates. The path and flags can come in any order. |
 
@@ -116,7 +117,7 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `xalicrates.luckychest.toggle` | `true` | Toggle personal lucky chest spawns. |
 | `xalicrates.place.bypass` | `op` | Bypass block-placement restrictions for static crates. |
 | `xalicrates.alerts` | `op` | Told when a copied, forged or revoked key is used. |
-| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `odds`, `simulate`, `placed`, `reset cooldown`, `reset wins`, `lookup`, `errors`, `menus reset`, `reload`, `debug`, `particles`, and sneak-breaking placed crates to remove them. |
+| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `odds`, `simulate`, `placed`, `reset cooldown`, `reset wins`, `lookup`, `errors`, `menus reset`, `animations reset`, `reload`, `debug`, `particles`, and sneak-breaking placed crates to remove them. |
 | `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates), `test`, and `grant`. |
 | `xalicrates.admin.take` | `op` | `take` (physical or virtual keys and crates) and `revoke`. |
 | `xalicrates.admin.edit` | `op` | Changing what is in the world and the files: `create`, `clone`, `delete`, `add reward`, `set`, `unset`, the in-game editor, the web editor, `share` and `edits`. |
@@ -127,7 +128,7 @@ Every command puts its verb first and reads from left to right (`give <player> <
 - `plugins/XaliCrates/config.yml` — global settings, written with its defaults on the first start (`database`, `keys`, `crates`, `lucky-chest`, `virtual`, `menus`, `redeem`, `holograms`, `particles`, `history`, `animations`, `editor`).
 - `plugins/XaliCrates/language/<lang>.yml` — all player messages.
 - `plugins/XaliCrates/crates/<id>.yml` — one typed YAML file per crate or multi-crate.
-- `plugins/XaliCrates/animations/<id>.yml` — custom stage-based inventory animations (9-column grids per stage; optional animation-level and per-stage `inventory-title` updated in place without resetting the player's cursor, with colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, built-in `util` player placeholders `{player_...}`, and `%crate%`, `%player%`, `%stage%`, `%stages%`).
+- `plugins/XaliCrates/animations/<id>.yml` — editable animation definitions supporting both custom stage-based inventory grids (`type: STAGES`, 9-column grids per stage) and all built-in engines (`type: CSGO`, `ROULETTE`, `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`). Missing default animation files are seeded on startup from `config.yml` `animations.*` when `animations.write-defaults: true` (never overwriting existing files) and can be duplicated into custom variants (e.g. `vip-csgo.yml`) or restored via `/xalicrates animations reset [animation]`. Supports optional animation-level and per-stage `inventory-title` updated in place without resetting the player's cursor, with colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, built-in `util` player placeholders `{player_...}`, and `%crate%`, `%player%`, `%stage%`, `%stages%`.
 
 ### Configuration problems
 

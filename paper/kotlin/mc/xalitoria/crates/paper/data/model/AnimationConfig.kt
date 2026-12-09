@@ -10,6 +10,264 @@ enum class StageInventoryChange {
     OPEN,
 }
 
+/**
+ * Execution engine used by an animation file in `plugins/XaliCrates/animations/<id>.yml`.
+ *
+ * `STAGES` runs the custom 9xN stage-grid engine; the remaining values run the matching built-in procedural animation
+ * using the settings in the same file (falling back to `config.yml` `animations.*` when a section is omitted).
+ */
+@Serializable
+enum class AnimationType {
+    STAGES,
+    OPEN_CHEST,
+    ROULETTE,
+    CSGO,
+    SLOT_MACHINE,
+    MATCH,
+    CHOOSE,
+    MENU,
+    ENCLOSE,
+    DISCOVER,
+    DISCOVER_EULA,
+}
+
+/** Settings for the `open-chest` world animation. */
+@Serializable
+data class OpenChestConfig(
+    /** Ticks the crate lid stays open while floating rewards rise above the block. */
+    @SerialName("open-duration-ticks")
+    @Within(1, 1200)
+    val openDurationTicks: Int = 60,
+    /** When true, displays the reward hologram before the chest closes. */
+    @SerialName("early-reward-hologram")
+    val earlyRewardHologram: Boolean = true,
+    /** Delay in ticks before showing the early reward hologram. */
+    @SerialName("reward-hologram-delay-ticks")
+    @Within(0, 1200)
+    val rewardHologramDelayTicks: Int = 0,
+    /** When true, plays opening effects as soon as the chest opens rather than at the end. */
+    @SerialName("early-open-effects")
+    val earlyOpenEffects: Boolean = false,
+)
+
+/** Settings for the `roulette` inventory animation. */
+@Serializable
+data class RouletteConfig(
+    /** Sound played on every roulette step. */
+    @SerialName("tick-sound")
+    val tickSound: SoundConfig = SoundConfig("block.iron_door.close", 0.5f, 1.5f),
+    /** Starting tick interval between reward swaps. */
+    @SerialName("tile-update-ticks")
+    @Within(1, 200)
+    val tileUpdateTicks: Int = 2,
+    /** Number of ticks played at each speed tier before slowing down by 1 tick. */
+    @SerialName("steps-per-speed")
+    @Within(1, 200)
+    val stepsPerSpeed: Int = 3,
+    /** Stopping tick interval: the roulette lands when delay reaches this value. */
+    @SerialName("final-tick-length")
+    @Within(2, 200)
+    val finalTickLength: Int = 11,
+    /** Filler glass/block materials randomly cycled around the center slot. */
+    @SerialName("filler-blocks")
+    val fillerBlocks: List<String> = ["black_stained_glass_pane", "white_stained_glass_pane", "gray_stained_glass_pane"],
+)
+
+/** Settings for the `csgo` horizontal scroll animation. */
+@Serializable
+data class CsgoConfig(
+    /** Sound played on every reel shift. */
+    @SerialName("tick-sound")
+    val tickSound: SoundConfig = SoundConfig("block.chest.locked", 0.5f, 1.5f),
+    /** Material placed in slots 4 and 22 pointing at the winning center slot. */
+    @SerialName("indicator-material")
+    val indicatorMaterial: String = "redstone_torch",
+    /** Starting tick interval between reel shifts. */
+    @SerialName("tile-update-ticks")
+    @Within(1, 200)
+    val tileUpdateTicks: Int = 2,
+    /** Number of shifts played at each speed tier before slowing down by 1 tick. */
+    @SerialName("steps-per-speed")
+    @Within(1, 200)
+    val stepsPerSpeed: Int = 3,
+    /** Stopping tick interval: the reel lands when delay reaches this value. */
+    @SerialName("final-tick-length")
+    @Within(2, 200)
+    val finalTickLength: Int = 11,
+    /** Ticks to keep the inventory open after landing before auto-closing. */
+    @SerialName("close-delay-ticks")
+    @Within(0, 1200)
+    val closeDelayTicks: Int = 40,
+    /** Filler materials cycled across rows 1 and 3. */
+    @SerialName("filler-blocks")
+    val fillerBlocks: List<String> = ["black_stained_glass_pane", "white_stained_glass_pane", "gray_stained_glass_pane"],
+)
+
+/** Settings for the `slot-machine` 3-reel vertical spinner animation. */
+@Serializable
+data class SlotMachineConfig(
+    /** Sound played while the reels spin. */
+    @SerialName("tick-sound")
+    val tickSound: SoundConfig = SoundConfig("block.note_block.hat", 0.5f, 1.5f),
+    /** Sound played when each reel locks in place. */
+    @SerialName("stop-sound")
+    val stopSound: SoundConfig = SoundConfig("entity.experience_orb.pickup", 0.8f, 1.2f),
+    /** Indicator material marking the winning middle row. */
+    @SerialName("indicator-material")
+    val indicatorMaterial: String = "gold_nugget",
+    /** Ticks between vertical reel shifts. */
+    @SerialName("spin-ticks")
+    @Within(1, 200)
+    val spinTicks: Int = 2,
+    /** Number of shifts before the first reel stops. */
+    @SerialName("reel-steps")
+    @Within(1, 200)
+    val reelSteps: Int = 12,
+    /** Additional shifts between consecutive reels locking in. */
+    @SerialName("reel-stagger")
+    @Within(1, 200)
+    val reelStagger: Int = 6,
+    /** Ticks to keep the inventory open after all reels lock in. */
+    @SerialName("close-delay-ticks")
+    @Within(0, 1200)
+    val closeDelayTicks: Int = 40,
+    /** Filler materials drawn around the three reels. */
+    @SerialName("filler-blocks")
+    val fillerBlocks: List<String> = ["black_stained_glass_pane", "gray_stained_glass_pane"],
+)
+
+/** Settings for the `match` interactive scratch-card tile-matching animation. */
+@Serializable
+data class MatchConfig(
+    /** Number of inventory rows (1 to 6). */
+    @Within(1, 6)
+    val rows: Int = 3,
+    /** How many matching tiles a player must uncover to win that reward. */
+    @SerialName("match-count")
+    @Within(2, 9)
+    val matchCount: Int = 3,
+    /** Material used for unrevealed scratch tiles. */
+    @SerialName("cover-material")
+    val coverMaterial: String = "ender_chest",
+    /** Display name for unrevealed scratch tiles (`%number%` is the 1-based slot). */
+    @SerialName("cover-name")
+    val coverName: String = "&dMystery Tile #%number%",
+    /** Lore line for unrevealed scratch tiles (`%needed%` is `match-count`). */
+    @SerialName("cover-lore")
+    val coverLore: String = "&7Click to reveal — match &f%needed% &7to win!",
+    /** Sound played when uncovering a tile. */
+    @SerialName("click-sound")
+    val clickSound: SoundConfig = SoundConfig("block.tripwire.click_on", 0.6f, 1.3f),
+    /** Sound played when a match is completed. */
+    @SerialName("win-sound")
+    val winSound: SoundConfig = SoundConfig("entity.player.levelup", 1.0f, 1.2f),
+    /** Ticks to keep the inventory open after matching before auto-closing. */
+    @SerialName("close-delay-ticks")
+    @Within(0, 1200)
+    val closeDelayTicks: Int = 40,
+    /** Filler materials for non-tile slots. */
+    @SerialName("filler-blocks")
+    val fillerBlocks: List<String> = ["black_stained_glass_pane", "gray_stained_glass_pane"],
+)
+
+/** Settings for the `choose` pick-your-own reward GUI animation. */
+@Serializable
+data class ChooseConfig(
+    /** Sound played when the player picks their reward. */
+    @SerialName("pick-sound")
+    val pickSound: SoundConfig = SoundConfig("entity.player.levelup", 0.8f, 1.3f),
+    /** Lore hint appended to each selectable reward item. */
+    @SerialName("hint-lore")
+    val hintLore: String = "&aClick to choose this reward!",
+    /** Filler material for empty slots around the selectable rewards. */
+    @SerialName("filler-material")
+    val fillerMaterial: String = "gray_stained_glass_pane",
+)
+
+/** Settings for the `menu` instant reward-reveal grid animation. */
+@Serializable
+data class MenuAnimConfig(
+    /** Number of inventory rows (1 to 6). */
+    @Within(1, 6)
+    val rows: Int = 3,
+    /** Minimum number of rewards revealed in the chest. */
+    @SerialName("min-rewards")
+    @Within(1, 54)
+    val minRewards: Int = 1,
+    /** Maximum number of rewards revealed in the chest. */
+    @SerialName("max-rewards")
+    @Within(1, 54)
+    val maxRewards: Int = 5,
+)
+
+/** Settings for the `enclose` closing-border animation. */
+@Serializable
+data class EncloseConfig(
+    /** Sound played as each slot is enclosed. */
+    @SerialName("tick-sound")
+    val tickSound: SoundConfig = SoundConfig("entity.player.levelup", 0.5f, 1.5f),
+    /** Material that fills eliminated slots. */
+    @SerialName("fill-material")
+    val fillMaterial: String = "magenta_stained_glass_pane",
+    /** Number of final reward slots left remaining at the end. */
+    @SerialName("reward-amount")
+    @Within(1, 54)
+    val rewardAmount: Int = 1,
+    /** Ticks between enclosing consecutive slots. */
+    @SerialName("update-ticks")
+    @Within(1, 200)
+    val updateTicks: Int = 2,
+    /** Number of inventory rows (1 to 6). */
+    @Within(1, 6)
+    val rows: Int = 3,
+)
+
+/** Settings for the `discover` and `discover-eula` reveal-grid animations. */
+@Serializable
+data class DiscoverConfig(
+    /** Sound played on step ticks. */
+    @SerialName("tick-sound")
+    val tickSound: SoundConfig = SoundConfig("entity.item.pickup", 0.5f, 1.5f),
+    /** Sound played when selecting a mystery chest. */
+    @SerialName("click-sound")
+    val clickSound: SoundConfig = SoundConfig("block.tripwire.click_on", 0.5f, 1.2f),
+    /** Sound played when uncovering a selected reward. */
+    @SerialName("uncover-sound")
+    val uncoverSound: SoundConfig = SoundConfig("entity.player.levelup", 0.5f, 1.2f),
+    /** Number of inventory rows (1 to 6). */
+    @Within(1, 6)
+    val rows: Int = 3,
+    /** Minimum number of mystery slots the player picks. */
+    @SerialName("min-rewards")
+    @Within(1, 54)
+    val minRewards: Int = 1,
+    /** Maximum number of mystery slots the player picks. */
+    @SerialName("max-rewards")
+    @Within(1, 54)
+    val maxRewards: Int = 4,
+    /** When true, sets each cover item's stack size to its 1-based slot number. */
+    @SerialName("show-slot-count")
+    val showSlotCount: Boolean = true,
+    /** Material for unselected mystery slots. */
+    @SerialName("cover-material")
+    val coverMaterial: String = "chest",
+    /** Display name for unselected mystery slots (`%number%` is the 1-based slot). */
+    @SerialName("cover-name")
+    val coverName: String = "&aReward #%number%",
+    /** Lore line for unselected mystery slots (`%remaining%` is picks left). */
+    @SerialName("cover-lore")
+    val coverLore: String = "&7You have &f%remaining% &7picks left.",
+    /** Material shown on picked slots before reveal. */
+    @SerialName("picked-material")
+    val pickedMaterial: String = "lime_stained_glass",
+    /** Display name while selecting more slots. */
+    @SerialName("picked-name")
+    val pickedName: String = "&aPicked! Uncover all to unlock",
+    /** Display name once all picks are made and ready to click to reveal. */
+    @SerialName("unlock-name")
+    val unlockName: String = "&aClick to reveal your reward!",
+)
+
 /** One item used as a filler or interactive button inside a custom stage-based animation. */
 @Serializable
 data class AnimationItem(
@@ -147,13 +405,39 @@ data class AnimationEndEffects(
 )
 
 /**
- * Root configuration of a custom stage-based crate animation (`plugins/XaliCrates/animations/<id>.yml`).
+ * Root configuration of a crate animation (`plugins/XaliCrates/animations/<id>.yml`).
+ *
+ * Defaults to `type: STAGES` (custom 9xN stage grid); setting `type` to any built-in engine (`CSGO`, `ROULETTE`,
+ * `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`) runs that engine
+ * with the matching settings block in this file.
  */
 @Serializable
 data class AnimationConfig(
+    /** Execution engine: `STAGES` for a custom stage grid, or a built-in engine such as `CSGO`, `ROULETTE`, `DISCOVER`. */
+    val type: AnimationType = AnimationType.STAGES,
     /** Optional default inventory title for this animation (null inherits the crate's `opening.inventory-title`). Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`. */
     @SerialName("inventory-title")
     val inventoryTitle: String? = null,
+    /** Settings used when `type` is `OPEN_CHEST`. */
+    @SerialName("open-chest")
+    val openChest: OpenChestConfig? = null,
+    /** Settings used when `type` is `ROULETTE`. */
+    val roulette: RouletteConfig? = null,
+    /** Settings used when `type` is `CSGO`. */
+    val csgo: CsgoConfig? = null,
+    /** Settings used when `type` is `SLOT_MACHINE`. */
+    @SerialName("slot-machine")
+    val slotMachine: SlotMachineConfig? = null,
+    /** Settings used when `type` is `MATCH`. */
+    val match: MatchConfig? = null,
+    /** Settings used when `type` is `CHOOSE`. */
+    val choose: ChooseConfig? = null,
+    /** Settings used when `type` is `MENU`. */
+    val menu: MenuAnimConfig? = null,
+    /** Settings used when `type` is `ENCLOSE`. */
+    val enclose: EncloseConfig? = null,
+    /** Settings used when `type` is `DISCOVER` or `DISCOVER_EULA`. */
+    val discover: DiscoverConfig? = null,
     /** Inventory size in slots (multiple of 9, from 9 to 54). */
     @SerialName("inventory-size")
     @Within(9, 54)

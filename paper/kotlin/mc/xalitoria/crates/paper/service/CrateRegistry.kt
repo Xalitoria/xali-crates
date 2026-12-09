@@ -3,27 +3,38 @@ package mc.xalitoria.crates.paper.service
 import com.charleskorn.kaml.UnknownPropertyException
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
+import mc.xalitoria.crates.paper.data.config.MainConfig
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.AnimationItem
 import mc.xalitoria.crates.paper.data.model.AnimationSounds
 import mc.xalitoria.crates.paper.data.model.AnimationStage
+import mc.xalitoria.crates.paper.data.model.AnimationType
+import mc.xalitoria.crates.paper.data.model.ChooseConfig
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.CrateActionConfig
 import mc.xalitoria.crates.paper.data.model.CrateActionType
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
+import mc.xalitoria.crates.paper.data.model.CsgoConfig
+import mc.xalitoria.crates.paper.data.model.DiscoverConfig
+import mc.xalitoria.crates.paper.data.model.EncloseConfig
 import mc.xalitoria.crates.paper.data.model.FireworkConfig
 import mc.xalitoria.crates.paper.data.model.GameNames
 import mc.xalitoria.crates.paper.data.model.GiveItemConfig
 import mc.xalitoria.crates.paper.data.model.HologramConfig
 import mc.xalitoria.crates.paper.data.model.KeyConfig
+import mc.xalitoria.crates.paper.data.model.MatchConfig
+import mc.xalitoria.crates.paper.data.model.MenuAnimConfig
 import mc.xalitoria.crates.paper.data.model.MultiCrateConfig
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
+import mc.xalitoria.crates.paper.data.model.OpenChestConfig
 import mc.xalitoria.crates.paper.data.model.OpenEffectsConfig
 import mc.xalitoria.crates.paper.data.model.OpeningConfig
 import mc.xalitoria.crates.paper.data.model.ParticleAnimation
 import mc.xalitoria.crates.paper.data.model.ParticleConfig
 import mc.xalitoria.crates.paper.data.model.RewardConfig
+import mc.xalitoria.crates.paper.data.model.RouletteConfig
+import mc.xalitoria.crates.paper.data.model.SlotMachineConfig
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.data.model.TierConfig
 import mc.xalitoria.crates.paper.data.model.Validation
@@ -74,7 +85,39 @@ object CrateRegistry {
         )
     }
 
-    fun writeDefaultsIfEmpty(dataDir: Path) {
+    /** All shipped default animation ids written into `animations/` when missing. */
+    val DEFAULT_ANIMATION_NAMES: List<String> = [
+        "open-chest",
+        "roulette",
+        "csgo",
+        "slot-machine",
+        "match",
+        "choose",
+        "menu",
+        "enclose",
+        "discover",
+        "discover-eula",
+        "starburst",
+    ]
+
+    private val NULL_ENGINE_SECTION_LINE = Regex("""^(open-chest|roulette|csgo|slot-machine|match|choose|menu|enclose|discover): null$""")
+
+    /** Builds the shipped default animation configs, seeding built-in engines from [base]. */
+    fun defaultAnimations(base: MainConfig.BuiltInAnimationsConfig = MainConfig.BuiltInAnimationsConfig()): Map<String, AnimationConfig> = linkedMapOf(
+        "open-chest" to AnimationConfig(type = AnimationType.OPEN_CHEST, openChest = base.openChest),
+        "roulette" to AnimationConfig(type = AnimationType.ROULETTE, roulette = base.roulette),
+        "csgo" to AnimationConfig(type = AnimationType.CSGO, csgo = base.csgo),
+        "slot-machine" to AnimationConfig(type = AnimationType.SLOT_MACHINE, slotMachine = base.slotMachine),
+        "match" to AnimationConfig(type = AnimationType.MATCH, match = base.match),
+        "choose" to AnimationConfig(type = AnimationType.CHOOSE, choose = base.choose),
+        "menu" to AnimationConfig(type = AnimationType.MENU, menu = base.menu),
+        "enclose" to AnimationConfig(type = AnimationType.ENCLOSE, enclose = base.enclose),
+        "discover" to AnimationConfig(type = AnimationType.DISCOVER, discover = base.discover),
+        "discover-eula" to AnimationConfig(type = AnimationType.DISCOVER_EULA, discover = base.discover),
+        "starburst" to starterAnimation(),
+    )
+
+    fun writeDefaultsIfEmpty(dataDir: Path, animDefaults: MainConfig.BuiltInAnimationsConfig = MainConfig.BuiltInAnimationsConfig()) {
         val cratesDir = dataDir.resolve("crates")
         val animsDir = dataDir.resolve("animations")
         if (!cratesDir.exists()) {
@@ -82,10 +125,88 @@ object CrateRegistry {
             saveCrate(cratesDir, "starter", starterCrate())
             saveCrate(cratesDir, "all-crates", starterMultiCrate())
         }
-        if (!animsDir.exists()) {
+        if (animDefaults.writeDefaults) {
+            writeDefaultAnimations(animsDir, animDefaults, replace = false)
+        } else if (!animsDir.exists()) {
             animsDir.createDirectories()
             saveAnimation(animsDir, "starburst", starterAnimation())
         }
+    }
+
+    /**
+     * Writes editable default animation files into [animsDir].
+     *
+     * When [replace] is `false`, existing files (`.yml` or `.yaml`) are never overwritten.
+     * When [replace] is `true` (`/xalicrates animations reset [id]`), existing files whose content differs are replaced
+     * atomically with the previous copy preserved as `<id>.yml.bak`. Returns the animation ids written.
+     */
+    fun writeDefaultAnimations(
+        animsDir: Path,
+        base: MainConfig.BuiltInAnimationsConfig = MainConfig.BuiltInAnimationsConfig(),
+        only: String? = null,
+        replace: Boolean = false,
+    ): List<String> {
+        animsDir.createDirectories()
+        val catalog = defaultAnimations(base)
+        val targets = if (only != null) {
+            val clean = only.lowercase()
+            val cfg = catalog[clean] ?: return []
+            mapOf(clean to cfg)
+        } else {
+            catalog
+        }
+        val written = mutableListOf<String>()
+        for ([id, anim] in targets) {
+            val existing = crateFile(animsDir, id)
+            if (existing != null && !replace) continue
+            val header = "# Default animation '$id' (edit freely; run '/xalicrates animations reset $id' to restore defaults)."
+            val text = encodeAnimation(anim, headerComment = header)
+            if (existing != null && runCatching { existing.readText() }.getOrNull() == text) continue
+            atomicWrite(existing ?: animsDir.resolve("$id.yml"), text)
+            written.add(id)
+        }
+        return written
+    }
+
+    /**
+     * Encodes [anim] cleanly as YAML: stage-grid animations omit null built-in engine blocks, and built-in engine
+     * animations (`type != STAGES`) emit only `type`, `inventory-title`, and their matching engine settings block so
+     * files in `animations/` stay concise and readable.
+     */
+    fun encodeAnimation(anim: AnimationConfig, headerComment: String? = null): String {
+        val prefix = if (headerComment.isNullOrBlank()) "" else "$headerComment\n"
+        if (anim.type == AnimationType.STAGES) {
+            val raw = yaml.encodeToString(AnimationConfig.serializer(), anim)
+            val cleaned = raw.lineSequence().filterNot { NULL_ENGINE_SECTION_LINE.matches(it) }.joinToString("\n")
+            return "$prefix$cleaned\n"
+        }
+        val sb = StringBuilder(prefix)
+        sb.append("type: ").append(anim.type.name).append('\n')
+        if (anim.inventoryTitle != null) {
+            val escaped = anim.inventoryTitle.replace("\\", "\\\\").replace("\"", "\\\"")
+            sb.append("inventory-title: \"").append(escaped).append("\"\n")
+        } else {
+            sb.append("inventory-title: null\n")
+        }
+        val section: Pair<String, String> = when (anim.type) {
+            AnimationType.STAGES -> "" to ""
+            AnimationType.OPEN_CHEST -> "open-chest" to yaml.encodeToString(OpenChestConfig.serializer(), anim.openChest ?: OpenChestConfig())
+            AnimationType.ROULETTE -> "roulette" to yaml.encodeToString(RouletteConfig.serializer(), anim.roulette ?: RouletteConfig())
+            AnimationType.CSGO -> "csgo" to yaml.encodeToString(CsgoConfig.serializer(), anim.csgo ?: CsgoConfig())
+            AnimationType.SLOT_MACHINE -> "slot-machine" to yaml.encodeToString(SlotMachineConfig.serializer(), anim.slotMachine ?: SlotMachineConfig())
+            AnimationType.MATCH -> "match" to yaml.encodeToString(MatchConfig.serializer(), anim.match ?: MatchConfig())
+            AnimationType.CHOOSE -> "choose" to yaml.encodeToString(ChooseConfig.serializer(), anim.choose ?: ChooseConfig())
+            AnimationType.MENU -> "menu" to yaml.encodeToString(MenuAnimConfig.serializer(), anim.menu ?: MenuAnimConfig())
+            AnimationType.ENCLOSE -> "enclose" to yaml.encodeToString(EncloseConfig.serializer(), anim.enclose ?: EncloseConfig())
+            AnimationType.DISCOVER, AnimationType.DISCOVER_EULA -> "discover" to yaml.encodeToString(DiscoverConfig.serializer(), anim.discover ?: DiscoverConfig())
+        }
+        if (section.first.isNotEmpty()) {
+            sb.append(section.first).append(":\n")
+            for (line in section.second.lineSequence()) {
+                if (line.isNotEmpty()) sb.append("  ").append(line).append('\n')
+            }
+        }
+        return sb.toString()
     }
 
     fun loadAll(dataDir: Path, names: GameNames = GameNames.Unchecked): LoadedCatalog {
@@ -154,8 +275,8 @@ object CrateRegistry {
         val cleanId = id.lowercase()
         require(Validation.ID_PATTERN.matches(cleanId)) { "Invalid animation id '$id'" }
         animsDir.createDirectories()
-        val target = animsDir.resolve("$cleanId.yml")
-        val text = yaml.encodeToString(AnimationConfig.serializer(), anim) + "\n"
+        val target = crateFile(animsDir, cleanId) ?: animsDir.resolve("$cleanId.yml")
+        val text = encodeAnimation(anim)
         atomicWrite(target, text)
     }
 

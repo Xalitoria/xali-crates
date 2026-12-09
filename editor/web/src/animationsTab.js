@@ -4,10 +4,24 @@
 import { el, renderObjectForm } from './form.js'
 import { confirmModal, promptModal } from './modal.js'
 import { renderEnv, renderItemCanvas, renderItemIcon } from './renderer.js'
-import { starterAnimation } from './schema.js'
+import { defaultObject, starterAnimation } from './schema.js'
 import { renderMcTextCanvas } from './shared/textpreview.js'
 
 const ID_RE = /^[a-z0-9_-]{1,64}$/
+
+const BUILTIN_ENGINE_META = {
+  OPEN_CHEST: { key: 'open-chest', typeName: 'OpenChestConfig', title: 'Open Chest Settings', desc: 'World-space chest lid opening with rising floating reward items.' },
+  ROULETTE: { key: 'roulette', typeName: 'RouletteConfig', title: 'Roulette Settings', desc: 'Cycling border panes with a spinning reward in the center slot.' },
+  CSGO: { key: 'csgo', typeName: 'CsgoConfig', title: 'CS:GO Reel Settings', desc: 'Horizontal scrolling reward reel across row 2 with winner indicators.' },
+  SLOT_MACHINE: { key: 'slot-machine', typeName: 'SlotMachineConfig', title: 'Slot Machine Settings', desc: 'Three-reel vertical spinner locking in sequentially.' },
+  MATCH: { key: 'match', typeName: 'MatchConfig', title: 'Match Scratch-Card Settings', desc: 'Interactive tile-matching grid where matching tiles wins.' },
+  CHOOSE: { key: 'choose', typeName: 'ChooseConfig', title: 'Choose Reward Settings', desc: 'Pick-your-own reward GUI displaying eligible rewards directly.' },
+  MENU: { key: 'menu', typeName: 'MenuAnimConfig', title: 'Menu Reveal Settings', desc: 'Instant chest menu revealing rolled rewards at once.' },
+  ENCLOSE: { key: 'enclose', typeName: 'EncloseConfig', title: 'Enclose Settings', desc: 'Progressively closes outer slots inward until final reward(s) remain.' },
+  DISCOVER: { key: 'discover', typeName: 'DiscoverConfig', title: 'Discover Settings', desc: 'Interactive pick-your-chests animation revealing selected rewards.' },
+  DISCOVER_EULA: { key: 'discover', typeName: 'DiscoverConfig', title: 'Discover (EULA) Settings', desc: 'Interactive pick-your-chests animation hiding unselected slots on reveal.' },
+}
+const BUILTIN_SECTION_KEYS = ['open-chest', 'roulette', 'csgo', 'slot-machine', 'match', 'choose', 'menu', 'enclose', 'discover']
 
 const ROLE_COLORS = {
   air: '#555a66',
@@ -206,10 +220,15 @@ export class AnimationsTab {
   render() {
     const info = this.getInfo()
     const readOnly = Boolean(info?.readOnly)
-    const root = el('div', { class: 'workspace three-col' })
+    const ids = Object.keys(this.store.animations).sort()
+    const activeId = this.store.active.kind === 'animation' ? this.store.active.id : ids[0]
+    const anim = activeId ? this.store.animations[activeId] : null
+    const animType = String(anim?.type ?? 'STAGES').toUpperCase()
+    const engineMeta = BUILTIN_ENGINE_META[animType] ?? null
+    const root = el('div', { class: engineMeta ? 'workspace' : 'workspace three-col' })
     const paletteButtons = []
 
-    // Left sidebar: animation list + symbol palette
+    // Left sidebar: animation list (+ symbol palette when editing a STAGES animation)
     const left = el('aside', { class: 'sidebar' })
     const head = el('div', { class: 'side-head' }, el('h2', {}, 'Animations'))
     if (!readOnly) {
@@ -218,66 +237,69 @@ export class AnimationsTab {
     left.append(head)
 
     const body = el('div', { class: 'side-body', 'data-scroll-key': 'anims-sidebar' })
-    const ids = Object.keys(this.store.animations).sort()
     for (const id of ids) {
-      const anim = this.store.animations[id]
+      const a = this.store.animations[id]
       const active = this.store.active.kind === 'animation' && this.store.active.id === id
       const dirty = this.store.isDirty('animation', id)
+      const t = String(a?.type ?? 'STAGES').toUpperCase()
+      const metaText = t === 'STAGES'
+        ? `${a?.['inventory-size'] ?? 27} slots · ${(a?.stages ?? []).length} stages`
+        : `${t.toLowerCase().replaceAll('_', '-')} engine`
       body.append(el('button', {
         class: `doc-row${active ? ' active' : ''}`,
         onClick: () => { this.stopPlayback(); this.stageIndex = 0; this.store.select('animation', id) },
       },
-        el('div', {},
-          el('div', { style: 'font-weight:600' }, id, dirty ? el('span', { class: 'dirty' }, ' •') : ''),
-          el('div', { class: 'meta' }, `${anim?.['inventory-size'] ?? 27} slots · ${(anim?.stages ?? []).length} stages`),
+        el('div', { style: 'min-width:0;flex:1' },
+          el('div', { style: 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, id, dirty ? el('span', { class: 'dirty' }, ' •') : ''),
+          el('div', { class: 'meta' }, metaText),
         ),
+        el('span', { class: `tag${t === 'STAGES' ? ' accent' : ''}` }, t === 'STAGES' ? 'STAGES' : 'ENGINE'),
       ))
     }
-
-    const activeId = this.store.active.kind === 'animation' ? this.store.active.id : ids[0]
-    const anim = activeId ? this.store.animations[activeId] : null
 
     if (anim) {
       if (this.store.active.kind !== 'animation' || this.store.active.id !== activeId) {
         this.store.active = { kind: 'animation', id: activeId }
       }
-      body.append(el('div', { class: 'side-head', style: 'margin:8px -8px 4px;border-top:1px solid var(--line)' }, el('h3', {}, 'Symbol Brush')))
-      const palette = el('div', { class: 'palette' })
-      const syms = anim.symbols ?? {}
-      const builtins = [
-        [syms.air || 'A', 'Empty (Air)'],
-        [syms['random-reward'] || 'R', 'Random Reward'],
-        ...(syms['reward-symbols'] ?? ['R1']).map((s) => [s, 'Persistent Reward']),
-        [syms['random-filler'] || 'RF', 'Random Filler'],
-        [syms['select-reward'] || 'RS', 'Select Mystery'],
-        [syms['open-selected-reward'] || 'OS', 'Open Selected'],
-        [syms['reveal-reward'] || 'RR', 'Reveal Click'],
-        [syms['selected-reveal-reward'] || 'SR', 'Revealed Slot'],
-        [syms['next-stage'] || 'NS', 'Next Stage Button'],
-      ]
-      for (const [sym, label] of builtins) {
-        const btn = this.paletteButton(sym, label, anim)
-        paletteButtons.push({ sym, el: btn })
-        palette.append(btn)
+      if (!engineMeta) {
+        body.append(el('div', { class: 'side-head', style: 'margin:8px -8px 4px;border-top:1px solid var(--line)' }, el('h3', {}, 'Symbol Brush')))
+        const palette = el('div', { class: 'palette' })
+        const syms = anim.symbols ?? {}
+        const builtins = [
+          [syms.air || 'A', 'Empty (Air)'],
+          [syms['random-reward'] || 'R', 'Random Reward'],
+          ...(syms['reward-symbols'] ?? ['R1']).map((s) => [s, 'Persistent Reward']),
+          [syms['random-filler'] || 'RF', 'Random Filler'],
+          [syms['select-reward'] || 'RS', 'Select Mystery'],
+          [syms['open-selected-reward'] || 'OS', 'Open Selected'],
+          [syms['reveal-reward'] || 'RR', 'Reveal Click'],
+          [syms['selected-reveal-reward'] || 'SR', 'Revealed Slot'],
+          [syms['next-stage'] || 'NS', 'Next Stage Button'],
+        ]
+        for (const [sym, label] of builtins) {
+          const btn = this.paletteButton(sym, label, anim)
+          paletteButtons.push({ sym, el: btn })
+          palette.append(btn)
+        }
+        for (const [sym, item] of Object.entries(anim.fillers ?? {})) {
+          const btn = this.paletteButton(sym, item?.material || 'filler', anim)
+          paletteButtons.push({ sym, el: btn })
+          palette.append(btn)
+        }
+        body.append(palette)
       }
-      for (const [sym, item] of Object.entries(anim.fillers ?? {})) {
-        const btn = this.paletteButton(sym, item?.material || 'filler', anim)
-        paletteButtons.push({ sym, el: btn })
-        palette.append(btn)
-      }
-      body.append(palette)
     }
 
     left.append(body)
     root.append(left)
 
-    // Center: interactive 9xN grid + stage timeline
+    // Center: built-in engine form OR interactive 9xN grid + stage timeline
     const center = el('section', { class: 'content', 'data-scroll-key': 'anims-content' })
     if (!anim) {
       this.live = null
       center.append(el('div', { class: 'card' },
-        el('h3', {}, 'No custom animation selected'),
-        el('p', { class: 'muted' }, 'Create a custom stage animation from the sidebar.'),
+        el('h3', {}, 'No animation selected'),
+        el('p', { class: 'muted' }, 'Create an animation from the sidebar or import a YAML file.'),
       ))
       root.append(center)
       root.append(el('aside', { class: 'sidebar right' }))
@@ -285,6 +307,84 @@ export class AnimationsTab {
     }
 
     const mutate = (fn) => this.store.mutateActive(fn)
+    const animCtx = { store: this.store, info, schema: this.schema, activeAnimationId: activeId }
+
+    const deleteBtn = !readOnly
+      ? el('button', {
+          class: 'small danger',
+          onClick: async () => {
+            const ok = await confirmModal({
+              title: `Delete animation '${activeId}'?`,
+              message: `This removes animations/${activeId}.yml (built-in ids fall back to config.yml defaults).`,
+              confirmText: 'Delete Animation',
+              danger: true,
+            })
+            if (!ok) return
+            this.stopPlayback()
+            await this.onDeleteRemote?.('animation', activeId)
+            this.store.deleteAnimation(activeId)
+            this.onToast?.(`Deleted animation '${activeId}'`)
+          },
+        }, 'Delete')
+      : null
+    const duplicateBtn = !readOnly
+      ? el('button', { class: 'small', onClick: () => this.duplicateAnimation(activeId, anim) }, 'Duplicate')
+      : null
+
+    if (engineMeta) {
+      this.live = null
+      center.append(el('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap' },
+        el('div', {},
+          el('div', { style: 'font-size:18px;font-weight:700' }, activeId),
+          el('div', { class: 'muted mono', style: 'font-size:12px' }, `animations/${activeId}.yml · ${engineMeta.desc}`),
+        ),
+        el('div', { style: 'flex:1' }),
+        duplicateBtn,
+        deleteBtn,
+      ))
+
+      center.append(el('div', { class: 'card' },
+        el('div', { class: 'card-head' }, el('h3', {}, 'Animation Engine & Title')),
+        renderObjectForm({
+          schema: this.schema,
+          typeName: 'AnimationConfig',
+          value: anim,
+          readOnly,
+          ctx: animCtx,
+          onlyKeys: ['type', 'inventory-title'],
+          onChange: (next) => mutate((a) => {
+            const nextType = String(next.type ?? 'STAGES').toUpperCase()
+            a.type = nextType
+            a['inventory-title'] = next['inventory-title']
+            if (nextType === 'STAGES' && (!Array.isArray(a.stages) || a.stages.length === 0)) {
+              const seed = starterAnimation()
+              a['inventory-size'] = a['inventory-size'] ?? seed['inventory-size']
+              a.fillers = a.fillers ?? seed.fillers
+              a.stages = seed.stages
+            } else if (BUILTIN_ENGINE_META[nextType]) {
+              const m = BUILTIN_ENGINE_META[nextType]
+              if (!a[m.key]) a[m.key] = defaultObject(this.schema, m.typeName)
+            }
+          }),
+        }),
+      ))
+
+      center.append(el('div', { class: 'card' },
+        el('div', { class: 'card-head' }, el('h3', {}, engineMeta.title)),
+        renderObjectForm({
+          schema: this.schema,
+          typeName: engineMeta.typeName,
+          value: anim[engineMeta.key] ?? defaultObject(this.schema, engineMeta.typeName),
+          readOnly,
+          ctx: animCtx,
+          onChange: (nextCfg) => mutate((a) => { a[engineMeta.key] = nextCfg }),
+        }),
+      ))
+
+      root.append(center)
+      return root
+    }
+
     const stages = anim.stages ?? []
     if (this.stageIndex >= stages.length) this.stageIndex = Math.max(0, stages.length - 1)
     const rows = Math.max(1, Math.min(6, Math.floor((anim['inventory-size'] ?? 27) / 9)))
@@ -303,25 +403,9 @@ export class AnimationsTab {
       ),
       el('div', { style: 'flex:1' }),
       playBtn,
+      duplicateBtn,
+      deleteBtn,
     )
-    if (!readOnly) {
-      header.append(el('button', {
-        class: 'small danger',
-        onClick: async () => {
-          const ok = await confirmModal({
-            title: `Delete animation '${activeId}'?`,
-            message: `This removes animations/${activeId}.yml.`,
-            confirmText: 'Delete Animation',
-            danger: true,
-          })
-          if (!ok) return
-          this.stopPlayback()
-          await this.onDeleteRemote?.('animation', activeId)
-          this.store.deleteAnimation(activeId)
-          this.onToast?.(`Deleted animation '${activeId}'`)
-        },
-      }, 'Delete'))
-    }
     center.append(header)
 
     // Stage strip
@@ -534,17 +618,19 @@ export class AnimationsTab {
     const right = el('aside', { class: 'sidebar right' })
     right.append(el('div', { class: 'side-head' }, el('h2', {}, 'Animation Settings')))
     const rBody = el('div', { class: 'side-body', style: 'padding:12px', 'data-scroll-key': 'anims-right' })
-    const animCtx = { store: this.store, info, schema: this.schema, activeAnimationId: activeId }
     rBody.append(renderObjectForm({
       schema: this.schema,
       typeName: 'AnimationConfig',
       value: anim,
       readOnly,
       ctx: animCtx,
-      excludeKeys: ['stages'],
+      excludeKeys: ['stages', ...BUILTIN_SECTION_KEYS],
       onChange: (next) => mutate((a) => {
         const keepStages = a.stages
         Object.assign(a, next, { stages: keepStages })
+        const nextType = String(a.type ?? 'STAGES').toUpperCase()
+        const m = BUILTIN_ENGINE_META[nextType]
+        if (m && !a[m.key]) a[m.key] = defaultObject(this.schema, m.typeName)
       }),
     }))
     right.append(rBody)
@@ -843,5 +929,28 @@ export class AnimationsTab {
     this.store.setAnimation(id, starterAnimation())
     this.store.select('animation', id)
     this.onToast?.(`Created animation '${id}'`)
+  }
+
+  async duplicateAnimation(id, anim) {
+    const raw = await promptModal({
+      title: `Duplicate '${id}'`,
+      message: 'Choose a lowercase ID for the duplicated animation (great for custom per-crate variants like vip-csgo).',
+      initialValue: `${id}_copy`,
+      placeholder: `${id}_copy`,
+      confirmText: 'Duplicate',
+      validate: (v) => {
+        const nextId = v.toLowerCase()
+        if (!ID_RE.test(nextId)) return 'Invalid animation ID. Use lowercase letters, digits, - or _.'
+        if (this.store.animations[nextId]) return `Animation '${nextId}' already exists.`
+        return null
+      },
+    })
+    if (!raw) return
+    const nextId = raw.toLowerCase()
+    this.stopPlayback()
+    this.stageIndex = 0
+    this.store.setAnimation(nextId, structuredClone(anim))
+    this.store.select('animation', nextId)
+    this.onToast?.(`Duplicated animation as '${nextId}'`)
   }
 }

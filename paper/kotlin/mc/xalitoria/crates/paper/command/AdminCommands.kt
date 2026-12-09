@@ -17,6 +17,7 @@ import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.external.ShippedMenus
+import mc.xalitoria.crates.paper.service.CrateRegistry
 import org.bukkit.command.CommandSender
 
 /** The plugin itself: configuration problems, reload, debug logging and the ambient particles. */
@@ -31,6 +32,15 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                     Commands.argument("menu", StringArgumentType.word())
                         .suggests { _, b -> b.suggestMatching(ShippedMenus.NAMES) }
                         .executes { run(it) { sender -> resetMenus(sender, str(it, "menu")) } },
+                ),
+        ),
+        Commands.literal("animations").permission(Permissions.ADMIN).then(
+            Commands.literal("reset")
+                .executes { run(it) { sender -> resetAnimations(sender, null) } }
+                .then(
+                    Commands.argument("animation", StringArgumentType.word())
+                        .suggests { _, b -> b.suggestMatching(CrateRegistry.DEFAULT_ANIMATION_NAMES) }
+                        .executes { run(it) { sender -> resetAnimations(sender, str(it, "animation")) } },
                 ),
         ),
         Commands.literal("debug").permission(Permissions.ADMIN)
@@ -94,6 +104,23 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                 else sender pass msg.commands.menusReset(plugin.filler, written.joinToString())
             }
         }
+    }
+
+    /** Restores default animation file [name] (or all shipped defaults) in `animations/`, keeping any prior file as `.yml.bak`. */
+    private fun resetAnimations(sender: CommandSender, name: String?) {
+        val anim = name?.lowercase()
+        if (anim != null && anim !in CrateRegistry.DEFAULT_ANIMATION_NAMES) {
+            sender fail msg.commands.animationsUnknown(plugin.filler, name, CrateRegistry.DEFAULT_ANIMATION_NAMES.joinToString())
+            return
+        }
+        val written = CrateRegistry.writeDefaultAnimations(
+            animsDir = plugin.dataPath.resolve("animations"),
+            only = anim,
+            replace = true,
+        )
+        plugin.reload()
+        if (written.isEmpty()) sender info msg.commands.animationsCurrent
+        else sender pass msg.commands.animationsReset(plugin.filler, written.joinToString())
     }
 
     // ---- Argument helpers

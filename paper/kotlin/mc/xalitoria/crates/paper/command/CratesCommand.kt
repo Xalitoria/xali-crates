@@ -16,7 +16,7 @@ import mc.xalitoria.crates.paper.data.constants.Permissions
  * /xalicrates list | info <crate> | enable <crate> | disable <crate> | open <crate> [player|all] [force] [-s|-silent] | set <crate> [<world> <x> <y> <z>] | unset [all <crate>]
  * /xalicrates create <id> | clone <crate> <id> | delete <crate> [confirm] | add reward <crate> [weight]
  * /xalicrates odds <crate> | simulate <crate> [rolls] | test <crate> <reward> [player] [dry] [-s|-silent] | grant <player> <crate> <reward> | placed [crate] [page] | reset cooldown <player> [crate] | lookup [key <serial> | player <player>] | revoke <serial>
- * /xalicrates editor | web | share | edits | errors | menus reset [menu] | reload | debug [on|off] | particles [on|off] | migrate
+ * /xalicrates editor | web | share | edits | errors | menus reset [menu] | animations reset [animation] | reload | debug [on|off] | particles [on|off] | migrate
  * ```
  *
  * Aliases: `/xalicrates` is `crates`, `xcrates`, `crate`, `xcrate`; `/xkeys` is `keys`, `cratekeys`, `xcratekeys`, `cratekey`,

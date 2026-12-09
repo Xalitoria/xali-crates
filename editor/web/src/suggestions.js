@@ -243,14 +243,21 @@ function liveOr(key, fallback) {
 }
 
 function animationOptions(ctx) {
-  const builtins = ctx?.info?.builtinAnimations ?? ctx?.schema?.builtinAnimations ?? DEFAULT_BUILTIN_ANIMATIONS
+  const builtins = new Set(ctx?.info?.builtinAnimations ?? ctx?.schema?.builtinAnimations ?? DEFAULT_BUILTIN_ANIMATIONS)
   const customIds = Object.keys(ctx?.store?.animations ?? {}).sort()
   const out = []
+  const seen = new Set()
   for (const id of customIds) {
-    const stages = ctx?.store?.animations?.[id]?.stages?.length ?? 0
-    out.push({ value: id, meta: stages ? `${stages} stages` : '', badge: 'custom' })
+    seen.add(id)
+    const anim = ctx?.store?.animations?.[id]
+    const type = String(anim?.type ?? 'STAGES').toUpperCase()
+    const isBuiltin = builtins.has(id)
+    const stages = anim?.stages?.length ?? 0
+    const meta = type === 'STAGES' ? (stages ? `${stages} stages` : '') : type.toLowerCase().replaceAll('_', '-')
+    out.push({ value: id, meta, badge: isBuiltin ? 'built-in' : 'custom' })
   }
   for (const id of [...builtins].sort()) {
+    if (seen.has(id)) continue
     out.push({ value: id, badge: 'built-in' })
   }
   return out
@@ -358,7 +365,7 @@ export function resolveSuggestions({ typeName, fieldKey, kind = 'field', ctx = n
           .map(([sym, item]) => ({ value: sym, label: item?.material ?? '', badge: 'filler' }))
       }
     }
-    if (fieldKey === 'material') {
+    if (fieldKey === 'material' || fieldKey === 'indicator-material' || fieldKey === 'cover-material' || fieldKey === 'picked-material' || fieldKey === 'fill-material' || fieldKey === 'filler-material') {
       const includeCustomPrefixes = typeName === 'CrateItem'
       return () => materialOptions({ includeCustomPrefixes })
     }
@@ -397,6 +404,7 @@ export function resolveSuggestions({ typeName, fieldKey, kind = 'field', ctx = n
 
   if (kind === 'list') {
     if (typeName === 'LuckyChestConfig' && fieldKey === 'blocks') return () => liveOr('blocks', COMMON_BLOCKS)
+    if (fieldKey === 'filler-blocks') return () => materialOptions({ includeCustomPrefixes: false })
     if (typeName === 'LuckyChestConfig' && fieldKey === 'worlds') return () => liveOr('worlds', DEFAULT_WORLDS)
     if (typeName === 'RewardConfig' && (fieldKey === 'linked-rewards' || fieldKey === 'shulker-contents')) {
       return () => crateRewardOptions(ctx)

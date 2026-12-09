@@ -64,3 +64,13 @@ test('validateAnimation checks 9-column grids and repeat loops', () => {
   assert.ok(problems.some((p) => p.path === 'stages[0].grid[0]' && p.severity === 'ERROR'))
   assert.ok(problems.some((p) => p.path === 'stages[1].repeat-stage' && p.severity === 'ERROR'))
 })
+
+test('validateAnimation accepts built-in engine types without stages and validates engine bounds', () => {
+  assert.deepEqual(
+    validateAnimation('csgo', { type: 'CSGO', 'inventory-title': null, csgo: { 'tile-update-ticks': 2, 'final-tick-length': 11 } }),
+    [],
+  )
+  const bad = validateAnimation('bad-csgo', { type: 'CSGO', csgo: { 'tile-update-ticks': 0, 'final-tick-length': 1 } })
+  assert.ok(bad.some((p) => p.path === 'csgo.tile-update-ticks' && p.severity === 'ERROR'))
+  assert.ok(bad.some((p) => p.path === 'csgo.final-tick-length' && p.severity === 'ERROR'))
+})

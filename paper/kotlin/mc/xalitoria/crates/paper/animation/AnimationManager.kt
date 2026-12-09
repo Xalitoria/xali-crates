@@ -9,8 +9,18 @@ import mc.xalitoria.crates.paper.data.db.repository.BlockPos
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.AnimationItem
+import mc.xalitoria.crates.paper.data.model.AnimationType
+import mc.xalitoria.crates.paper.data.model.ChooseConfig
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
+import mc.xalitoria.crates.paper.data.model.CsgoConfig
+import mc.xalitoria.crates.paper.data.model.DiscoverConfig
+import mc.xalitoria.crates.paper.data.model.EncloseConfig
+import mc.xalitoria.crates.paper.data.model.MatchConfig
+import mc.xalitoria.crates.paper.data.model.MenuAnimConfig
+import mc.xalitoria.crates.paper.data.model.OpenChestConfig
+import mc.xalitoria.crates.paper.data.model.RouletteConfig
+import mc.xalitoria.crates.paper.data.model.SlotMachineConfig
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.data.model.StageInventoryChange
 import mc.xalitoria.crates.paper.external.CratesExpansion
@@ -99,19 +109,35 @@ class AnimationManager(private val plugin: XaliCrates) {
     ) {
         val animId = crate.opening.animation.lowercase()
         val custom = plugin.animationConfigs[animId]
-        val session: ActiveSession = when {
-            custom != null -> CustomStageSession(plugin, player, crateId, crate, openLoc, custom, rollContext, onComplete)
-            animId == "open-chest" -> OpenChestSession(plugin, player, crateId, crate, placed, openLoc, floatingItems, openLids, rollItemMarkerKey, rollContext, onComplete)
-            animId == "roulette" -> RouletteSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
-            animId == "csgo" -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
-            animId == "slot-machine" -> SlotMachineSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
-            animId == "match" -> MatchSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
-            animId == "choose" -> ChooseSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
-            animId == "menu" -> MenuSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
-            animId == "enclose" -> EncloseSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
-            animId == "discover" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = false, rollContext, onComplete)
-            animId == "discover-eula" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = true, rollContext, onComplete)
-            else -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete)
+        val defaults = plugin.config.data.animations
+        val session: ActiveSession = if (custom != null) {
+            when (custom.type) {
+                AnimationType.STAGES -> CustomStageSession(plugin, player, crateId, crate, openLoc, custom, rollContext, onComplete)
+                AnimationType.OPEN_CHEST -> OpenChestSession(plugin, player, crateId, crate, placed, openLoc, floatingItems, openLids, rollItemMarkerKey, rollContext, custom.openChest ?: defaults.openChest, onComplete)
+                AnimationType.ROULETTE -> RouletteSession(plugin, player, crateId, crate, openLoc, rollContext, custom.roulette ?: defaults.roulette, custom.inventoryTitle, onComplete)
+                AnimationType.CSGO -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, custom.csgo ?: defaults.csgo, custom.inventoryTitle, onComplete)
+                AnimationType.SLOT_MACHINE -> SlotMachineSession(plugin, player, crateId, crate, openLoc, rollContext, custom.slotMachine ?: defaults.slotMachine, custom.inventoryTitle, onComplete)
+                AnimationType.MATCH -> MatchSession(plugin, player, crateId, crate, openLoc, rollContext, custom.match ?: defaults.match, custom.inventoryTitle, onComplete)
+                AnimationType.CHOOSE -> ChooseSession(plugin, player, crateId, crate, openLoc, rollContext, custom.choose ?: defaults.choose, custom.inventoryTitle, onComplete)
+                AnimationType.MENU -> MenuSession(plugin, player, crateId, crate, openLoc, rollContext, custom.menu ?: defaults.menu, custom.inventoryTitle, onComplete)
+                AnimationType.ENCLOSE -> EncloseSession(plugin, player, crateId, crate, openLoc, rollContext, custom.enclose ?: defaults.enclose, custom.inventoryTitle, onComplete)
+                AnimationType.DISCOVER -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = false, rollContext, custom.discover ?: defaults.discover, custom.inventoryTitle, onComplete)
+                AnimationType.DISCOVER_EULA -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = true, rollContext, custom.discover ?: defaults.discover, custom.inventoryTitle, onComplete)
+            }
+        } else {
+            when (animId) {
+                "open-chest" -> OpenChestSession(plugin, player, crateId, crate, placed, openLoc, floatingItems, openLids, rollItemMarkerKey, rollContext, defaults.openChest, onComplete)
+                "roulette" -> RouletteSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.roulette, null, onComplete)
+                "csgo" -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.csgo, null, onComplete)
+                "slot-machine" -> SlotMachineSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.slotMachine, null, onComplete)
+                "match" -> MatchSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.match, null, onComplete)
+                "choose" -> ChooseSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.choose, null, onComplete)
+                "menu" -> MenuSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.menu, null, onComplete)
+                "enclose" -> EncloseSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.enclose, null, onComplete)
+                "discover" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = false, rollContext, defaults.discover, null, onComplete)
+                "discover-eula" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = true, rollContext, defaults.discover, null, onComplete)
+                else -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.csgo, null, onComplete)
+            }
         }
         sessions[player.uniqueId] = session
         session.onCleanup = { sessions.remove(player.uniqueId, session) }
@@ -228,6 +254,7 @@ class AnimationManager(private val plugin: XaliCrates) {
         protected val openLoc: Location,
         protected val rollContext: RollContext,
         private val onComplete: (List<NamedReward>, Boolean) -> Unit,
+        private val defaultTitleOverride: String? = null,
     ) {
         var onCleanup: () -> Unit = {}
         private val finishedFlag = AtomicBoolean(false)
@@ -313,7 +340,7 @@ class AnimationManager(private val plugin: XaliCrates) {
 
         protected fun createInventory(size: Int, customTitle: String? = null, customComponentTitle: Component? = null): Inventory {
             val holder = CrateAnimationHolder(player.uniqueId)
-            val title = customComponentTitle ?: resolveTitle(customTitle ?: crate.opening.inventoryTitle)
+            val title = customComponentTitle ?: resolveTitle(customTitle ?: defaultTitleOverride ?: crate.opening.inventoryTitle)
             creationTitle = title
             shownTitle = title
             val inv = Bukkit.createInventory(holder, size.coerceIn(9, 54), title)
@@ -393,6 +420,7 @@ class AnimationManager(private val plugin: XaliCrates) {
         private val openLids: ConcurrentHashMap<BlockPos, AtomicInteger>,
         private val rollItemMarkerKey: NamespacedKey,
         rollContext: RollContext,
+        private val cfg: OpenChestConfig,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
     ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         private var itemId: UUID? = null
@@ -401,7 +429,6 @@ class AnimationManager(private val plugin: XaliCrates) {
         override fun start() {
             val picked = RewardRoller.roll(crate, context = rollContext) ?: run { finishImmediately(false); return }
             won.add(picked)
-            val cfg = plugin.config.data.animations.openChest
             val duration = cfg.openDurationTicks.coerceAtLeast(10).toLong()
             val earlyHoloText = if (cfg.earlyRewardHologram && placed != null && crate.hologram.rewardLine.isNotBlank()) {
                 plugin.effects.fillPlaceholders(player, crateId, crate, won, crate.hologram.rewardLine)
@@ -497,9 +524,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         rollContext: RollContext,
+        private val cfg: RouletteConfig,
+        titleOverride: String?,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
-        private val cfg = plugin.config.data.animations.roulette
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
         private var currentDelay = cfg.tileUpdateTicks.coerceAtLeast(1)
         private var stepsAtSpeed = 0
         private var currentShown: NamedReward? = null
@@ -548,9 +576,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         rollContext: RollContext,
+        private val cfg: CsgoConfig,
+        titleOverride: String?,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
-        private val cfg = plugin.config.data.animations.csgo
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
         private val reel = ArrayDeque<NamedReward>()
         private var currentDelay = cfg.tileUpdateTicks.coerceAtLeast(1)
         private var stepsAtSpeed = 0
@@ -609,10 +638,11 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         rollContext: RollContext,
+        private val cfg: MenuAnimConfig,
+        titleOverride: String?,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
         override fun start() {
-            val cfg = plugin.config.data.animations.menu
             val rows = cfg.rows.coerceIn(1, 6)
             val inv = createInventory(rows * 9)
             val min = cfg.minRewards.coerceAtLeast(1)
@@ -639,9 +669,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         rollContext: RollContext,
+        private val cfg: EncloseConfig,
+        titleOverride: String?,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
-        private val cfg = plugin.config.data.animations.enclose
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
         private val openSlots = mutableListOf<Int>()
         private val slotRewards = HashMap<Int, NamedReward>()
 
@@ -694,9 +725,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         openLoc: Location,
         private val eulaFriendly: Boolean,
         rollContext: RollContext,
+        private val cfg: DiscoverConfig,
+        titleOverride: String?,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
-        private val cfg = plugin.config.data.animations.discover
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
         private val rows = cfg.rows.coerceIn(1, 6)
         private val targetPicks = run {
             val maxSlots = rows * 9
@@ -1125,9 +1157,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         rollContext: RollContext,
+        private val cfg: SlotMachineConfig,
+        titleOverride: String?,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
-        private val cfg = plugin.config.data.animations.slotMachine
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
         private val reelColumns = listOf(intArrayOf(2, 11, 20), intArrayOf(4, 13, 22), intArrayOf(6, 15, 24))
         private val indicators = setOf(10, 12, 14, 16)
         private val reelSlotSet = reelColumns.flatMap { it.toList() }.toSet()
@@ -1232,9 +1265,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         rollContext: RollContext,
+        private val cfg: MatchConfig,
+        titleOverride: String?,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
-        private val cfg = plugin.config.data.animations.match
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
         private val rows = cfg.rows.coerceIn(2, 6)
         private val matchCount = cfg.matchCount.coerceIn(2, 5)
         private val tileRewards = HashMap<Int, NamedReward>()
@@ -1324,9 +1358,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         crate: CrateConfig,
         openLoc: Location,
         rollContext: RollContext,
+        private val cfg: ChooseConfig,
+        titleOverride: String?,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
-        private val cfg = plugin.config.data.animations.choose
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
         private val picksNeeded = crate.opening.rewardCount.coerceIn(1, 54)
         private val slotMap = HashMap<Int, NamedReward>()
         private var page = 0

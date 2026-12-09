@@ -3,10 +3,13 @@ package mc.xalitoria.crates.paper
 import mc.xalitoria.crates.paper.data.config.MainConfig
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.AnimationStage
+import mc.xalitoria.crates.paper.data.model.AnimationType
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateDisplayConfig
 import mc.xalitoria.crates.paper.data.model.CrateDisplayKind
+import mc.xalitoria.crates.paper.data.model.CsgoConfig
+import mc.xalitoria.crates.paper.data.model.DiscoverConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FallbackRewardConfig
 import mc.xalitoria.crates.paper.data.model.GameNames
@@ -145,5 +148,64 @@ class ValidationAndRegistryTest {
 
         assertEquals(listOf("crates.confirm-timeout"), config.warnings().map { it.path })
         assertEquals(emptyList<ConfigProblem>(), MainConfig().warnings())
+    }
+
+    @Test
+    fun defaultAnimationsSeedConciseYamlPreserveTweaksAndSupportReset(@TempDir tempDir: Path) {
+        val customBase = MainConfig.BuiltInAnimationsConfig(
+            csgo = CsgoConfig(indicatorMaterial = "diamond", closeDelayTicks = 60),
+        )
+        CrateRegistry.writeDefaultsIfEmpty(tempDir, customBase)
+
+        val catalog = CrateRegistry.loadAll(tempDir)
+        assertTrue(catalog.problems.isEmpty(), "Expected clean default catalog, got ${catalog.problems}")
+        for (id in CrateRegistry.DEFAULT_ANIMATION_NAMES) {
+            assertTrue(id in catalog.animations, "Missing seeded animation '$id'")
+        }
+        assertEquals(AnimationType.CSGO, catalog.animations["csgo"]?.type)
+        assertEquals("diamond", catalog.animations["csgo"]?.csgo?.indicatorMaterial)
+        assertEquals(60, catalog.animations["csgo"]?.csgo?.closeDelayTicks)
+        assertEquals(AnimationType.STAGES, catalog.animations["starburst"]?.type)
+
+        // Concise YAML: built-in engine files do not emit stages/symbols clutter, and STAGES files omit null engine blocks.
+        val csgoYaml = Files.readString(tempDir.resolve("animations/csgo.yml"))
+        assertTrue("type: CSGO" in csgoYaml)
+        assertTrue("indicator-material: \"diamond\"" in csgoYaml)
+        assertTrue("stages:" !in csgoYaml)
+        val starburstYaml = Files.readString(tempDir.resolve("animations/starburst.yml"))
+        assertTrue("csgo: null" !in starburstYaml)
+
+        // Re-running without replace never overwrites admin edits.
+        val edited = catalog.animations.getValue("csgo").copy(
+            inventoryTitle = "&bVIP Spin",
+            csgo = CsgoConfig(indicatorMaterial = "nether_star"),
+        )
+        CrateRegistry.saveAnimation(tempDir.resolve("animations"), "csgo", edited)
+        val skipped = CrateRegistry.writeDefaultAnimations(tempDir.resolve("animations"), replace = false)
+        assertEquals(emptyList<String>(), skipped)
+        assertEquals("nether_star", CrateRegistry.loadAll(tempDir).animations["csgo"]?.csgo?.indicatorMaterial)
+        assertEquals("&bVIP Spin", CrateRegistry.loadAll(tempDir).animations["csgo"]?.inventoryTitle)
+
+        // Explicit reset restores stock defaults and keeps a .yml.bak backup.
+        val reset = CrateRegistry.writeDefaultAnimations(tempDir.resolve("animations"), only = "csgo", replace = true)
+        assertEquals(["csgo"], reset)
+        assertTrue(Files.exists(tempDir.resolve("animations/csgo.yml.bak")))
+        assertEquals("redstone_torch", CrateRegistry.loadAll(tempDir).animations["csgo"]?.csgo?.indicatorMaterial)
+    }
+
+    @Test
+    fun builtInAnimationValidationChecksEngineBounds() {
+        val valid = AnimationConfig(type = AnimationType.CSGO, csgo = CsgoConfig())
+        assertEquals(emptyList<ConfigProblem>(), Validation.validateAnimation("vip-csgo", valid))
+
+        val invalidCsgo = AnimationConfig(type = AnimationType.CSGO, csgo = CsgoConfig(tileUpdateTicks = 0, finalTickLength = 1))
+        val csgoProblems = Validation.validateAnimation("bad-csgo", invalidCsgo).map { it.path }
+        assertTrue("csgo.tile-update-ticks" in csgoProblems)
+        assertTrue("csgo.final-tick-length" in csgoProblems)
+
+        val invalidDiscover = AnimationConfig(type = AnimationType.DISCOVER, discover = DiscoverConfig(rows = 9, minRewards = 5, maxRewards = 2))
+        val discProblems = Validation.validateAnimation("bad-disc", invalidDiscover).map { it.path }
+        assertTrue("discover.rows" in discProblems)
+        assertTrue("discover.max-rewards" in discProblems)
     }
 }

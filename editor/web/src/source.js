@@ -174,7 +174,22 @@ export class LocalSource {
   constructor() {
     this.mode = 'local'
     this.crates = { starter: starterCrate() }
-    this.animations = { starburst: starterAnimation() }
+    this.animations = {
+      csgo: {
+        type: 'CSGO',
+        'inventory-title': null,
+        csgo: {
+          'tick-sound': { sound: 'block.chest.locked', volume: 0.5, pitch: 1.5 },
+          'indicator-material': 'redstone_torch',
+          'tile-update-ticks': 2,
+          'steps-per-speed': 3,
+          'final-tick-length': 11,
+          'close-delay-ticks': 40,
+          'filler-blocks': ['black_stained_glass_pane', 'white_stained_glass_pane', 'gray_stained_glass_pane'],
+        },
+      },
+      starburst: starterAnimation(),
+    }
   }
 
   async info() {

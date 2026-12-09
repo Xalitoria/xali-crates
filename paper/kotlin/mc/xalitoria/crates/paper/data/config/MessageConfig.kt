@@ -73,6 +73,7 @@ data class MessageConfig(
             &d/{label} &rlookup [key <serial> | player <name>] &7- follow a physical key, or the one you hold
             &d/{label} &rerrors|reload|debug|particles &7- config problems, reload, debug log, ambient particles
             &d/{label} &rmenus reset [menu] &7- put the shipped menus back, keeping yours as .conf.bak
+            &d/{label} &ranimations reset [animation] &7- restore default animation files, keeping yours as .yml.bak
         """.trimIndent(),
         @YamlComment("Placeholders: {label}")
         @SerialName("give-help")
@@ -113,6 +114,14 @@ data class MessageConfig(
         @YamlComment("Placeholders: {menu}, {available}")
         @SerialName("menus-unknown")
         private val menusUnknown: String = "There is no menu {menu}. The menus: {available}.",
+        @YamlComment("Placeholders: {animations}")
+        @SerialName("animations-reset")
+        private val animationsReset: String = "Restored default animation files: {animations}. Any previous file is kept beside it as .yml.bak.",
+        @SerialName("animations-current")
+        val animationsCurrent: String = "Nothing to reset: those animation files already match the defaults.",
+        @YamlComment("Placeholders: {animation}, {available}")
+        @SerialName("animations-unknown")
+        private val animationsUnknown: String = "There is no default animation {animation}. Defaults: {available}.",
         @YamlComment("Placeholders: {reason}")
         @SerialName("reload-failed")
         private val reloadFailed: String = "Configuration could not be reloaded: {reason}",
@@ -137,6 +146,10 @@ data class MessageConfig(
             filler.fill(menusReset, "menus" to menus)
         fun menusUnknown(filler: SafeFiller, name: String, menus: String): String =
             filler.fill(menusUnknown, "menu" to name, "available" to menus)
+        fun animationsReset(filler: SafeFiller, animations: String): String =
+            filler.fill(animationsReset, "animations" to animations)
+        fun animationsUnknown(filler: SafeFiller, name: String, available: String): String =
+            filler.fill(animationsUnknown, "animation" to name, "available" to available)
         /** The help of the sections a sender may run: the player's own, and the staff's by what they hold. */
         fun help(filler: SafeFiller, label: String, admin: Boolean = false, give: Boolean = false, edit: Boolean = false, migrate: Boolean = false): String =
             listOfNotNull(

@@ -6,11 +6,20 @@ import com.xalitoria.util.kotlin.parseDuration
 import com.xalitoria.util.time.PeriodClock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import mc.xalitoria.crates.paper.data.model.ChooseConfig
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
+import mc.xalitoria.crates.paper.data.model.CsgoConfig
+import mc.xalitoria.crates.paper.data.model.DiscoverConfig
+import mc.xalitoria.crates.paper.data.model.EncloseConfig
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
 import mc.xalitoria.crates.paper.data.model.ItemProtectionConfig
 import mc.xalitoria.crates.paper.data.model.KeySource
+import mc.xalitoria.crates.paper.data.model.MatchConfig
+import mc.xalitoria.crates.paper.data.model.MenuAnimConfig
+import mc.xalitoria.crates.paper.data.model.OpenChestConfig
 import mc.xalitoria.crates.paper.data.model.PhysicalKeyLocation
+import mc.xalitoria.crates.paper.data.model.RouletteConfig
+import mc.xalitoria.crates.paper.data.model.SlotMachineConfig
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.hologram.HologramProvider
 
@@ -247,9 +256,12 @@ data class MainConfig(
         val rarities: List<String> = [],
     )
 
-    /** Per-animation tuning parameters for built-in crate opening animations. */
+    /** Default animation seeding and fallback tuning parameters for built-in crate opening animations. */
     @Serializable
     data class BuiltInAnimationsConfig(
+        @SerialName("write-defaults")
+        @YamlComment("Write missing editable default animation files into animations/ on startup (never overwrites existing files).")
+        val writeDefaults: Boolean = true,
         @SerialName("open-chest")
         val openChest: OpenChestConfig = OpenChestConfig(),
         val roulette: RouletteConfig = RouletteConfig(),
@@ -261,162 +273,7 @@ data class MainConfig(
         val menu: MenuAnimConfig = MenuAnimConfig(),
         val enclose: EncloseConfig = EncloseConfig(),
         val discover: DiscoverConfig = DiscoverConfig(),
-    ) {
-        /** Settings for the `open-chest` world animation. */
-        @Serializable
-        data class OpenChestConfig(
-            @SerialName("open-duration-ticks")
-            val openDurationTicks: Int = 60,
-            @SerialName("early-reward-hologram")
-            val earlyRewardHologram: Boolean = true,
-            @SerialName("reward-hologram-delay-ticks")
-            val rewardHologramDelayTicks: Int = 0,
-            @SerialName("early-open-effects")
-            val earlyOpenEffects: Boolean = false,
-        )
-
-        /** Settings for the `roulette` inventory animation. */
-        @Serializable
-        data class RouletteConfig(
-            @SerialName("tick-sound")
-            val tickSound: SoundConfig = SoundConfig("block.iron_door.close", 0.5f, 1.5f),
-            @SerialName("tile-update-ticks")
-            val tileUpdateTicks: Int = 2,
-            @SerialName("steps-per-speed")
-            val stepsPerSpeed: Int = 3,
-            @SerialName("final-tick-length")
-            val finalTickLength: Int = 11,
-            @SerialName("filler-blocks")
-            val fillerBlocks: List<String> = ["black_stained_glass_pane", "white_stained_glass_pane", "gray_stained_glass_pane"],
-        )
-
-        /** Settings for the `csgo` horizontal scroll animation. */
-        @Serializable
-        data class CsgoConfig(
-            @SerialName("tick-sound")
-            val tickSound: SoundConfig = SoundConfig("block.chest.locked", 0.5f, 1.5f),
-            @SerialName("indicator-material")
-            val indicatorMaterial: String = "redstone_torch",
-            @SerialName("tile-update-ticks")
-            val tileUpdateTicks: Int = 2,
-            @SerialName("steps-per-speed")
-            val stepsPerSpeed: Int = 3,
-            @SerialName("final-tick-length")
-            val finalTickLength: Int = 11,
-            @SerialName("close-delay-ticks")
-            val closeDelayTicks: Int = 40,
-            @SerialName("filler-blocks")
-            val fillerBlocks: List<String> = ["black_stained_glass_pane", "white_stained_glass_pane", "gray_stained_glass_pane"],
-        )
-
-        /** Settings for the `slot-machine` 3-reel vertical spinner animation. */
-        @Serializable
-        data class SlotMachineConfig(
-            @SerialName("tick-sound")
-            val tickSound: SoundConfig = SoundConfig("block.note_block.hat", 0.5f, 1.5f),
-            @SerialName("stop-sound")
-            val stopSound: SoundConfig = SoundConfig("entity.experience_orb.pickup", 0.8f, 1.2f),
-            @SerialName("indicator-material")
-            val indicatorMaterial: String = "gold_nugget",
-            @SerialName("spin-ticks")
-            val spinTicks: Int = 2,
-            @SerialName("reel-steps")
-            val reelSteps: Int = 12,
-            @SerialName("reel-stagger")
-            val reelStagger: Int = 6,
-            @SerialName("close-delay-ticks")
-            val closeDelayTicks: Int = 40,
-            @SerialName("filler-blocks")
-            val fillerBlocks: List<String> = ["black_stained_glass_pane", "gray_stained_glass_pane"],
-        )
-
-        /** Settings for the `match` interactive scratch-card tile-matching animation. */
-        @Serializable
-        data class MatchConfig(
-            val rows: Int = 3,
-            @SerialName("match-count")
-            val matchCount: Int = 3,
-            @SerialName("cover-material")
-            val coverMaterial: String = "ender_chest",
-            @SerialName("cover-name")
-            val coverName: String = "&dMystery Tile #%number%",
-            @SerialName("cover-lore")
-            val coverLore: String = "&7Click to reveal — match &f%needed% &7to win!",
-            @SerialName("click-sound")
-            val clickSound: SoundConfig = SoundConfig("block.tripwire.click_on", 0.6f, 1.3f),
-            @SerialName("win-sound")
-            val winSound: SoundConfig = SoundConfig("entity.player.levelup", 1.0f, 1.2f),
-            @SerialName("close-delay-ticks")
-            val closeDelayTicks: Int = 40,
-            @SerialName("filler-blocks")
-            val fillerBlocks: List<String> = ["black_stained_glass_pane", "gray_stained_glass_pane"],
-        )
-
-        /** Settings for the `choose` pick-your-own reward GUI animation. */
-        @Serializable
-        data class ChooseConfig(
-            @SerialName("pick-sound")
-            val pickSound: SoundConfig = SoundConfig("entity.player.levelup", 0.8f, 1.3f),
-            @SerialName("hint-lore")
-            val hintLore: String = "&aClick to choose this reward!",
-            @SerialName("filler-material")
-            val fillerMaterial: String = "gray_stained_glass_pane",
-        )
-
-        /** Settings for the `menu` pick-a-reward animation. */
-        @Serializable
-        data class MenuAnimConfig(
-            val rows: Int = 3,
-            @SerialName("min-rewards")
-            val minRewards: Int = 1,
-            @SerialName("max-rewards")
-            val maxRewards: Int = 5,
-        )
-
-        /** Settings for the `enclose` closing-border animation. */
-        @Serializable
-        data class EncloseConfig(
-            @SerialName("tick-sound")
-            val tickSound: SoundConfig = SoundConfig("entity.player.levelup", 0.5f, 1.5f),
-            @SerialName("fill-material")
-            val fillMaterial: String = "magenta_stained_glass_pane",
-            @SerialName("reward-amount")
-            val rewardAmount: Int = 1,
-            @SerialName("update-ticks")
-            val updateTicks: Int = 2,
-            val rows: Int = 3,
-        )
-
-        /** Settings for the `discover` and `discover-eula` reveal-grid animations. */
-        @Serializable
-        data class DiscoverConfig(
-            @SerialName("tick-sound")
-            val tickSound: SoundConfig = SoundConfig("entity.item.pickup", 0.5f, 1.5f),
-            @SerialName("click-sound")
-            val clickSound: SoundConfig = SoundConfig("block.tripwire.click_on", 0.5f, 1.2f),
-            @SerialName("uncover-sound")
-            val uncoverSound: SoundConfig = SoundConfig("entity.player.levelup", 0.5f, 1.2f),
-            val rows: Int = 3,
-            @SerialName("min-rewards")
-            val minRewards: Int = 1,
-            @SerialName("max-rewards")
-            val maxRewards: Int = 4,
-            @SerialName("show-slot-count")
-            val showSlotCount: Boolean = true,
-            @SerialName("cover-material")
-            val coverMaterial: String = "chest",
-            @SerialName("cover-name")
-            val coverName: String = "&aReward #%number%",
-            @SerialName("cover-lore")
-            val coverLore: String = "&7You have &f%remaining% &7picks left.",
-            @SerialName("picked-material")
-            val pickedMaterial: String = "lime_stained_glass",
-            @SerialName("picked-name")
-            val pickedName: String = "&aPicked! Uncover all to unlock",
-            @SerialName("unlock-name")
-            val unlockName: String = "&aClick to reveal your reward!",
-        )
-    }
+    )
 
     /** IP verification policy enforced on saves from `/xcrates web`. */
     @Serializable

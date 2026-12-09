@@ -213,10 +213,14 @@ object Validation {
     }
 
     fun validateAnimation(id: String, anim: AnimationConfig, names: GameNames = GameNames.Unchecked): List<ConfigProblem> = buildList {
-        anim.fillers.forEach { [symbol, item] -> check("fillers.$symbol.material", names.item(item.material), this) }
         if (!ID_PATTERN.matches(id)) {
             add(ConfigProblem("id", "'$id' must be 1–64 lowercase letters, digits, '_' or '-'"))
         }
+        if (anim.type != AnimationType.STAGES) {
+            validateBuiltInAnimation(anim, names, this)
+            return@buildList
+        }
+        anim.fillers.forEach { [symbol, item] -> check("fillers.$symbol.material", names.item(item.material), this) }
         if (anim.inventorySize !in 9..54 || anim.inventorySize % 9 != 0) {
             add(ConfigProblem("inventory-size", "must be a multiple of 9 between 9 and 54"))
         }
@@ -275,6 +279,85 @@ object Validation {
                 if (parts.size != 2 || parts[0] == null || parts[1] == null || parts[0]!! !in 1..expectedRows || parts[1]!! !in 1..9) {
                     add(ConfigProblem("$base.reward-slots[$rIdx]", "'$coord' must be 'row,col' within 1..$expectedRows, 1..9"))
                 }
+            }
+        }
+    }
+
+    private fun validateBuiltInAnimation(anim: AnimationConfig, names: GameNames, out: MutableList<ConfigProblem>) {
+        fun checkSound(path: String, sound: SoundConfig) {
+            if (sound.sound.isNotBlank()) check("$path.sound", names.sound(sound.sound), out)
+        }
+        fun checkMaterials(path: String, mats: List<String>) {
+            mats.forEachIndexed { idx, mat ->
+                if (mat.isNotBlank()) check("$path[$idx]", names.item(mat), out)
+            }
+        }
+        when (anim.type) {
+            AnimationType.STAGES -> Unit
+            AnimationType.OPEN_CHEST -> anim.openChest?.let { cfg ->
+                if (cfg.openDurationTicks < 1) out.add(ConfigProblem("open-chest.open-duration-ticks", "must be at least 1"))
+                if (cfg.rewardHologramDelayTicks < 0) out.add(ConfigProblem("open-chest.reward-hologram-delay-ticks", "must not be negative"))
+            }
+            AnimationType.ROULETTE -> anim.roulette?.let { cfg ->
+                checkSound("roulette.tick-sound", cfg.tickSound)
+                checkMaterials("roulette.filler-blocks", cfg.fillerBlocks)
+                if (cfg.tileUpdateTicks < 1) out.add(ConfigProblem("roulette.tile-update-ticks", "must be at least 1"))
+                if (cfg.stepsPerSpeed < 1) out.add(ConfigProblem("roulette.steps-per-speed", "must be at least 1"))
+                if (cfg.finalTickLength < 2) out.add(ConfigProblem("roulette.final-tick-length", "must be at least 2"))
+            }
+            AnimationType.CSGO -> anim.csgo?.let { cfg ->
+                checkSound("csgo.tick-sound", cfg.tickSound)
+                check("csgo.indicator-material", names.item(cfg.indicatorMaterial), out)
+                checkMaterials("csgo.filler-blocks", cfg.fillerBlocks)
+                if (cfg.tileUpdateTicks < 1) out.add(ConfigProblem("csgo.tile-update-ticks", "must be at least 1"))
+                if (cfg.stepsPerSpeed < 1) out.add(ConfigProblem("csgo.steps-per-speed", "must be at least 1"))
+                if (cfg.finalTickLength < 2) out.add(ConfigProblem("csgo.final-tick-length", "must be at least 2"))
+                if (cfg.closeDelayTicks < 0) out.add(ConfigProblem("csgo.close-delay-ticks", "must not be negative"))
+            }
+            AnimationType.SLOT_MACHINE -> anim.slotMachine?.let { cfg ->
+                checkSound("slot-machine.tick-sound", cfg.tickSound)
+                checkSound("slot-machine.stop-sound", cfg.stopSound)
+                check("slot-machine.indicator-material", names.item(cfg.indicatorMaterial), out)
+                checkMaterials("slot-machine.filler-blocks", cfg.fillerBlocks)
+                if (cfg.spinTicks < 1) out.add(ConfigProblem("slot-machine.spin-ticks", "must be at least 1"))
+                if (cfg.reelSteps < 1) out.add(ConfigProblem("slot-machine.reel-steps", "must be at least 1"))
+                if (cfg.reelStagger < 1) out.add(ConfigProblem("slot-machine.reel-stagger", "must be at least 1"))
+                if (cfg.closeDelayTicks < 0) out.add(ConfigProblem("slot-machine.close-delay-ticks", "must not be negative"))
+            }
+            AnimationType.MATCH -> anim.match?.let { cfg ->
+                checkSound("match.click-sound", cfg.clickSound)
+                checkSound("match.win-sound", cfg.winSound)
+                check("match.cover-material", names.item(cfg.coverMaterial), out)
+                checkMaterials("match.filler-blocks", cfg.fillerBlocks)
+                if (cfg.rows !in 1..6) out.add(ConfigProblem("match.rows", "must be between 1 and 6"))
+                if (cfg.matchCount !in 2..9) out.add(ConfigProblem("match.match-count", "must be between 2 and 9"))
+                if (cfg.closeDelayTicks < 0) out.add(ConfigProblem("match.close-delay-ticks", "must not be negative"))
+            }
+            AnimationType.CHOOSE -> anim.choose?.let { cfg ->
+                checkSound("choose.pick-sound", cfg.pickSound)
+                check("choose.filler-material", names.item(cfg.fillerMaterial), out)
+            }
+            AnimationType.MENU -> anim.menu?.let { cfg ->
+                if (cfg.rows !in 1..6) out.add(ConfigProblem("menu.rows", "must be between 1 and 6"))
+                if (cfg.minRewards < 1) out.add(ConfigProblem("menu.min-rewards", "must be at least 1"))
+                if (cfg.maxRewards < cfg.minRewards) out.add(ConfigProblem("menu.max-rewards", "must be at least min-rewards"))
+            }
+            AnimationType.ENCLOSE -> anim.enclose?.let { cfg ->
+                checkSound("enclose.tick-sound", cfg.tickSound)
+                check("enclose.fill-material", names.item(cfg.fillMaterial), out)
+                if (cfg.rows !in 1..6) out.add(ConfigProblem("enclose.rows", "must be between 1 and 6"))
+                if (cfg.rewardAmount < 1) out.add(ConfigProblem("enclose.reward-amount", "must be at least 1"))
+                if (cfg.updateTicks < 1) out.add(ConfigProblem("enclose.update-ticks", "must be at least 1"))
+            }
+            AnimationType.DISCOVER, AnimationType.DISCOVER_EULA -> anim.discover?.let { cfg ->
+                checkSound("discover.tick-sound", cfg.tickSound)
+                checkSound("discover.click-sound", cfg.clickSound)
+                checkSound("discover.uncover-sound", cfg.uncoverSound)
+                check("discover.cover-material", names.item(cfg.coverMaterial), out)
+                check("discover.picked-material", names.item(cfg.pickedMaterial), out)
+                if (cfg.rows !in 1..6) out.add(ConfigProblem("discover.rows", "must be between 1 and 6"))
+                if (cfg.minRewards < 1) out.add(ConfigProblem("discover.min-rewards", "must be at least 1"))
+                if (cfg.maxRewards < cfg.minRewards) out.add(ConfigProblem("discover.max-rewards", "must be at least min-rewards"))
             }
         }
     }

@@ -159,6 +159,8 @@ class CommandMapTest {
             reload
             menus reset
             menus reset <menu>
+            animations reset
+            animations reset <animation>
             debug
             debug on
             debug off
@@ -287,7 +289,7 @@ class CommandMapTest {
             "placed", "placed starter", "placed starter 2", "reset cooldown Notch", "reset cooldown Notch starter",
             "lookup", "lookup key 1a2b3c4d", "lookup player Notch", "revoke 1a2b3c4d",
             "edits", "edits inspect 1", "edits apply 3", "edits drop 2",
-            "errors", "reload", "menus reset", "menus reset history",
+            "errors", "reload", "menus reset", "menus reset history", "animations reset", "animations reset csgo",
             "debug", "debug on", "debug off", "particles", "particles on", "particles off",
             "migrate specializedcrates", "migrate specializedcrates --dry-run /srv/old",
             "migrate crazycrates", "migrate crazycrates --dry-run /srv/cc",

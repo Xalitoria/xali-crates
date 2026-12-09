@@ -221,7 +221,7 @@ class XaliCrates : JavaPlugin() {
         editorGui = CrateEditorManager(this)
         crateStore = CrateStore({ dataPath.resolve("crates") }, { animationConfigs.keys }, BukkitNames) { id, crate -> applyCrate(id, crate) }
 
-        CrateRegistry.writeDefaultsIfEmpty(dataPath)
+        CrateRegistry.writeDefaultsIfEmpty(dataPath, config.data.animations)
         loadCatalog()
 
         hasPlaceholders = pm.isPluginEnabled("PlaceholderAPI")

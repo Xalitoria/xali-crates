@@ -258,6 +258,61 @@ export function validateAnimation(id, anim) {
     err('root', 'Animation document must be an object')
     return problems
   }
+  const type = String(anim.type ?? 'STAGES').toUpperCase()
+  if (type !== 'STAGES') {
+    if (type === 'OPEN_CHEST' && anim['open-chest']) {
+      const cfg = anim['open-chest']
+      if (Number(cfg['open-duration-ticks'] ?? 60) < 1) err('open-chest.open-duration-ticks', 'Must be at least 1')
+      if (Number(cfg['reward-hologram-delay-ticks'] ?? 0) < 0) err('open-chest.reward-hologram-delay-ticks', 'Must not be negative')
+    } else if (type === 'ROULETTE' && anim.roulette) {
+      const cfg = anim.roulette
+      if (Number(cfg['tile-update-ticks'] ?? 2) < 1) err('roulette.tile-update-ticks', 'Must be at least 1')
+      if (Number(cfg['steps-per-speed'] ?? 3) < 1) err('roulette.steps-per-speed', 'Must be at least 1')
+      if (Number(cfg['final-tick-length'] ?? 11) < 2) err('roulette.final-tick-length', 'Must be at least 2')
+    } else if (type === 'CSGO' && anim.csgo) {
+      const cfg = anim.csgo
+      if (Number(cfg['tile-update-ticks'] ?? 2) < 1) err('csgo.tile-update-ticks', 'Must be at least 1')
+      if (Number(cfg['steps-per-speed'] ?? 3) < 1) err('csgo.steps-per-speed', 'Must be at least 1')
+      if (Number(cfg['final-tick-length'] ?? 11) < 2) err('csgo.final-tick-length', 'Must be at least 2')
+      if (Number(cfg['close-delay-ticks'] ?? 40) < 0) err('csgo.close-delay-ticks', 'Must not be negative')
+    } else if (type === 'SLOT_MACHINE' && anim['slot-machine']) {
+      const cfg = anim['slot-machine']
+      if (Number(cfg['spin-ticks'] ?? 2) < 1) err('slot-machine.spin-ticks', 'Must be at least 1')
+      if (Number(cfg['reel-steps'] ?? 12) < 1) err('slot-machine.reel-steps', 'Must be at least 1')
+      if (Number(cfg['reel-stagger'] ?? 6) < 1) err('slot-machine.reel-stagger', 'Must be at least 1')
+      if (Number(cfg['close-delay-ticks'] ?? 40) < 0) err('slot-machine.close-delay-ticks', 'Must not be negative')
+    } else if (type === 'MATCH' && anim.match) {
+      const cfg = anim.match
+      const rows = Number(cfg.rows ?? 3)
+      if (rows < 1 || rows > 6) err('match.rows', 'Must be between 1 and 6')
+      const mc = Number(cfg['match-count'] ?? 3)
+      if (mc < 2 || mc > 9) err('match.match-count', 'Must be between 2 and 9')
+      if (Number(cfg['close-delay-ticks'] ?? 40) < 0) err('match.close-delay-ticks', 'Must not be negative')
+    } else if (type === 'MENU' && anim.menu) {
+      const cfg = anim.menu
+      const rows = Number(cfg.rows ?? 3)
+      const minR = Number(cfg['min-rewards'] ?? 1)
+      const maxR = Number(cfg['max-rewards'] ?? 5)
+      if (rows < 1 || rows > 6) err('menu.rows', 'Must be between 1 and 6')
+      if (minR < 1) err('menu.min-rewards', 'Must be at least 1')
+      if (maxR < minR) err('menu.max-rewards', 'Must be at least min-rewards')
+    } else if (type === 'ENCLOSE' && anim.enclose) {
+      const cfg = anim.enclose
+      const rows = Number(cfg.rows ?? 3)
+      if (rows < 1 || rows > 6) err('enclose.rows', 'Must be between 1 and 6')
+      if (Number(cfg['reward-amount'] ?? 1) < 1) err('enclose.reward-amount', 'Must be at least 1')
+      if (Number(cfg['update-ticks'] ?? 2) < 1) err('enclose.update-ticks', 'Must be at least 1')
+    } else if ((type === 'DISCOVER' || type === 'DISCOVER_EULA') && anim.discover) {
+      const cfg = anim.discover
+      const rows = Number(cfg.rows ?? 3)
+      const minR = Number(cfg['min-rewards'] ?? 1)
+      const maxR = Number(cfg['max-rewards'] ?? 4)
+      if (rows < 1 || rows > 6) err('discover.rows', 'Must be between 1 and 6')
+      if (minR < 1) err('discover.min-rewards', 'Must be at least 1')
+      if (maxR < minR) err('discover.max-rewards', 'Must be at least min-rewards')
+    }
+    return problems
+  }
   const size = Number(anim['inventory-size'] ?? 27)
   if (size < 9 || size > 54 || size % 9 !== 0) {
     err('inventory-size', 'Must be a multiple of 9 between 9 and 54')

@@ -35,8 +35,30 @@
       ]
     },
     "AnimationConfig": {
-      "doc": "Root configuration of a custom stage-based crate animation (`plugins/XaliCrates/animations/<id>.yml`).",
+      "doc": "Root configuration of a crate animation (`plugins/XaliCrates/animations/<id>.yml`).\n\nDefaults to `type: STAGES` (custom 9xN stage grid); setting `type` to any built-in engine (`CSGO`, `ROULETTE`, `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`) runs that engine with the matching settings block in this file.",
       "fields": [
+        {
+          "key": "type",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "STAGES",
+              "OPEN_CHEST",
+              "ROULETTE",
+              "CSGO",
+              "SLOT_MACHINE",
+              "MATCH",
+              "CHOOSE",
+              "MENU",
+              "ENCLOSE",
+              "DISCOVER",
+              "DISCOVER_EULA"
+            ]
+          },
+          "required": false,
+          "default": "STAGES",
+          "doc": "Execution engine: `STAGES` for a custom stage grid, or a built-in engine such as `CSGO`, `ROULETTE`, `DISCOVER`."
+        },
         {
           "key": "inventory-title",
           "type": {
@@ -45,6 +67,96 @@
           "required": false,
           "nullable": true,
           "doc": "Optional default inventory title for this animation (null inherits the crate's `opening.inventory-title`). Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`."
+        },
+        {
+          "key": "open-chest",
+          "type": {
+            "kind": "object",
+            "type": "OpenChestConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `OPEN_CHEST`."
+        },
+        {
+          "key": "roulette",
+          "type": {
+            "kind": "object",
+            "type": "RouletteConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `ROULETTE`."
+        },
+        {
+          "key": "csgo",
+          "type": {
+            "kind": "object",
+            "type": "CsgoConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `CSGO`."
+        },
+        {
+          "key": "slot-machine",
+          "type": {
+            "kind": "object",
+            "type": "SlotMachineConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `SLOT_MACHINE`."
+        },
+        {
+          "key": "match",
+          "type": {
+            "kind": "object",
+            "type": "MatchConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `MATCH`."
+        },
+        {
+          "key": "choose",
+          "type": {
+            "kind": "object",
+            "type": "ChooseConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `CHOOSE`."
+        },
+        {
+          "key": "menu",
+          "type": {
+            "kind": "object",
+            "type": "MenuAnimConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `MENU`."
+        },
+        {
+          "key": "enclose",
+          "type": {
+            "kind": "object",
+            "type": "EncloseConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `ENCLOSE`."
+        },
+        {
+          "key": "discover",
+          "type": {
+            "kind": "object",
+            "type": "DiscoverConfig"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Settings used when `type` is `DISCOVER` or `DISCOVER_EULA`."
         },
         {
           "key": "inventory-size",
@@ -602,6 +714,38 @@
           "required": false,
           "default": "WHITE",
           "doc": "Dye color name (e.g. `RED`, `GOLD`, `BLUE`)."
+        }
+      ]
+    },
+    "ChooseConfig": {
+      "doc": "Settings for the `choose` pick-your-own reward GUI animation.",
+      "fields": [
+        {
+          "key": "pick-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played when the player picks their reward."
+        },
+        {
+          "key": "hint-lore",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&aClick to choose this reward!",
+          "doc": "Lore hint appended to each selectable reward item."
+        },
+        {
+          "key": "filler-material",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "gray_stained_glass_pane",
+          "doc": "Filler material for empty slots around the selectable rewards."
         }
       ]
     },
@@ -1184,6 +1328,273 @@
         }
       ]
     },
+    "CsgoConfig": {
+      "doc": "Settings for the `csgo` horizontal scroll animation.",
+      "fields": [
+        {
+          "key": "tick-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played on every reel shift."
+        },
+        {
+          "key": "indicator-material",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "redstone_torch",
+          "doc": "Material placed in slots 4 and 22 pointing at the winning center slot."
+        },
+        {
+          "key": "tile-update-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 2,
+          "min": 1,
+          "max": 200,
+          "doc": "Starting tick interval between reel shifts."
+        },
+        {
+          "key": "steps-per-speed",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 3,
+          "min": 1,
+          "max": 200,
+          "doc": "Number of shifts played at each speed tier before slowing down by 1 tick."
+        },
+        {
+          "key": "final-tick-length",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 11,
+          "min": 2,
+          "max": 200,
+          "doc": "Stopping tick interval: the reel lands when delay reaches this value."
+        },
+        {
+          "key": "close-delay-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 40,
+          "min": 0,
+          "max": 1200,
+          "doc": "Ticks to keep the inventory open after landing before auto-closing."
+        },
+        {
+          "key": "filler-blocks",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": [
+            "black_stained_glass_pane",
+            "white_stained_glass_pane",
+            "gray_stained_glass_pane"
+          ],
+          "doc": "Filler materials cycled across rows 1 and 3."
+        }
+      ]
+    },
+    "DiscoverConfig": {
+      "doc": "Settings for the `discover` and `discover-eula` reveal-grid animations.",
+      "fields": [
+        {
+          "key": "tick-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played on step ticks."
+        },
+        {
+          "key": "click-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played when selecting a mystery chest."
+        },
+        {
+          "key": "uncover-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played when uncovering a selected reward."
+        },
+        {
+          "key": "rows",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 3,
+          "min": 1,
+          "max": 6,
+          "doc": "Number of inventory rows (1 to 6)."
+        },
+        {
+          "key": "min-rewards",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 1,
+          "min": 1,
+          "max": 54,
+          "doc": "Minimum number of mystery slots the player picks."
+        },
+        {
+          "key": "max-rewards",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 4,
+          "min": 1,
+          "max": 54,
+          "doc": "Maximum number of mystery slots the player picks."
+        },
+        {
+          "key": "show-slot-count",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "When true, sets each cover item's stack size to its 1-based slot number."
+        },
+        {
+          "key": "cover-material",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "chest",
+          "doc": "Material for unselected mystery slots."
+        },
+        {
+          "key": "cover-name",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&aReward #%number%",
+          "doc": "Display name for unselected mystery slots (`%number%` is the 1-based slot)."
+        },
+        {
+          "key": "cover-lore",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&7You have &f%remaining% &7picks left.",
+          "doc": "Lore line for unselected mystery slots (`%remaining%` is picks left)."
+        },
+        {
+          "key": "picked-material",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "lime_stained_glass",
+          "doc": "Material shown on picked slots before reveal."
+        },
+        {
+          "key": "picked-name",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&aPicked! Uncover all to unlock",
+          "doc": "Display name while selecting more slots."
+        },
+        {
+          "key": "unlock-name",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&aClick to reveal your reward!",
+          "doc": "Display name once all picks are made and ready to click to reveal."
+        }
+      ]
+    },
+    "EncloseConfig": {
+      "doc": "Settings for the `enclose` closing-border animation.",
+      "fields": [
+        {
+          "key": "tick-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played as each slot is enclosed."
+        },
+        {
+          "key": "fill-material",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "magenta_stained_glass_pane",
+          "doc": "Material that fills eliminated slots."
+        },
+        {
+          "key": "reward-amount",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 1,
+          "min": 1,
+          "max": 54,
+          "doc": "Number of final reward slots left remaining at the end."
+        },
+        {
+          "key": "update-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 2,
+          "min": 1,
+          "max": 200,
+          "doc": "Ticks between enclosing consecutive slots."
+        },
+        {
+          "key": "rows",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 3,
+          "min": 1,
+          "max": 6,
+          "doc": "Number of inventory rows (1 to 6)."
+        }
+      ]
+    },
     "FallbackRewardConfig": {
       "doc": "Permission-gated fallback replacement for one-time or rank-locked rewards.",
       "fields": [
@@ -1685,6 +2096,142 @@
         }
       ]
     },
+    "MatchConfig": {
+      "doc": "Settings for the `match` interactive scratch-card tile-matching animation.",
+      "fields": [
+        {
+          "key": "rows",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 3,
+          "min": 1,
+          "max": 6,
+          "doc": "Number of inventory rows (1 to 6)."
+        },
+        {
+          "key": "match-count",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 3,
+          "min": 2,
+          "max": 9,
+          "doc": "How many matching tiles a player must uncover to win that reward."
+        },
+        {
+          "key": "cover-material",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "ender_chest",
+          "doc": "Material used for unrevealed scratch tiles."
+        },
+        {
+          "key": "cover-name",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&dMystery Tile #%number%",
+          "doc": "Display name for unrevealed scratch tiles (`%number%` is the 1-based slot)."
+        },
+        {
+          "key": "cover-lore",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "&7Click to reveal — match &f%needed% &7to win!",
+          "doc": "Lore line for unrevealed scratch tiles (`%needed%` is `match-count`)."
+        },
+        {
+          "key": "click-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played when uncovering a tile."
+        },
+        {
+          "key": "win-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played when a match is completed."
+        },
+        {
+          "key": "close-delay-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 40,
+          "min": 0,
+          "max": 1200,
+          "doc": "Ticks to keep the inventory open after matching before auto-closing."
+        },
+        {
+          "key": "filler-blocks",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": [
+            "black_stained_glass_pane",
+            "gray_stained_glass_pane"
+          ],
+          "doc": "Filler materials for non-tile slots."
+        }
+      ]
+    },
+    "MenuAnimConfig": {
+      "doc": "Settings for the `menu` instant reward-reveal grid animation.",
+      "fields": [
+        {
+          "key": "rows",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 3,
+          "min": 1,
+          "max": 6,
+          "doc": "Number of inventory rows (1 to 6)."
+        },
+        {
+          "key": "min-rewards",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 1,
+          "min": 1,
+          "max": 54,
+          "doc": "Minimum number of rewards revealed in the chest."
+        },
+        {
+          "key": "max-rewards",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 5,
+          "min": 1,
+          "max": 54,
+          "doc": "Maximum number of rewards revealed in the chest."
+        }
+      ]
+    },
     "MultiCrateConfig": {
       "doc": "Turns a crate into a multi-crate hub that opens a XaliMenu selection menu listing child crates.",
       "fields": [
@@ -1708,6 +2255,51 @@
           "required": false,
           "default": [],
           "doc": "Ordered list of crate ids exposed by this multi-crate (empty lists all enabled non-multi crates)."
+        }
+      ]
+    },
+    "OpenChestConfig": {
+      "doc": "Settings for the `open-chest` world animation.",
+      "fields": [
+        {
+          "key": "open-duration-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 60,
+          "min": 1,
+          "max": 1200,
+          "doc": "Ticks the crate lid stays open while floating rewards rise above the block."
+        },
+        {
+          "key": "early-reward-hologram",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": true,
+          "doc": "When true, displays the reward hologram before the chest closes."
+        },
+        {
+          "key": "reward-hologram-delay-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 0,
+          "min": 0,
+          "max": 1200,
+          "doc": "Delay in ticks before showing the early reward hologram."
+        },
+        {
+          "key": "early-open-effects",
+          "type": {
+            "kind": "boolean"
+          },
+          "required": false,
+          "default": false,
+          "doc": "When true, plays opening effects as soon as the chest opens rather than at the end."
         }
       ]
     },
@@ -2407,6 +2999,160 @@
           "min": 1,
           "max": 10000,
           "doc": "How many of `voucher` to grant when `voucher` is set."
+        }
+      ]
+    },
+    "RouletteConfig": {
+      "doc": "Settings for the `roulette` inventory animation.",
+      "fields": [
+        {
+          "key": "tick-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played on every roulette step."
+        },
+        {
+          "key": "tile-update-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 2,
+          "min": 1,
+          "max": 200,
+          "doc": "Starting tick interval between reward swaps."
+        },
+        {
+          "key": "steps-per-speed",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 3,
+          "min": 1,
+          "max": 200,
+          "doc": "Number of ticks played at each speed tier before slowing down by 1 tick."
+        },
+        {
+          "key": "final-tick-length",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 11,
+          "min": 2,
+          "max": 200,
+          "doc": "Stopping tick interval: the roulette lands when delay reaches this value."
+        },
+        {
+          "key": "filler-blocks",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": [
+            "black_stained_glass_pane",
+            "white_stained_glass_pane",
+            "gray_stained_glass_pane"
+          ],
+          "doc": "Filler glass/block materials randomly cycled around the center slot."
+        }
+      ]
+    },
+    "SlotMachineConfig": {
+      "doc": "Settings for the `slot-machine` 3-reel vertical spinner animation.",
+      "fields": [
+        {
+          "key": "tick-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played while the reels spin."
+        },
+        {
+          "key": "stop-sound",
+          "type": {
+            "kind": "object",
+            "type": "SoundConfig"
+          },
+          "required": false,
+          "doc": "Sound played when each reel locks in place."
+        },
+        {
+          "key": "indicator-material",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "default": "gold_nugget",
+          "doc": "Indicator material marking the winning middle row."
+        },
+        {
+          "key": "spin-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 2,
+          "min": 1,
+          "max": 200,
+          "doc": "Ticks between vertical reel shifts."
+        },
+        {
+          "key": "reel-steps",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 12,
+          "min": 1,
+          "max": 200,
+          "doc": "Number of shifts before the first reel stops."
+        },
+        {
+          "key": "reel-stagger",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 6,
+          "min": 1,
+          "max": 200,
+          "doc": "Additional shifts between consecutive reels locking in."
+        },
+        {
+          "key": "close-delay-ticks",
+          "type": {
+            "kind": "int"
+          },
+          "required": false,
+          "default": 40,
+          "min": 0,
+          "max": 1200,
+          "doc": "Ticks to keep the inventory open after all reels lock in."
+        },
+        {
+          "key": "filler-blocks",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": [
+            "black_stained_glass_pane",
+            "gray_stained_glass_pane"
+          ],
+          "doc": "Filler materials drawn around the three reels."
         }
       ]
     },
