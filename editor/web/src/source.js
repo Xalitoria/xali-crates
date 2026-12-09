@@ -204,6 +204,7 @@ export class LocalSource {
       crates: Object.keys(this.crates),
       animations: Object.keys(this.animations),
       builtinAnimations: ['choose', 'csgo', 'discover', 'discover-eula', 'enclose', 'instant', 'match', 'menu', 'open-chest', 'roulette', 'slot-machine'],
+      providedAnimations: ['choose', 'csgo', 'discover', 'discover-eula', 'enclose', 'match', 'menu', 'open-chest', 'roulette', 'slot-machine', 'starburst'],
       redeemAvailable: true,
       economyAvailable: true,
       ipVerified: true,

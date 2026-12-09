@@ -380,7 +380,7 @@ data class CooldownConfig(
 /** Opening animation, skip, and inventory space behavior for a crate. */
 @Serializable
 data class OpeningConfig(
-    /** Animation id: built-in (`instant`, `open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`) or a custom animation file from `animations/`. */
+    /** Animation id: `instant`, a provided animation (`open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`), or a custom animation file from `animations/`. */
     val animation: String = "csgo",
     /** Inventory title used by inventory animations (supports `%crate%` and color codes). */
     @SerialName("inventory-title")

@@ -36,9 +36,14 @@ export function clearLiveRegistries() {
   }
 }
 
-const DEFAULT_BUILTIN_ANIMATIONS = [
+const DEFAULT_FALLBACK_ANIMATIONS = [
   'instant', 'open-chest', 'roulette', 'csgo', 'slot-machine', 'match',
   'choose', 'menu', 'enclose', 'discover', 'discover-eula',
+]
+
+const DEFAULT_PROVIDED_ANIMATIONS = [
+  'open-chest', 'roulette', 'csgo', 'slot-machine', 'match',
+  'choose', 'menu', 'enclose', 'discover', 'discover-eula', 'starburst',
 ]
 
 const CUSTOM_ITEM_PREFIXES = [
@@ -212,11 +217,11 @@ const ITEM_FLAGS = [
 ]
 
 const DEFAULT_MENUS = [
-  { value: 'xalicrates:preview', label: 'Shipped reward preview', badge: 'built-in' },
-  { value: 'xalicrates:multi', label: 'Shipped multi-crate selector', badge: 'built-in' },
-  { value: 'xalicrates:keys', label: 'Shipped virtual keys menu', badge: 'built-in' },
-  { value: 'xalicrates:crates', label: 'Shipped crates hub menu', badge: 'built-in' },
-  { value: 'xalicrates:history', label: 'Shipped history menu', badge: 'built-in' },
+  { value: 'xalicrates:preview', label: 'Provided reward preview', badge: 'provided' },
+  { value: 'xalicrates:multi', label: 'Provided multi-crate selector', badge: 'provided' },
+  { value: 'xalicrates:keys', label: 'Provided virtual keys menu', badge: 'provided' },
+  { value: 'xalicrates:crates', label: 'Provided crates hub menu', badge: 'provided' },
+  { value: 'xalicrates:history', label: 'Provided history menu', badge: 'provided' },
 ]
 
 const DEFAULT_WORLDS = ['world', 'world_nether', 'world_the_end']
@@ -243,22 +248,27 @@ function liveOr(key, fallback) {
 }
 
 function animationOptions(ctx) {
-  const builtins = new Set(ctx?.info?.builtinAnimations ?? ctx?.schema?.builtinAnimations ?? DEFAULT_BUILTIN_ANIMATIONS)
-  const customIds = Object.keys(ctx?.store?.animations ?? {}).sort()
+  const fallbacks = new Set(ctx?.info?.builtinAnimations ?? ctx?.schema?.builtinAnimations ?? DEFAULT_FALLBACK_ANIMATIONS)
+  const providedFiles = new Set(ctx?.info?.providedAnimations ?? ctx?.schema?.providedAnimations ?? DEFAULT_PROVIDED_ANIMATIONS)
+  const isProvided = (id) => providedFiles.has(id) || fallbacks.has(id)
+  const fileIds = Object.keys(ctx?.store?.animations ?? {}).sort()
   const out = []
   const seen = new Set()
-  for (const id of customIds) {
+  for (const id of fileIds) {
     seen.add(id)
     const anim = ctx?.store?.animations?.[id]
     const type = String(anim?.type ?? 'STAGES').toUpperCase()
-    const isBuiltin = builtins.has(id)
     const stages = anim?.stages?.length ?? 0
     const meta = type === 'STAGES' ? (stages ? `${stages} stages` : '') : type.toLowerCase().replaceAll('_', '-')
-    out.push({ value: id, meta, badge: isBuiltin ? 'built-in' : 'custom' })
+    out.push({ value: id, meta, badge: isProvided(id) ? 'provided' : 'custom' })
   }
-  for (const id of [...builtins].sort()) {
+  for (const id of [...fallbacks].sort()) {
     if (seen.has(id)) continue
-    out.push({ value: id, badge: 'built-in' })
+    if (id === 'instant') {
+      out.push({ value: id, label: 'No animation', badge: 'built-in' })
+    } else {
+      out.push({ value: id, meta: 'default', badge: 'provided' })
+    }
   }
   return out
 }
@@ -336,7 +346,7 @@ function menuOptions() {
   if (liveRegistries.menus.length > 0) {
     return liveRegistries.menus.map((id) => ({
       value: id,
-      badge: id.startsWith('xalicrates:') ? 'built-in' : 'server',
+      badge: id.startsWith('xalicrates:') ? 'provided' : 'server',
     }))
   }
   return DEFAULT_MENUS

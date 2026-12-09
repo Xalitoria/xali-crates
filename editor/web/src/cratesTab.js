@@ -188,8 +188,16 @@ export class CratesTab {
     const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:14px' })
     const info = this.getInfo()
     const ctx = this.formCtx(activeId)
-    const builtinCount = (info?.builtinAnimations ?? this.schema?.builtinAnimations ?? []).length
-    const customCount = Object.keys(this.store.animations).length
+    const fallbackIds = info?.builtinAnimations ?? this.schema?.builtinAnimations ?? []
+    const providedFileIds = info?.providedAnimations ?? this.schema?.providedAnimations ?? []
+    const providedSet = new Set([...fallbackIds, ...providedFileIds])
+    const allAnimIds = new Set([...fallbackIds, ...Object.keys(this.store.animations)])
+    let providedCount = 0
+    let customCount = 0
+    for (const id of allAnimIds) {
+      if (providedSet.has(id)) providedCount += 1
+      else customCount += 1
+    }
 
     wrap.append(el('div', { class: 'card' },
       el('div', { class: 'card-head' }, el('h3', {}, 'General')),
@@ -213,7 +221,7 @@ export class CratesTab {
       el('div', { class: 'card-head' },
         el('h3', {}, 'Opening & Animation'),
         el('span', { class: 'muted', style: 'font-size:12px' },
-          customCount > 0 ? `${builtinCount} built-in · ${customCount} custom` : `${builtinCount} built-in`),
+          customCount > 0 ? `${providedCount} provided · ${customCount} custom` : `${providedCount} provided`),
       ),
       renderObjectForm({
         schema: this.schema,

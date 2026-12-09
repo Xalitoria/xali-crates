@@ -29,6 +29,8 @@ class SchemaTest {
         assertTrue("AnimationConfig" in parsed.types)
         assertTrue("AnimationStage" in parsed.types)
         assertTrue("csgo" in parsed.builtinAnimations)
+        assertTrue("csgo" in parsed.providedAnimations)
+        assertTrue("starburst" in parsed.providedAnimations)
         val rewardFields = parsed.types.getValue("RewardConfig").fields.associateBy { it.key }
         assertTrue("weight" in rewardFields)
         assertTrue("display-item" in rewardFields)

@@ -3,8 +3,14 @@ import assert from 'node:assert/strict'
 import { clearLiveRegistries, resolveSuggestions, setLiveRegistries } from '../src/suggestions.js'
 
 const sampleCtx = () => ({
-  info: { builtinAnimations: ['csgo', 'instant', 'roulette'] },
-  schema: { builtinAnimations: ['csgo', 'instant', 'roulette'] },
+  info: {
+    builtinAnimations: ['csgo', 'instant', 'roulette'],
+    providedAnimations: ['csgo', 'roulette', 'starburst'],
+  },
+  schema: {
+    builtinAnimations: ['csgo', 'instant', 'roulette'],
+    providedAnimations: ['csgo', 'roulette', 'starburst'],
+  },
   activeCrateId: 'starter',
   activeRewardId: 'hero_blade',
   activeAnimationId: 'starburst',
@@ -27,24 +33,36 @@ const sampleCtx = () => ({
       hub: { 'display-name': '&eHub', enabled: true, 'multi-crate': { enabled: true }, rewards: {} },
     },
     animations: {
+      csgo: { type: 'CSGO', csgo: { 'spin-steps': 30 } },
       starburst: {
         symbols: { 'reward-symbols': ['R1', 'R2'] },
         fillers: { F: { material: 'purple_stained_glass_pane' }, G: { material: 'gold_block' } },
         stages: [{}, {}, {}],
       },
+      vip_spin: { type: 'CSGO', csgo: { 'spin-steps': 40 } },
     },
   },
 })
 
-test('resolveSuggestions lists built-in and custom animations for OpeningConfig.animation', () => {
+test('resolveSuggestions distinguishes provided, custom, fallback, and instant animations', () => {
   const fn = resolveSuggestions({ typeName: 'OpeningConfig', fieldKey: 'animation', ctx: sampleCtx() })
   assert.ok(fn)
   const opts = fn()
-  const custom = opts.find((o) => o.value === 'starburst')
-  const builtin = opts.find((o) => o.value === 'csgo')
+  const starburst = opts.find((o) => o.value === 'starburst')
+  const csgo = opts.find((o) => o.value === 'csgo')
+  const roulette = opts.find((o) => o.value === 'roulette')
+  const instant = opts.find((o) => o.value === 'instant')
+  const custom = opts.find((o) => o.value === 'vip_spin')
+  assert.equal(starburst?.badge, 'provided')
+  assert.equal(starburst?.meta, '3 stages')
+  assert.equal(csgo?.badge, 'provided')
+  assert.equal(csgo?.meta, 'csgo')
+  assert.equal(roulette?.badge, 'provided')
+  assert.equal(roulette?.meta, 'default')
+  assert.equal(instant?.badge, 'built-in')
+  assert.equal(instant?.label, 'No animation')
   assert.equal(custom?.badge, 'custom')
-  assert.equal(custom?.meta, '3 stages')
-  assert.equal(builtin?.badge, 'built-in')
+  assert.equal(custom?.meta, 'csgo')
 })
 
 test('resolveSuggestions provides crate-scoped tiers, rewards, and other crates', () => {
@@ -97,7 +115,7 @@ test('resolveSuggestions covers Minecraft enum-like strings and merges live serv
   assert.ok(resolveSuggestions({ typeName: 'FireworkConfig', fieldKey: 'shape' })().some((o) => o.value === 'STAR'))
   assert.ok(resolveSuggestions({ typeName: 'FireworkConfig', fieldKey: 'colors', kind: 'list' })().some((o) => o.value === 'AQUA' && o.swatch))
   assert.ok(resolveSuggestions({ typeName: 'CrateItem', fieldKey: 'flags', kind: 'list' })().some((o) => o.value === 'HIDE_ENCHANTS'))
-  assert.ok(resolveSuggestions({ typeName: 'CrateMenusConfig', fieldKey: 'preview' })().some((o) => o.value === 'xalicrates:preview'))
+  assert.ok(resolveSuggestions({ typeName: 'CrateMenusConfig', fieldKey: 'preview' })().some((o) => o.value === 'xalicrates:preview' && o.badge === 'provided'))
   assert.ok(resolveSuggestions({ typeName: 'LuckyChestConfig', fieldKey: 'worlds', kind: 'list' })().includes('world'))
 
   setLiveRegistries({
@@ -110,7 +128,10 @@ test('resolveSuggestions covers Minecraft enum-like strings and merges live serv
   assert.deepEqual(resolveSuggestions({ typeName: 'CostConfig', fieldKey: 'currency' })().map((o) => o.value), ['gems', 'coins'])
   assert.deepEqual(resolveSuggestions({ typeName: 'RewardRedeemConfig', fieldKey: 'voucher' })().map((o) => o.value), ['vip_rank'])
   assert.deepEqual(resolveSuggestions({ typeName: 'LuckyChestConfig', fieldKey: 'worlds', kind: 'list' })(), ['survival', 'spawn'])
-  assert.deepEqual(resolveSuggestions({ typeName: 'CrateMenusConfig', fieldKey: 'preview' })().map((o) => o.value), ['xalicrates:preview', 'custom:crates'])
+  const liveMenus = resolveSuggestions({ typeName: 'CrateMenusConfig', fieldKey: 'preview' })()
+  assert.deepEqual(liveMenus.map((o) => o.value), ['xalicrates:preview', 'custom:crates'])
+  assert.equal(liveMenus.find((o) => o.value === 'xalicrates:preview')?.badge, 'provided')
+  assert.equal(liveMenus.find((o) => o.value === 'custom:crates')?.badge, 'server')
 
   clearLiveRegistries()
 })

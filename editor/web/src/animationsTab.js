@@ -315,7 +315,7 @@ export class AnimationsTab {
           onClick: async () => {
             const ok = await confirmModal({
               title: `Delete animation '${activeId}'?`,
-              message: `This removes animations/${activeId}.yml (built-in ids fall back to config.yml defaults).`,
+              message: `This removes animations/${activeId}.yml (provided engine ids fall back to config.yml defaults and can be restored with /xalicrates animations reset).`,
               confirmText: 'Delete Animation',
               danger: true,
             })

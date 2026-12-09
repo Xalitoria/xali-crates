@@ -17,8 +17,10 @@ data class SchemaFile(
     val crateRoot: String,
     /** Root type name for `animations/<id>.yml`. */
     val animationRoot: String,
-    /** Built-in animation identifiers accepted in `opening.animation`. */
+    /** Fallback-valid animation identifiers accepted in `opening.animation` even without a file in `animations/`. */
     val builtinAnimations: List<String>,
+    /** Provided editable animation files seeded into `animations/` on startup. */
+    val providedAnimations: List<String> = [],
     /** Every serializable class reachable from [crateRoot] or [animationRoot]. */
     val types: Map<String, TypeDef>,
 )

@@ -9,6 +9,7 @@ import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
 import mc.xalitoria.crates.paper.data.model.Validation
+import mc.xalitoria.crates.paper.service.CrateRegistry
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.Particle
@@ -171,6 +172,7 @@ internal class EditorApi(
                 crates = files.listCrates(),
                 animations = files.listAnimations(),
                 builtinAnimations = Validation.BUILTIN_ANIMATIONS.sorted(),
+                providedAnimations = CrateRegistry.DEFAULT_ANIMATION_NAMES.sorted(),
                 pack = packFile != null || packs.packUrl() != null,
                 packSize = packFile?.let { runCatching { Files.size(it) }.getOrNull() },
                 packHash = packs.packHash(),

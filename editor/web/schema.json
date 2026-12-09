@@ -15,6 +15,19 @@
     "roulette",
     "slot-machine"
   ],
+  "providedAnimations": [
+    "choose",
+    "csgo",
+    "discover",
+    "discover-eula",
+    "enclose",
+    "match",
+    "menu",
+    "open-chest",
+    "roulette",
+    "slot-machine",
+    "starburst"
+  ],
   "types": {
     "AmbientEffectsConfig": {
       "doc": "Ambient effects played continuously around placed crates.",
@@ -35,7 +48,7 @@
       ]
     },
     "AnimationConfig": {
-      "doc": "Root configuration of a crate animation (`plugins/XaliCrates/animations/<id>.yml`).\n\nDefaults to `type: STAGES` (custom 9xN stage grid); setting `type` to any built-in engine (`CSGO`, `ROULETTE`, `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`) runs that engine with the matching settings block in this file.",
+      "doc": "Root configuration of a crate animation (`plugins/XaliCrates/animations/<id>.yml`).\n\nDefaults to `type: STAGES` (custom 9xN stage grid); setting `type` to any provided procedural engine (`CSGO`, `ROULETTE`, `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`) runs that engine with the matching settings block in this file.",
       "fields": [
         {
           "key": "type",
@@ -57,7 +70,7 @@
           },
           "required": false,
           "default": "STAGES",
-          "doc": "Execution engine: `STAGES` for a custom stage grid, or a built-in engine such as `CSGO`, `ROULETTE`, `DISCOVER`."
+          "doc": "Execution engine: `STAGES` for a custom 9xN stage grid, or a provided procedural engine such as `CSGO`, `ROULETTE`, `DISCOVER`."
         },
         {
           "key": "inventory-title",
@@ -2406,7 +2419,7 @@
           },
           "required": false,
           "default": "csgo",
-          "doc": "Animation id: built-in (`instant`, `open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`) or a custom animation file from `animations/`."
+          "doc": "Animation id: `instant`, a provided animation (`open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`), or a custom animation file from `animations/`."
         },
         {
           "key": "inventory-title",

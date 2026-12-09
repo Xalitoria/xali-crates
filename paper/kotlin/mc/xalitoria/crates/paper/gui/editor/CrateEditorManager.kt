@@ -207,9 +207,9 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         screen.put(12, toggle("Require Key", crate.key.required, Material.TRIPWIRE_HOOK)) { p, _, _ ->
             change(p) { it.copy(key = it.key.copy(required = !it.key.required)) }
         }
-        screen.put(13, button(Material.NETHER_STAR, "&eAnimation: &f${crate.opening.animation}", ["&7Left-click to cycle built-in and custom ones", "&7Right-click to type an id"])) { p, click, _ ->
+        screen.put(13, button(Material.NETHER_STAR, "&eAnimation: &f${crate.opening.animation}", ["&7Left-click to cycle provided and custom ones", "&7Right-click to type an id"])) { p, click, _ ->
             if (click.isRightClick) {
-                ask(p, "the animation id (built-in or a file in animations/)", crate.opening.animation) { c, input ->
+                ask(p, "the animation id (instant, provided, or a file in animations/)", crate.opening.animation) { c, input ->
                     val name = input.lowercase()
                     c.copy(opening = c.opening.copy(animation = name)).takeIf { name in animationIds() }
                 }

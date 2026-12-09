@@ -407,13 +407,13 @@ data class AnimationEndEffects(
 /**
  * Root configuration of a crate animation (`plugins/XaliCrates/animations/<id>.yml`).
  *
- * Defaults to `type: STAGES` (custom 9xN stage grid); setting `type` to any built-in engine (`CSGO`, `ROULETTE`,
+ * Defaults to `type: STAGES` (custom 9xN stage grid); setting `type` to any provided procedural engine (`CSGO`, `ROULETTE`,
  * `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`) runs that engine
  * with the matching settings block in this file.
  */
 @Serializable
 data class AnimationConfig(
-    /** Execution engine: `STAGES` for a custom stage grid, or a built-in engine such as `CSGO`, `ROULETTE`, `DISCOVER`. */
+    /** Execution engine: `STAGES` for a custom 9xN stage grid, or a provided procedural engine such as `CSGO`, `ROULETTE`, `DISCOVER`. */
     val type: AnimationType = AnimationType.STAGES,
     /** Optional default inventory title for this animation (null inherits the crate's `opening.inventory-title`). Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`. */
     @SerialName("inventory-title")

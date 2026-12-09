@@ -51,6 +51,7 @@ internal object Wire {
     val crates: List<String>,
     val animations: List<String>,
     val builtinAnimations: List<String>,
+    val providedAnimations: List<String> = [],
     val pack: Boolean = false,
     val packSize: Long? = null,
     val packHash: String? = null,

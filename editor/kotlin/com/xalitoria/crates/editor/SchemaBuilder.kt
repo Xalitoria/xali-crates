@@ -15,6 +15,7 @@ import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.Validation
 import mc.xalitoria.crates.paper.data.model.Within
 import mc.xalitoria.crates.paper.data.model.WithinRange
+import mc.xalitoria.crates.paper.service.CrateRegistry
 
 /**
  * Walks the kotlinx.serialization descriptors of [CrateConfig] and [AnimationConfig], pairing every field with its
@@ -35,6 +36,7 @@ class SchemaBuilder(
             crateRoot = crateRoot,
             animationRoot = animationRoot,
             builtinAnimations = Validation.BUILTIN_ANIMATIONS.sorted(),
+            providedAnimations = CrateRegistry.DEFAULT_ANIMATION_NAMES.sorted(),
             types = types,
         )
     }
