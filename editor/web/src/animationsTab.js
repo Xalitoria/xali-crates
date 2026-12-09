@@ -534,11 +534,13 @@ export class AnimationsTab {
     const right = el('aside', { class: 'sidebar right' })
     right.append(el('div', { class: 'side-head' }, el('h2', {}, 'Animation Settings')))
     const rBody = el('div', { class: 'side-body', style: 'padding:12px', 'data-scroll-key': 'anims-right' })
+    const animCtx = { store: this.store, info, schema: this.schema, activeAnimationId: activeId }
     rBody.append(renderObjectForm({
       schema: this.schema,
       typeName: 'AnimationConfig',
       value: anim,
       readOnly,
+      ctx: animCtx,
       excludeKeys: ['stages'],
       onChange: (next) => mutate((a) => {
         const keepStages = a.stages
@@ -751,6 +753,7 @@ export class AnimationsTab {
         typeName: 'AnimationStage',
         value: stage,
         readOnly: live.readOnly,
+        ctx: { store: this.store, info: this.getInfo(), schema: this.schema, activeAnimationId: live.activeId },
         excludeKeys: ['grid'],
         onChange: (nextStage) => {
           this.stopPlayback()

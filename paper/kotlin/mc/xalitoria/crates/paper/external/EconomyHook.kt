@@ -24,6 +24,13 @@ class EconomyHook private constructor(
 
     val available: Boolean get() = unlocked != null || legacy != null
 
+    /** Returns multi-currency names reported by VaultUnlocked, or an empty list when using single-currency Vault. */
+    fun currencies(): List<String> = runCatching {
+        val eco = unlocked ?: return []
+        if (!eco.hasMultiCurrencySupport()) return []
+        eco.currencies().filter { it.isNotBlank() }.distinct().sorted()
+    }.getOrDefault([])
+
     fun has(player: Player, amount: Double, currency: String = ""): Boolean {
         if (!amount.isFinite()) return false
         if (amount <= 0.0) return true

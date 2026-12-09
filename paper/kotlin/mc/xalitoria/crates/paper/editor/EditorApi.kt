@@ -48,7 +48,7 @@ internal class EditorApi(
 ) {
     private val packs = EditorPacks(plugin)
     @Volatile
-    private var cachedRegistries: Reply? = null
+    private var cachedStaticRegistries: Map<String, List<String>>? = null
 
     /** Incoming HTTP or relay API request dispatched to [EditorApi.handle]. */
     data class Call(
@@ -185,37 +185,59 @@ internal class EditorApi(
     }
 
     private fun registries(): Reply {
-        cachedRegistries?.let { return it }
-        val access = RegistryAccess.registryAccess()
-        val materials = Material.entries.filter { it.isItem && !it.isLegacy }.map { it.key.key }.sorted()
-        val sounds = runCatching {
-            access.getRegistry(RegistryKey.SOUND_EVENT).keyStream().map { it.value() }.toList().sorted()
-        }.getOrDefault([])
-        val particles = Particle.entries.map { it.key.key }.sorted()
-        val enchantments = runCatching {
-            access.getRegistry(RegistryKey.ENCHANTMENT).keyStream().map { it.value() }.toList().sorted()
-        }.getOrDefault([])
-        val entities = runCatching {
-            access.getRegistry(RegistryKey.ENTITY_TYPE).keyStream().map { it.value() }.toList().sorted()
-        }.getOrDefault([])
-        val potionEffects = runCatching {
-            access.getRegistry(RegistryKey.MOB_EFFECT).keyStream().map { it.value() }.toList().sorted()
-        }.getOrDefault([])
+        val staticRegs = cachedStaticRegistries ?: run {
+            val access = RegistryAccess.registryAccess()
+            val materials = Material.entries.filter { it.isItem && !it.isLegacy }.map { it.key.key }.sorted()
+            val blocks = Material.entries.filter { it.isBlock && !it.isLegacy }.map { it.key.key }.sorted()
+            val sounds = runCatching {
+                access.getRegistry(RegistryKey.SOUND_EVENT).keyStream().map { it.value() }.toList().sorted()
+            }.getOrDefault([])
+            val particles = Particle.entries.map { it.key.key }.sorted()
+            val enchantments = runCatching {
+                access.getRegistry(RegistryKey.ENCHANTMENT).keyStream().map { it.value() }.toList().sorted()
+            }.getOrDefault([])
+            val entities = runCatching {
+                access.getRegistry(RegistryKey.ENTITY_TYPE).keyStream().map { it.value() }.toList().sorted()
+            }.getOrDefault([])
+            val potionEffects = runCatching {
+                access.getRegistry(RegistryKey.MOB_EFFECT).keyStream().map { it.value() }.toList().sorted()
+            }.getOrDefault([])
+            val attributes = runCatching {
+                access.getRegistry(RegistryKey.ATTRIBUTE).keyStream().map { it.value() }.toList().sorted()
+            }.getOrDefault([])
+            val bannerPatterns = runCatching {
+                access.getRegistry(RegistryKey.BANNER_PATTERN).keyStream().map { it.value() }.toList().sorted()
+            }.getOrDefault([])
+            mapOf(
+                "materials" to materials,
+                "blocks" to blocks,
+                "sounds" to sounds,
+                "particles" to particles,
+                "enchantments" to enchantments,
+                "entities" to entities,
+                "potionEffects" to potionEffects,
+                "attributes" to attributes,
+                "bannerPatterns" to bannerPatterns,
+            ).also { cachedStaticRegistries = it }
+        }
+
+        val worlds = runCatching { Bukkit.getWorlds().map { it.name }.sorted() }.getOrDefault([])
+        val menus = plugin.menuHook?.menus ?: []
+        val vouchers = runCatching { plugin.redeemHook?.vouchers?.sorted() ?: [] }.getOrDefault([])
+        val currencies = plugin.economyHook?.currencies() ?: []
 
         return json(
             200,
             RegistriesReply(
-                mapOf(
-                    "materials" to materials,
-                    "sounds" to sounds,
-                    "particles" to particles,
-                    "enchantments" to enchantments,
-                    "entities" to entities,
-                    "potionEffects" to potionEffects,
+                staticRegs + mapOf(
+                    "worlds" to worlds,
+                    "menus" to menus,
+                    "vouchers" to vouchers,
+                    "currencies" to currencies,
                 ),
             ),
-            cache = "private, max-age=300",
-        ).also { cachedRegistries = it }
+            cache = "private, max-age=60",
+        )
     }
 
     private fun handlePack(call: Call): Reply {

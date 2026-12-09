@@ -178,7 +178,12 @@ export async function boot() {
     // Fetch server registries, glyphs, custom item metadata, and pack in the background.
     const allAnims = () => [...new Set([...(info.builtinAnimations ?? schema.builtinAnimations ?? []), ...Object.keys(store.animations)])].sort()
     syncRegistryDatalists({ animations: allAnims() })
-    nextSource.registries().then((regs) => { if (source === nextSource) syncRegistryDatalists({ ...regs, animations: allAnims() }) }).catch(() => {})
+    nextSource.registries().then((regs) => {
+      if (source === nextSource) {
+        syncRegistryDatalists({ ...regs, animations: allAnims() })
+        if (regs && Object.keys(regs).length > 0) render()
+      }
+    }).catch(() => {})
     nextSource.glyphs().then((list) => { if (source === nextSource) { renderEnv.glyphCatalog = list ?? []; render() } }).catch(() => {})
     loadServerPack(info, nextSource).catch(() => {})
 

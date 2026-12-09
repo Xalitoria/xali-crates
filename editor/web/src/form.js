@@ -1,25 +1,14 @@
 // Schema-driven form renderer for any TypeDef in schema.json, with live Minecraft bitmap text previews
-// (updating in-place on keystrokes without losing focus) and live server registry datalists.
+// (updating in-place on keystrokes without losing focus) and tab-completion comboboxes for dynamic values.
 
 import { defaultForType, defaultObject, typeDef } from './schema.js'
 import { renderEnv } from './renderer.js'
+import { createCombobox, normalizeOption } from './shared/combobox.js'
 import { doc } from './shared/dom.js'
 import { renderMcTextCanvas } from './shared/textpreview.js'
+import { resolveSuggestions, setLiveRegistries } from './suggestions.js'
 
 const MC_TEXT_KEYS = new Set(['name', 'display-name', 'inventory-title', 'entity-name', 'reward-line', 'value', 'lore', 'lines', 'prefixes'])
-const DATALIST_MAP = {
-  material: 'reg-materials',
-  sound: 'reg-sounds',
-  entity: 'reg-entities',
-  animation: 'reg-animations',
-}
-const LIST_DATALIST_MAP = {
-  blocks: 'reg-materials',
-  'potion-effects': 'reg-potion-effects',
-}
-const MAP_KEY_DATALIST_MAP = {
-  enchantments: 'reg-enchantments',
-}
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag)
@@ -38,31 +27,9 @@ export function el(tag, attrs = {}, ...children) {
   return node
 }
 
-/** Ensures global <datalist> elements exist for live server registries (materials, sounds, particles, entities, enchantments, potionEffects, animations). */
+/** Updates cached live server registries used by combobox suggestions. */
 export function syncRegistryDatalists(registries) {
-  const map = {
-    'reg-materials': registries?.materials ?? [],
-    'reg-sounds': registries?.sounds ?? [],
-    'reg-particles': registries?.particles ?? [],
-    'reg-entities': registries?.entities ?? [],
-    'reg-enchantments': registries?.enchantments ?? [],
-    'reg-potion-effects': registries?.potionEffects ?? [],
-    ...(registries?.animations ? { 'reg-animations': registries.animations } : {}),
-  }
-  for (const [id, items] of Object.entries(map)) {
-    let dl = document.getElementById(id)
-    if (!dl) {
-      dl = document.createElement('datalist')
-      dl.id = id
-      document.body.append(dl)
-    }
-    const opts = items.map((item) => {
-      const opt = document.createElement('option')
-      opt.value = item
-      return opt
-    })
-    dl.replaceChildren(...opts)
-  }
+  setLiveRegistries(registries)
 }
 
 function attachLivePreview(input, initialValue, color) {
@@ -82,7 +49,7 @@ function attachLivePreview(input, initialValue, color) {
  * Renders a schema-driven object form for `typeName`.
  * `onChange(nextObject)` is called whenever any field commits a change.
  */
-export function renderObjectForm({ schema, typeName, value, onChange, readOnly = false, excludeKeys = [], onlyKeys = null }) {
+export function renderObjectForm({ schema, typeName, value, onChange, readOnly = false, excludeKeys = [], onlyKeys = null, ctx = null }) {
   const def = typeDef(schema, typeName)
   const container = el('div', { class: 'form-object' })
   if (!def) return container
@@ -124,6 +91,7 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
           typeName: field.type.type,
           value: fieldVal ?? defaultObject(schema, field.type.type),
           readOnly,
+          ctx,
           onChange: (nextSub) => onChange({ ...obj, [field.key]: nextSub }),
         }))
       }
@@ -201,24 +169,33 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
         },
       }))
     } else if (field.type.kind === 'string') {
-      const listId = typeName === 'ParticleConfig' && field.key === 'type'
-        ? 'reg-particles'
-        : typeName === 'OpeningConfig' && field.key === 'animation'
-          ? 'reg-animations'
-          : (field.key === 'animation' ? undefined : DATALIST_MAP[field.key])
       const initial = fieldVal ?? (field.nullable ? '' : (field.default ?? ''))
-      const input = el('input', {
-        type: 'text',
-        value: initial,
-        placeholder: field.nullable ? '(not set)' : '',
-        list: listId,
-        disabled: readOnly,
-        onChange: (e) => {
-          const v = e.target.value
-          setField(field.nullable && v === '' ? null : v)
-        },
-      })
-      ctrl.append(input)
+      const suggest = resolveSuggestions({ typeName, fieldKey: field.key, kind: 'field', ctx })
+      let input
+      if (suggest) {
+        const combo = createCombobox({
+          value: initial,
+          placeholder: field.nullable ? '(not set)' : '',
+          disabled: readOnly,
+          options: suggest,
+          ariaLabel: field.key,
+          onCommit: (v) => setField(field.nullable && v === '' ? null : v),
+        })
+        input = combo.input
+        ctrl.append(combo)
+      } else {
+        input = el('input', {
+          type: 'text',
+          value: initial,
+          placeholder: field.nullable ? '(not set)' : '',
+          disabled: readOnly,
+          onChange: (e) => {
+            const v = e.target.value
+            setField(field.nullable && v === '' ? null : v)
+          },
+        })
+        ctrl.append(input)
+      }
       const isActionCommand = typeName === 'CrateActionConfig' && field.key === 'value' && (obj.type === 'COMMAND' || obj.type === 'PLAYER_COMMAND')
       if (MC_TEXT_KEYS.has(field.key) && !isActionCommand) {
         ctrl.append(attachLivePreview(input, initial, field.key === 'lore' ? '#aa00aa' : '#ffffff'))
@@ -226,21 +203,25 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
     } else if (field.type.kind === 'list') {
       ctrl.append(renderListEditor({
         schema,
+        typeName,
         fieldKey: field.key,
         itemType: field.type.of,
         min: field.min,
         max: field.max,
         items: Array.isArray(fieldVal) ? fieldVal : [],
         readOnly,
+        ctx,
         onChange: setField,
       }))
     } else if (field.type.kind === 'map') {
       ctrl.append(renderMapEditor({
         schema,
+        typeName,
         fieldKey: field.key,
         valueType: field.type.of,
         map: fieldVal && typeof fieldVal === 'object' ? fieldVal : {},
         readOnly,
+        ctx,
         onChange: setField,
       }))
     } else {
@@ -260,9 +241,11 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
   return container
 }
 
-function renderListEditor({ schema, fieldKey, itemType, min, max, items, readOnly, onChange }) {
+function renderListEditor({ schema, typeName, fieldKey, itemType, min, max, items, readOnly, ctx, onChange }) {
   const box = el('div', { class: 'list-box' })
-  const listId = LIST_DATALIST_MAP[fieldKey]
+  const suggest = itemType.kind === 'string'
+    ? resolveSuggestions({ typeName, fieldKey, kind: 'list', ctx })
+    : null
   items.forEach((item, idx) => {
     const row = el('div', { class: 'list-row' })
     const updateAt = (next) => {
@@ -272,9 +255,9 @@ function renderListEditor({ schema, fieldKey, itemType, min, max, items, readOnl
     }
     if (itemType.kind === 'object') {
       const card = el('details', { class: 'nested', open: items.length <= 3 })
-      card.append(el('summary', {}, `#${idx + 1} ${item?.type ?? item?.sound ?? item?.material ?? itemType.type}`))
+      card.append(el('summary', {}, `#${idx + 1} ${item?.type ?? item?.sound ?? item?.material ?? item?.effect ?? item?.attribute ?? item?.pattern ?? itemType.type}`))
       const body = el('div', { class: 'nested-body' })
-      body.append(renderObjectForm({ schema, typeName: itemType.type, value: item, readOnly, onChange: updateAt }))
+      body.append(renderObjectForm({ schema, typeName: itemType.type, value: item, readOnly, ctx, onChange: updateAt }))
       card.append(body)
       row.append(card)
     } else if (itemType.kind === 'int' || itemType.kind === 'number') {
@@ -292,14 +275,26 @@ function renderListEditor({ schema, fieldKey, itemType, min, max, items, readOnl
       }))
     } else {
       const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:3px' })
-      const input = el('input', {
-        type: 'text',
-        value: item ?? '',
-        list: listId,
-        disabled: readOnly,
-        onChange: (e) => updateAt(e.target.value),
-      })
-      wrap.append(input)
+      let input
+      if (suggest) {
+        const combo = createCombobox({
+          value: item ?? '',
+          disabled: readOnly,
+          options: suggest,
+          ariaLabel: `${fieldKey} item ${idx + 1}`,
+          onCommit: (v) => updateAt(v),
+        })
+        input = combo.input
+        wrap.append(combo)
+      } else {
+        input = el('input', {
+          type: 'text',
+          value: item ?? '',
+          disabled: readOnly,
+          onChange: (e) => updateAt(e.target.value),
+        })
+        wrap.append(input)
+      }
       if (MC_TEXT_KEYS.has(fieldKey)) {
         wrap.append(attachLivePreview(input, item ?? '', fieldKey === 'lore' ? '#aa00aa' : '#ffffff'))
       }
@@ -335,28 +330,42 @@ function renderListEditor({ schema, fieldKey, itemType, min, max, items, readOnl
   return box
 }
 
-function renderMapEditor({ schema, fieldKey, valueType, map, readOnly, onChange }) {
+function renderMapEditor({ schema, typeName, fieldKey, valueType, map, readOnly, ctx, onChange }) {
   const box = el('div', { class: 'map-box' })
-  const keyListId = MAP_KEY_DATALIST_MAP[fieldKey]
+  const keySuggest = resolveSuggestions({ typeName, fieldKey, kind: 'map-key', ctx })
   for (const [k, v] of Object.entries(map)) {
     const entry = el('div', { class: 'map-entry' })
     const head = el('div', { class: 'map-entry-head' })
-    head.append(el('input', {
-      type: 'text',
-      value: k,
-      list: keyListId,
-      disabled: readOnly,
-      onChange: (e) => {
-        const nk = e.target.value.trim()
-        if (!nk || nk === k || nk === '__proto__' || nk === 'constructor' || nk === 'prototype' || Object.hasOwn(map, nk)) {
-          e.target.value = k
-          return
-        }
-        const next = {}
-        for (const [ek, ev] of Object.entries(map)) next[ek === k ? nk : ek] = ev
-        onChange(next)
-      },
-    }))
+    const renameKey = (raw, revert) => {
+      const nk = String(raw ?? '').trim()
+      if (!nk || nk === k || nk === '__proto__' || nk === 'constructor' || nk === 'prototype' || Object.hasOwn(map, nk)) {
+        revert()
+        return
+      }
+      const next = {}
+      for (const [ek, ev] of Object.entries(map)) next[ek === k ? nk : ek] = ev
+      onChange(next)
+    }
+    if (keySuggest) {
+      const combo = createCombobox({
+        value: k,
+        disabled: readOnly,
+        ariaLabel: `${fieldKey} key`,
+        options: () => keySuggest().filter((opt) => {
+          const val = normalizeOption(opt)?.value
+          return val && (val === k || !Object.hasOwn(map, val))
+        }),
+        onCommit: (nk) => renameKey(nk, () => { combo.input.value = k }),
+      })
+      head.append(combo)
+    } else {
+      head.append(el('input', {
+        type: 'text',
+        value: k,
+        disabled: readOnly,
+        onChange: (e) => renameKey(e.target.value, () => { e.target.value = k }),
+      }))
+    }
     if (!readOnly) {
       head.append(el('button', {
         class: 'small danger',
@@ -374,6 +383,7 @@ function renderMapEditor({ schema, fieldKey, valueType, map, readOnly, onChange 
         typeName: valueType.type,
         value: v,
         readOnly,
+        ctx,
         onChange: (nextVal) => onChange({ ...map, [k]: nextVal }),
       }))
     } else {
@@ -399,9 +409,22 @@ function renderMapEditor({ schema, fieldKey, valueType, map, readOnly, onChange 
       class: 'small',
       style: 'align-self:start',
       onClick: () => {
-        let idx = Object.keys(map).length + 1
-        while (map[`entry_${idx}`] !== undefined) idx++
-        onChange({ ...map, [`entry_${idx}`]: defaultForType(schema, valueType) })
+        let nextKey = null
+        if (keySuggest) {
+          for (const opt of keySuggest()) {
+            const candidate = normalizeOption(opt)?.value
+            if (candidate && !Object.hasOwn(map, candidate)) {
+              nextKey = candidate
+              break
+            }
+          }
+        }
+        if (!nextKey) {
+          let idx = Object.keys(map).length + 1
+          while (map[`entry_${idx}`] !== undefined) idx++
+          nextKey = `entry_${idx}`
+        }
+        onChange({ ...map, [nextKey]: defaultForType(schema, valueType) })
       },
     }, '+ Add Entry'))
   }

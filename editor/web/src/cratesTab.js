@@ -164,20 +164,32 @@ export class CratesTab {
     }
     main.append(subtabs)
 
-    if (this.subtab === 'overview') main.append(this.renderOverview(crate, mutate, readOnly))
-    else if (this.subtab === 'items') main.append(this.renderItemsAndHologram(crate, mutate, readOnly))
-    else if (this.subtab === 'rewards') main.append(this.renderRewards(crate, mutate, readOnly))
-    else if (this.subtab === 'effects') main.append(this.renderEffects(crate, mutate, readOnly))
-    else if (this.subtab === 'extras') main.append(this.renderExtras(crate, mutate, readOnly))
+    if (this.subtab === 'overview') main.append(this.renderOverview(activeId, crate, mutate, readOnly))
+    else if (this.subtab === 'items') main.append(this.renderItemsAndHologram(activeId, crate, mutate, readOnly))
+    else if (this.subtab === 'rewards') main.append(this.renderRewards(activeId, crate, mutate, readOnly))
+    else if (this.subtab === 'effects') main.append(this.renderEffects(activeId, crate, mutate, readOnly))
+    else if (this.subtab === 'extras') main.append(this.renderExtras(activeId, crate, mutate, readOnly))
 
     root.append(main)
     return root
   }
 
-  renderOverview(crate, mutate, readOnly) {
+  formCtx(activeCrateId, activeRewardId = null) {
+    return {
+      store: this.store,
+      info: this.getInfo(),
+      schema: this.schema,
+      activeCrateId,
+      activeRewardId,
+    }
+  }
+
+  renderOverview(activeId, crate, mutate, readOnly) {
     const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:14px' })
     const info = this.getInfo()
-    const allAnims = [...new Set([...(info?.builtinAnimations ?? []), ...Object.keys(this.store.animations)])].sort()
+    const ctx = this.formCtx(activeId)
+    const builtinCount = (info?.builtinAnimations ?? this.schema?.builtinAnimations ?? []).length
+    const customCount = Object.keys(this.store.animations).length
 
     wrap.append(el('div', { class: 'card' },
       el('div', { class: 'card-head' }, el('h3', {}, 'General')),
@@ -186,6 +198,7 @@ export class CratesTab {
         typeName: 'CrateConfig',
         value: crate,
         readOnly,
+        ctx,
         onlyKeys: ['enabled', 'display-name', 'obtain', 'permission'],
         onChange: (next) => mutate((c) => Object.assign(c, {
           enabled: next.enabled,
@@ -199,13 +212,15 @@ export class CratesTab {
     wrap.append(el('div', { class: 'card' },
       el('div', { class: 'card-head' },
         el('h3', {}, 'Opening & Animation'),
-        el('span', { class: 'muted', style: 'font-size:12px' }, `Available: ${allAnims.join(', ')}`),
+        el('span', { class: 'muted', style: 'font-size:12px' },
+          customCount > 0 ? `${builtinCount} built-in · ${customCount} custom` : `${builtinCount} built-in`),
       ),
       renderObjectForm({
         schema: this.schema,
         typeName: 'OpeningConfig',
         value: crate.opening ?? {},
         readOnly,
+        ctx,
         onChange: (next) => mutate((c) => { c.opening = next }),
       }),
     ))
@@ -218,6 +233,7 @@ export class CratesTab {
           typeName: 'CooldownConfig',
           value: crate.cooldown ?? {},
           readOnly,
+          ctx,
           onChange: (next) => mutate((c) => { c.cooldown = next }),
         }),
       ),
@@ -228,6 +244,7 @@ export class CratesTab {
           typeName: 'CostConfig',
           value: crate.cost ?? {},
           readOnly,
+          ctx,
           onChange: (next) => mutate((c) => { c.cost = next }),
         }),
       ),
@@ -240,6 +257,7 @@ export class CratesTab {
         typeName: 'RerollConfig',
         value: crate.reroll ?? {},
         readOnly,
+        ctx,
         onChange: (next) => mutate((c) => { c.reroll = next }),
       }),
     ))
@@ -251,6 +269,7 @@ export class CratesTab {
         typeName: 'MultiCrateConfig',
         value: crate['multi-crate'] ?? { enabled: false, crates: [] },
         readOnly,
+        ctx,
         onChange: (next) => mutate((c) => { c['multi-crate'] = next }),
       }),
     ))
@@ -270,8 +289,9 @@ export class CratesTab {
     )
   }
 
-  renderItemsAndHologram(crate, mutate, readOnly) {
+  renderItemsAndHologram(activeId, crate, mutate, readOnly) {
     const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:14px' })
+    const ctx = this.formCtx(activeId)
 
     // Live Hologram Preview
     const holoLines = crate.hologram?.lines ?? []
@@ -292,6 +312,7 @@ export class CratesTab {
         typeName: 'HologramConfig',
         value: crate.hologram ?? {},
         readOnly,
+        ctx,
         onChange: (next) => mutate((c) => { c.hologram = next }),
       }),
     ))
@@ -305,6 +326,7 @@ export class CratesTab {
           typeName: 'CrateItem',
           value: crate['crate-item'] ?? {},
           readOnly,
+          ctx,
           onChange: (next) => mutate((c) => { c['crate-item'] = next }),
         }),
         el('div', { class: 'card-head', style: 'margin-top:14px' }, el('h3', {}, 'Crate Item Protection')),
@@ -313,6 +335,7 @@ export class CratesTab {
           typeName: 'ItemProtectionOverride',
           value: crate['crate-protection'] ?? {},
           readOnly,
+          ctx,
           onChange: (next) => mutate((c) => { c['crate-protection'] = next }),
         }),
       ),
@@ -324,6 +347,7 @@ export class CratesTab {
           typeName: 'KeyConfig',
           value: crate.key ?? {},
           readOnly,
+          ctx,
           onChange: (next) => mutate((c) => { c.key = next }),
         }),
       ),
@@ -336,6 +360,7 @@ export class CratesTab {
         typeName: 'CrateDisplayConfig',
         value: crate.display ?? {},
         readOnly,
+        ctx,
         onChange: (next) => mutate((c) => { c.display = next }),
       }),
     ))
@@ -343,7 +368,7 @@ export class CratesTab {
     return wrap
   }
 
-  renderRewards(crate, mutate, readOnly) {
+  renderRewards(activeId, crate, mutate, readOnly) {
     const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:14px' })
     const rewards = crate.rewards ?? {}
     const entries = Object.entries(rewards)
@@ -537,6 +562,7 @@ export class CratesTab {
         typeName: 'RewardConfig',
         value: reward,
         readOnly,
+        ctx: this.formCtx(activeId, rid),
         onChange: (nextReward) => mutate((c) => { c.rewards[rid] = nextReward }),
       }))
     } else {
@@ -547,7 +573,8 @@ export class CratesTab {
     return wrap
   }
 
-  renderEffects(crate, mutate, readOnly) {
+  renderEffects(activeId, crate, mutate, readOnly) {
+    const ctx = this.formCtx(activeId)
     return el('div', { style: 'display:flex;flex-direction:column;gap:14px' },
       el('div', { class: 'card' },
         el('div', { class: 'card-head' }, el('h3', {}, 'Ambient Effects')),
@@ -556,6 +583,7 @@ export class CratesTab {
           typeName: 'AmbientEffectsConfig',
           value: crate.ambient ?? { particles: [] },
           readOnly,
+          ctx,
           onChange: (next) => mutate((c) => { c.ambient = next }),
         }),
       ),
@@ -566,6 +594,7 @@ export class CratesTab {
           typeName: 'OpenEffectsConfig',
           value: crate.effects ?? {},
           readOnly,
+          ctx,
           onChange: (next) => mutate((c) => { c.effects = next }),
         }),
       ),
@@ -576,6 +605,7 @@ export class CratesTab {
           typeName: 'CrateConfig',
           value: crate,
           readOnly,
+          ctx,
           onlyKeys: ['tiers'],
           onChange: (next) => mutate((c) => { c.tiers = next.tiers }),
         }),
@@ -583,7 +613,8 @@ export class CratesTab {
     )
   }
 
-  renderExtras(crate, mutate, readOnly) {
+  renderExtras(activeId, crate, mutate, readOnly) {
+    const ctx = this.formCtx(activeId)
     return el('div', { style: 'display:flex;flex-direction:column;gap:14px' },
       el('div', { class: 'card' },
         el('div', { class: 'card-head' }, el('h3', {}, 'XaliMenu Overrides')),
@@ -592,6 +623,7 @@ export class CratesTab {
           typeName: 'CrateMenusConfig',
           value: crate.menus ?? {},
           readOnly,
+          ctx,
           onChange: (next) => mutate((c) => { c.menus = next }),
         }),
       ),
@@ -602,6 +634,7 @@ export class CratesTab {
           typeName: 'CrateConfig',
           value: crate,
           readOnly,
+          ctx,
           onlyKeys: ['lucky-chest'],
           onChange: (next) => mutate((c) => { c['lucky-chest'] = next['lucky-chest'] }),
         }),

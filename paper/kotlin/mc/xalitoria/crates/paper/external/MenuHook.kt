@@ -129,6 +129,9 @@ class MenuHook(private val plugin: XaliCrates) {
 
     fun hasMenu(name: String): Boolean = idOf(name) != null
 
+    /** Sorted list of all menu ids currently loaded by XaliMenu (including shipped `xalicrates:*` menus). */
+    val menus: List<String> get() = runCatching { api.menus.sorted() }.getOrDefault([])
+
     fun open(player: Player, menu: String, args: List<String> = []): Boolean {
         val id = idOf(menu) ?: return false
         if (args.isEmpty()) api.open(player, id) else api.open(player, id, args)
