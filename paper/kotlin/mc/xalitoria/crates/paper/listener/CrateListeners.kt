@@ -8,6 +8,7 @@ import com.xalitoria.util.message.send
 import io.papermc.paper.event.player.AsyncChatEvent
 import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.api.ApiSnapshots
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.db.repository.PhysicalKeyRepository
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
@@ -18,8 +19,16 @@ import mc.xalitoria.crates.paper.gui.Clients
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.PlayerPlaceholders
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import net.xalitoria.crates.BehaviorInteractContext
+import net.xalitoria.crates.CrateInfo
+import net.xalitoria.crates.CrateRemoveReason
+import net.xalitoria.crates.PlacedCrateInfo
+import org.bukkit.Bukkit
 import org.bukkit.GameMode
 import org.bukkit.Location
+import org.bukkit.plugin.Plugin
+import java.util.Collections
+import java.util.logging.Level
 import org.bukkit.block.BlockFace
 import org.bukkit.block.Crafter
 import org.bukkit.entity.FallingBlock
@@ -137,9 +146,44 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
         }
     }
 
+    private fun dispatchBehaviorInteract(player: Player, placed: PlacedCrateRecord, rightClick: Boolean): Boolean {
+        val crate = plugin.crates[placed.crateId] ?: return false
+        if (crate.behaviors.isEmpty()) return false
+        val loc = Bukkit.getWorld(placed.world)?.let { Location(it, placed.x.toDouble(), placed.y.toDouble(), placed.z.toDouble()) }
+            ?: player.location
+        val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, placed.crateId, crate, player, includeItems = false) }
+        val placedSnapshot = ApiSnapshots.placedInfo(placed, loc)
+        for (cfg in crate.behaviors) {
+            val behavior = plugin.extensionRegistry.behavior(cfg.type) ?: continue
+            val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+            val ctx = object : BehaviorInteractContext {
+                override val plugin: Plugin get() = this@CrateListeners.plugin
+                override val player: Player get() = player
+                override val crateId: String get() = placed.crateId
+                override val crate: CrateInfo get() = crateSnapshot
+                override val placedCrate: PlacedCrateInfo get() = placedSnapshot
+                override fun getLocation(): Location = loc.clone()
+                override val isRightClick: Boolean get() = rightClick
+                override val isSneaking: Boolean get() = player.isSneaking
+                override val settings: Map<String, String> get() = settingsMap
+                override fun formatText(text: String): String =
+                    this@CrateListeners.plugin.effects.fillPlaceholders(player, placed.crateId, crate, [], text)
+            }
+            val handled = try {
+                behavior.onInteract(ctx)
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Crate behavior '${cfg.type}' threw in onInteract for '${placed.crateId}'", e)
+                false
+            }
+            if (handled) return true
+        }
+        return false
+    }
+
     /** Handles a right-click on a placed crate (block, entity, or custom furniture hitbox) with same-tick deduplication. */
     internal fun handlePlacedRightClick(player: Player, placed: PlacedCrateRecord) {
         guardedInteract(player) {
+            if (dispatchBehaviorInteract(player, placed, rightClick = true)) return@guardedInteract
             plugin.openService.open(
                 player = player,
                 crateId = placed.crateId,
@@ -155,9 +199,10 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     /** Handles a left-click on a placed crate (block, entity, or custom furniture hitbox) with same-tick deduplication. */
     internal fun handlePlacedLeftClick(player: Player, placed: PlacedCrateRecord) {
         guardedInteract(player) {
+            if (dispatchBehaviorInteract(player, placed, rightClick = false)) return@guardedInteract
             val crate = plugin.crates[placed.crateId]
             if (crate != null && !crate.isMultiCrate) {
-                plugin.menuHook.openPreview(player, placed.crateId)
+                plugin.menuHook.openPreview(player, placed.crateId, placed)
             }
         }
     }
@@ -166,7 +211,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
     internal fun handlePlacedBreak(player: Player, placed: PlacedCrateRecord) {
         if (!player.hasPermission(Permissions.ADMIN)) return
         if (player.isSneaking) {
-            if (plugin.placed.removeAt(placed.blockKey, clearBlock = true) != null) {
+            if (plugin.placed.removeAt(placed.blockKey, clearBlock = true, player = player, reason = CrateRemoveReason.ADMIN_BREAK) != null) {
                 val display = plugin.crates[placed.crateId]?.let { plugin.displayNameOf(placed.crateId, it) } ?: placed.crateId
                 player send plugin.messageConfig.data.crate.removedSuccess(plugin.filler, display)
             }
@@ -217,7 +262,7 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
             player send msg.crate.deniedPlace
             return false
         }
-        val placed = plugin.placed.place(location, crateId, setBlock = false) ?: return true
+        val placed = plugin.placed.place(location, crateId, setBlock = false, player = player) ?: return false
         player send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(crateId, crate), "${placed.x}, ${placed.y}, ${placed.z}")
         if (crate.obtain == ObtainMethod.DYNAMIC && !crate.key.required) {
             player.runTaskLater(plugin, 1L) {

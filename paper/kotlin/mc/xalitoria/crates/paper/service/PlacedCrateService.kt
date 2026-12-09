@@ -8,6 +8,7 @@ import com.xalitoria.util.message.toComponent
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask
 import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.api.ApiSnapshots
 import mc.xalitoria.crates.paper.data.db.repository.BlockPos
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRepository
@@ -19,6 +20,14 @@ import mc.xalitoria.crates.paper.hologram.Hologram
 import mc.xalitoria.crates.paper.hologram.HologramProviders
 import mc.xalitoria.crates.paper.hologram.HologramText
 import net.kyori.adventure.text.Component
+import net.xalitoria.crates.AmbientEffectContext
+import net.xalitoria.crates.BehaviorPlaceContext
+import net.xalitoria.crates.BehaviorRemoveContext
+import net.xalitoria.crates.CrateInfo
+import net.xalitoria.crates.CratePlaceEvent
+import net.xalitoria.crates.CrateRemoveEvent
+import net.xalitoria.crates.CrateRemoveReason
+import net.xalitoria.crates.PlacedCrateInfo
 import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.Material
@@ -26,10 +35,14 @@ import org.bukkit.NamespacedKey
 import org.bukkit.entity.Entity
 import org.bukkit.entity.EntityType
 import org.bukkit.entity.LivingEntity
+import org.bukkit.entity.Player
 import org.bukkit.persistence.PersistentDataType
+import org.bukkit.plugin.Plugin
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.logging.Level
 
 /**
  * Manages placed crates in worlds, Folia-safe ambient particles, holograms (drawn by the provider that
@@ -160,19 +173,31 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         startTicker()
     }
 
-    fun place(location: Location, crateId: String, expiresAt: Long = 0L, setBlock: Boolean = true): PlacedCrateRecord? {
+    fun place(
+        location: Location,
+        crateId: String,
+        expiresAt: Long = 0L,
+        setBlock: Boolean = true,
+        player: Player? = null,
+    ): PlacedCrateRecord? {
         val world = location.world ?: return null
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return null
         val canonicalLoc = plugin.worldBridge?.canonicalLocation(location) ?: location
         val pos = BlockPos(world.name, canonicalLoc.blockX, canonicalLoc.blockY, canonicalLoc.blockZ)
+        val now = System.currentTimeMillis()
+        var effectiveExpires = if (expiresAt > 0L) expiresAt else computeExpiry(crate, now)
+        if (CratePlaceEvent.getHandlerList().registeredListeners.isNotEmpty()) {
+            val event = CratePlaceEvent(player, id, canonicalLoc, effectiveExpires)
+            plugin.server.pluginManager.callEvent(event)
+            if (event.isCancelled) return null
+            effectiveExpires = event.expiresAt
+        }
         // If an older crate record was anchored to a different barrier of this same furniture, migrate it cleanly.
         val linkedExisting = at(canonicalLoc)
         if (linkedExisting != null && linkedExisting.blockKey != pos) {
-            removeAt(linkedExisting.blockKey, clearBlock = false)
+            removeAt(linkedExisting.blockKey, clearBlock = false, reason = CrateRemoveReason.OTHER)
         }
-        val now = System.currentTimeMillis()
-        val effectiveExpires = if (expiresAt > 0L) expiresAt else computeExpiry(crate, now)
         val provisional = PlacedCrateRecord(0L, world.name, pos.x, pos.y, pos.z, id, now, effectiveExpires)
         if (placed.containsKey(pos)) {
             cleanupVisuals(pos, canonicalLoc, clearBlock = false)
@@ -190,16 +215,46 @@ class PlacedCrateService(private val plugin: XaliCrates) {
                 byPosKey.replace(pos.asKey(), provisional, saved)
             }
         }
+        if (crate.behaviors.isNotEmpty()) {
+            val placedInfo = ApiSnapshots.placedInfo(provisional, canonicalLoc)
+            for (cfg in crate.behaviors) {
+                val behavior = plugin.extensionRegistry.behavior(cfg.type) ?: continue
+                val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+                val ctx = object : BehaviorPlaceContext {
+                    override val plugin: Plugin get() = this@PlacedCrateService.plugin
+                    override val player: Player? get() = player
+                    override val crateId: String get() = id
+                    override val placedCrate: PlacedCrateInfo get() = placedInfo
+                    override fun getLocation(): Location = canonicalLoc.clone()
+                    override val settings: Map<String, String> get() = settingsMap
+                }
+                try {
+                    behavior.onPlace(ctx)
+                } catch (e: Exception) {
+                    plugin.logger.log(Level.WARNING, "Crate behavior '${cfg.type}' threw in onPlace for '$id'", e)
+                }
+            }
+        }
         return provisional
     }
 
-    fun removeAt(location: Location, clearBlock: Boolean = false): PlacedCrateRecord? {
+    fun removeAt(
+        location: Location,
+        clearBlock: Boolean = false,
+        player: Player? = null,
+        reason: CrateRemoveReason = CrateRemoveReason.OTHER,
+    ): PlacedCrateRecord? {
         val rec = at(location) ?: return null
-        return removeAt(rec.blockKey, clearBlock)
+        return removeAt(rec.blockKey, clearBlock, player, reason)
     }
 
     /** Removes a placed crate by [BlockPos], working even when its world is currently unloaded. */
-    fun removeAt(pos: BlockPos, clearBlock: Boolean = false): PlacedCrateRecord? {
+    fun removeAt(
+        pos: BlockPos,
+        clearBlock: Boolean = false,
+        player: Player? = null,
+        reason: CrateRemoveReason = CrateRemoveReason.OTHER,
+    ): PlacedCrateRecord? {
         claimedSingleUse.remove(pos)
         val removed = unindexRecord(pos) ?: return null
         val world = Bukkit.getWorld(pos.world)
@@ -207,6 +262,34 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         cleanupVisuals(pos, loc, clearBlock)
         plugin.scope.launch {
             PlacedCrateRepository.deleteAt(pos.world, pos.x, pos.y, pos.z)
+        }
+        val crate = plugin.crates[removed.crateId]
+        val hasRemoveListeners = CrateRemoveEvent.getHandlerList().registeredListeners.isNotEmpty()
+        val hasBehaviors = crate != null && crate.behaviors.isNotEmpty()
+        if (hasRemoveListeners || hasBehaviors) {
+            val placedInfo = ApiSnapshots.placedInfo(removed, loc)
+            if (hasRemoveListeners) {
+                plugin.server.pluginManager.callEvent(CrateRemoveEvent(player, placedInfo, reason))
+            }
+            if (hasBehaviors) {
+                for (cfg in crate.behaviors) {
+                    val behavior = plugin.extensionRegistry.behavior(cfg.type) ?: continue
+                    val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+                    val ctx = object : BehaviorRemoveContext {
+                        override val plugin: Plugin get() = this@PlacedCrateService.plugin
+                        override val player: Player? get() = player
+                        override val crateId: String get() = removed.crateId
+                        override val placedCrate: PlacedCrateInfo get() = placedInfo
+                        override val reason: CrateRemoveReason get() = reason
+                        override val settings: Map<String, String> get() = settingsMap
+                    }
+                    try {
+                        behavior.onRemove(ctx)
+                    } catch (e: Exception) {
+                        plugin.logger.log(Level.WARNING, "Crate behavior '${cfg.type}' threw in onRemove for '${removed.crateId}'", e)
+                    }
+                }
+            }
         }
         return removed
     }
@@ -304,13 +387,14 @@ class PlacedCrateService(private val plugin: XaliCrates) {
                     val world = Bukkit.getWorld(rec.world)
                     if (world != null) {
                         val loc = Location(world, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble())
-                        loc.runTask(plugin) { removeAt(loc, clearBlock = true) }
+                        loc.runTask(plugin) { removeAt(loc, clearBlock = true, reason = CrateRemoveReason.EXPIRED) }
                     }
                     continue
                 }
                 val crate = plugin.crates[rec.crateId] ?: continue
                 if (!crate.enabled) continue
                 val needParticles = particlesEnabled && crate.ambient.particles.isNotEmpty()
+                val needCustomAmbient = particlesEnabled && crate.ambient.custom.isNotEmpty()
                 val holoAnim = crate.hologram.animation
                 val needHoloUpdate = crate.hologram.enabled &&
                     holoAnim.type != HologramAnimationType.NONE &&
@@ -320,16 +404,41 @@ class PlacedCrateService(private val plugin: XaliCrates) {
                 val needHoloRefresh = crate.hologram.enabled && refreshHolograms &&
                     HologramProviders.due(step, interval, refreshPeriod)
 
-                if (needParticles || needHoloUpdate || needHoloRefresh) {
+                if (needParticles || needCustomAmbient || needHoloUpdate || needHoloRefresh) {
                     val world = Bukkit.getWorld(rec.world) ?: continue
                     val loc = Location(world, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble())
                     loc.runTask(plugin) {
                         if (!loc.isChunkLoaded) return@runTask
-                        if (needParticles) {
+                        if (needParticles || needCustomAmbient) {
                             val center = Location(world, rec.x + 0.5, rec.y + 0.5, rec.z + 0.5)
                             if (world.getNearbyPlayers(center, viewDist).isNotEmpty()) {
-                                for (p in crate.ambient.particles) {
-                                    plugin.effects.spawnParticle(loc, p, step, checkNearby = false)
+                                if (needParticles) {
+                                    for (p in crate.ambient.particles) {
+                                        plugin.effects.spawnParticle(loc, p, step, checkNearby = false)
+                                    }
+                                }
+                                if (needCustomAmbient) {
+                                    val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, rec.crateId, crate, includeItems = false) }
+                                    val placedSnapshot: PlacedCrateInfo by lazy { ApiSnapshots.placedInfo(rec, loc) }
+                                    for (cfg in crate.ambient.custom) {
+                                        val ambient = plugin.extensionRegistry.ambientEffect(cfg.type) ?: continue
+                                        val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+                                        val ctx = object : AmbientEffectContext {
+                                            override val plugin: Plugin get() = this@PlacedCrateService.plugin
+                                            override val crateId: String get() = rec.crateId
+                                            override val crate: CrateInfo get() = crateSnapshot
+                                            override val placedCrate: PlacedCrateInfo get() = placedSnapshot
+                                            override fun getLocation(): Location = loc.clone()
+                                            override val step: Long get() = step
+                                            override val viewDistance: Double get() = viewDist
+                                            override val settings: Map<String, String> get() = settingsMap
+                                        }
+                                        try {
+                                            ambient.tick(ctx)
+                                        } catch (e: Exception) {
+                                            plugin.logger.log(Level.WARNING, "Ambient effect '${cfg.type}' threw on crate '${rec.crateId}'", e)
+                                        }
+                                    }
                                 }
                             }
                         }

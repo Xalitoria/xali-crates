@@ -4,6 +4,16 @@ import com.charleskorn.kaml.YamlComment
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/** When a custom extension effect runs during a crate opening. */
+@Serializable
+enum class EffectPhase {
+    /** Plays when rewards are awarded (after the animation completes). */
+    OPEN,
+
+    /** Plays immediately when the crate opening begins (before the animation starts). */
+    PRE_OPEN,
+}
+
 /** How a placed crate behaves when opened. */
 enum class ObtainMethod {
     /** Stays in the world permanently after each opening. */
@@ -380,8 +390,11 @@ data class CooldownConfig(
 /** Opening animation, skip, and inventory space behavior for a crate. */
 @Serializable
 data class OpeningConfig(
-    /** Animation id: `instant`, a provided animation (`open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`), or a custom animation file from `animations/`. */
+    /** Animation id: `instant`, a provided animation (`open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`), a file from `animations/`, or an extension animation (`namespace:name`). */
     val animation: String = "csgo",
+    /** Optional key-value settings passed to an extension animation (overrides `settings` from an `EXTENSION` preset file). */
+    @SerialName("animation-settings")
+    val animationSettings: Map<String, String> = emptyMap(),
     /** Inventory title used by inventory animations (supports `%crate%` and color codes). */
     @SerialName("inventory-title")
     val inventoryTitle: String = "&8&l> &d%crate%",
@@ -569,11 +582,33 @@ data class CrateActionConfig(
     val value: String,
 )
 
+/** One custom extension effect triggered on crate open, pre-open, rarity tier, or ambient tick. */
+@Serializable
+data class CustomEffectConfig(
+    /** Registered extension effect id (`namespace:name`, e.g. `cinematic:lightning_ring`). */
+    val type: String,
+    /** Trigger phase for open/tier effects (`OPEN` or `PRE_OPEN`; ignored for ambient effects). */
+    val phase: EffectPhase = EffectPhase.OPEN,
+    /** Arbitrary string key-value settings passed to the extension effect. */
+    val settings: Map<String, String> = emptyMap(),
+)
+
+/** One custom extension behavior attached to a crate. */
+@Serializable
+data class CrateBehaviorConfig(
+    /** Registered extension behavior id (`namespace:name`, e.g. `pity:guaranteed_legendary`). */
+    val type: String,
+    /** Arbitrary string key-value settings passed to the extension behavior. */
+    val settings: Map<String, String> = emptyMap(),
+)
+
 /** Ambient effects played continuously around placed crates. */
 @Serializable
 data class AmbientEffectsConfig(
     /** Ambient particles displayed around placed crates. */
     val particles: List<ParticleConfig> = [],
+    /** Custom ambient effects provided by extensions or plugins (`namespace:name`). */
+    val custom: List<CustomEffectConfig> = [],
 )
 
 /** Effects triggered when a crate opens (or overridden per reward rarity tier). */
@@ -587,6 +622,8 @@ data class OpenEffectsConfig(
     val particles: List<ParticleConfig> = [],
     /** Fireworks launched on open. */
     val fireworks: List<FireworkConfig> = [],
+    /** Custom effects provided by extensions or plugins (`namespace:name`). */
+    val custom: List<CustomEffectConfig> = [],
 )
 
 /** Per-rarity visual and messaging overrides. */
@@ -606,6 +643,8 @@ data class TierConfig(
     val particles: List<ParticleConfig> = [],
     /** Tier-specific fireworks. */
     val fireworks: List<FireworkConfig> = [],
+    /** Tier-specific custom effects provided by extensions or plugins (`namespace:name`). */
+    val custom: List<CustomEffectConfig> = [],
 )
 
 /** Settings for mining-spawned lucky chests (`obtain: LUCKY_CHEST`). */
@@ -803,6 +842,8 @@ data class CrateConfig(
     /** Multi-crate hub configuration. */
     @SerialName("multi-crate")
     val multiCrate: MultiCrateConfig? = null,
+    /** Custom crate behaviors provided by extensions or plugins (`namespace:name`). */
+    val behaviors: List<CrateBehaviorConfig> = [],
     /** All rewards belonging to this crate, keyed by reward id. */
     val rewards: Map<String, RewardConfig> = emptyMap(),
 ) {

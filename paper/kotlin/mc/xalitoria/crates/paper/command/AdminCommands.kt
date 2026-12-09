@@ -16,6 +16,7 @@ import io.papermc.paper.command.brigadier.Commands
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
+import mc.xalitoria.crates.paper.extension.CrateExtensions
 import mc.xalitoria.crates.paper.external.ShippedMenus
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import org.bukkit.command.CommandSender
@@ -43,6 +44,17 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                         .executes { run(it) { sender -> resetAnimations(sender, str(it, "animation")) } },
                 ),
         ),
+        Commands.literal("extensions").permission(Permissions.ADMIN)
+            .executes { run(it) { sender -> listExtensions(sender) } }
+            .then(Commands.literal("list").executes { run(it) { sender -> listExtensions(sender) } })
+            .then(
+                Commands.literal("info").then(
+                    Commands.argument("extension", StringArgumentType.word())
+                        .suggests { _, b -> b.suggestMatching(plugin.extensions.entries.map { it.identifier }) }
+                        .executes { run(it) { sender -> extensionInfo(sender, str(it, "extension")) } },
+                ),
+            )
+            .then(Commands.literal("reload").executes { run(it) { sender -> reloadExtensions(sender) } }),
         Commands.literal("debug").permission(Permissions.ADMIN)
             .executes { run(it) { sender -> sender send msg.commands.debug.get(plugin.toggleDebug()) } }
             .then(Commands.literal("on").executes { run(it) { sender -> sender send msg.commands.debug.get(plugin.setDebug(true)) } })
@@ -121,6 +133,62 @@ internal class AdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         plugin.reload()
         if (written.isEmpty()) sender info msg.commands.animationsCurrent
         else sender pass msg.commands.animationsReset(plugin.filler, written.joinToString())
+    }
+
+    private fun stateText(state: CrateExtensions.State): String = when (state) {
+        CrateExtensions.State.Registered -> msg.extensions.stateRegistered
+        is CrateExtensions.State.Waiting -> msg.extensions.stateWaiting(plugin.filler, state.plugins.joinToString())
+        CrateExtensions.State.Skipped -> msg.extensions.stateSkipped
+        is CrateExtensions.State.Failed -> msg.extensions.stateFailed(plugin.filler, state.reason)
+    }
+
+    private fun listExtensions(sender: CommandSender) {
+        val entries = plugin.extensions.entries
+        val problems = plugin.extensions.problems
+        if (entries.isEmpty() && problems.isEmpty()) {
+            sender info msg.extensions.none
+            return
+        }
+        sender info msg.extensions.header(plugin.filler, entries.size)
+        for (entry in entries) {
+            sender info msg.extensions.line(plugin.filler, entry.identifier, entry.version, entry.author, stateText(entry.state))
+        }
+        for ([file, reason] in problems) {
+            sender warn msg.extensions.problem(plugin.filler, file, reason)
+        }
+    }
+
+    private fun extensionInfo(sender: CommandSender, id: String) {
+        val entry = plugin.extensions.find(id)
+        if (entry == null) {
+            sender fail msg.extensions.unknown(plugin.filler, id)
+            return
+        }
+        sender info msg.extensions.infoHeader(plugin.filler, entry.identifier, entry.version, entry.author)
+        sender info msg.extensions.infoLine(plugin.filler, "file", entry.file.fileName.toString().verbatim())
+        sender info msg.extensions.infoLine(plugin.filler, "state", stateText(entry.state))
+        val required = runCatching { entry.extension?.requiredPlugins.orEmpty() }.getOrDefault([])
+        if (required.isNotEmpty()) {
+            sender info msg.extensions.infoLine(plugin.filler, "requires", required.joinToString().verbatim())
+        }
+        val added = plugin.extensions.added(entry)
+        sender info msg.extensions.infoLine(
+            plugin.filler,
+            "adds",
+            if (added.isEmpty()) msg.extensions.addedNone else added.joinToString().verbatim(),
+        )
+    }
+
+    private fun reloadExtensions(sender: CommandSender) {
+        plugin.server.globalRegionScheduler.run(plugin) {
+            plugin.animations.finishAllOnReload()
+            plugin.extensions.unload()
+            val registered = plugin.extensions.load()
+            plugin.reload()
+            sender.runOwned(plugin) {
+                sender pass msg.extensions.reloaded(plugin.filler, registered, plugin.extensions.entries.size, plugin.extensions.problems.size)
+            }
+        }
     }
 
     // ---- Argument helpers

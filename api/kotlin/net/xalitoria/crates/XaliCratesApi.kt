@@ -4,6 +4,7 @@ import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import org.bukkit.plugin.Plugin
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
@@ -68,6 +69,39 @@ interface XaliCratesApi {
 
     /** Reloads configuration, crates and animations; returns the number of loaded crates. */
     fun reload(): Int
+
+    /** Whether [playerId] currently has an active crate opening animation or reroll session. */
+    fun isInAnimation(playerId: UUID): Boolean
+
+    /**
+     * Registers a custom animation named `<owner-lowercase>:<name>` (or `namespace:name` if [name] already includes a
+     * namespace). Automatically unregistered when [owner] disables.
+     */
+    fun registerAnimation(owner: Plugin, name: String, factory: CrateAnimationFactory)
+
+    /** Registers a custom open/pre-open effect owned by [owner]. Automatically unregistered when [owner] disables. */
+    fun registerEffect(owner: Plugin, name: String, effect: CrateEffect)
+
+    /** Registers a custom ambient effect owned by [owner]. Automatically unregistered when [owner] disables. */
+    fun registerAmbientEffect(owner: Plugin, name: String, effect: AmbientCrateEffect)
+
+    /** Registers a custom crate behavior owned by [owner]. Automatically unregistered when [owner] disables. */
+    fun registerBehavior(owner: Plugin, name: String, behavior: CrateBehavior)
+
+    /** Unregisters every animation, effect, ambient effect, and behavior previously registered by [owner]. */
+    fun unregisterAll(owner: Plugin)
+
+    /** All currently registered custom animation ids (`namespace:name`). */
+    fun getRegisteredAnimations(): Set<String>
+
+    /** All currently registered custom open/pre-open effect ids (`namespace:name`). */
+    fun getRegisteredEffects(): Set<String>
+
+    /** All currently registered custom ambient effect ids (`namespace:name`). */
+    fun getRegisteredAmbientEffects(): Set<String>
+
+    /** All currently registered custom crate behavior ids (`namespace:name`). */
+    fun getRegisteredBehaviors(): Set<String>
 
     companion object {
         /** Returns the registered [XaliCratesApi] service, or null if XaliCrates is not enabled. */

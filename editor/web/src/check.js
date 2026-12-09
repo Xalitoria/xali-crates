@@ -177,7 +177,7 @@ export function validateCrate(id, crate, { builtinAnimations = [], knownAnimatio
 
   const anim = String(opening.animation ?? 'csgo').toLowerCase()
   const allAnims = new Set([...builtinAnimations, ...knownAnimations])
-  if (allAnims.size > 0 && !allAnims.has(anim)) {
+  if (allAnims.size > 0 && !allAnims.has(anim) && !anim.includes(':')) {
     warn('opening.animation', `Unknown animation '${opening.animation}'`)
   }
 
@@ -310,6 +310,8 @@ export function validateAnimation(id, anim) {
       if (rows < 1 || rows > 6) err('discover.rows', 'Must be between 1 and 6')
       if (minR < 1) err('discover.min-rewards', 'Must be at least 1')
       if (maxR < minR) err('discover.max-rewards', 'Must be at least min-rewards')
+    } else if (type === 'EXTENSION') {
+      if (!String(anim.extension ?? '').trim()) err('extension', 'Must name a registered extension animation (namespace:name)')
     }
     return problems
   }

@@ -8,22 +8,34 @@ import com.xalitoria.util.message.toComponent
 import io.papermc.paper.registry.RegistryAccess
 import io.papermc.paper.registry.RegistryKey
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.api.ApiSnapshots
+import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
 import mc.xalitoria.crates.paper.data.model.CrateActionConfig
 import mc.xalitoria.crates.paper.data.model.CrateActionType
 import mc.xalitoria.crates.paper.data.model.CrateConfig
+import mc.xalitoria.crates.paper.data.model.CustomEffectConfig
+import mc.xalitoria.crates.paper.data.model.EffectPhase
 import mc.xalitoria.crates.paper.data.model.FireworkConfig
 import mc.xalitoria.crates.paper.data.model.ParticleAnimation
 import mc.xalitoria.crates.paper.data.model.ParticleConfig
 import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.external.CratesExpansion
 import net.kyori.adventure.title.Title
+import net.xalitoria.crates.CrateEffectsPlayEvent
+import net.xalitoria.crates.CrateInfo
+import net.xalitoria.crates.EffectContext
+import net.xalitoria.crates.PlacedCrateInfo
+import net.xalitoria.crates.RewardInfo
 import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.NamespacedKey
 import org.bukkit.Particle
 import org.bukkit.entity.Firework
 import org.bukkit.entity.Player
+import org.bukkit.plugin.Plugin
 import java.time.Duration
+import java.util.Collections
+import java.util.logging.Level
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -33,11 +45,40 @@ import kotlin.math.sin
  * (messages, broadcasts, titles, actionbars, console/player commands) with tier override resolution.
  */
 class EffectPlayer(private val plugin: XaliCrates) {
-    fun playPreOpen(player: Player, crateId: String, crate: CrateConfig, silent: Boolean = false) {
-        if (silent) return
+    fun playPreOpen(
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        location: Location = player.location,
+        placed: PlacedCrateRecord? = null,
+        silent: Boolean = false,
+    ) {
         val pre = crate.effects.actions.filter { it.type == CrateActionType.PRE_BROADCAST }
-        if (pre.isEmpty()) return
-        executeActions(player, crateId, crate, pre, emptyList(), silent = false)
+        val customPre = crate.effects.custom.filter { it.phase == EffectPhase.PRE_OPEN }
+        if (pre.isEmpty() && customPre.isEmpty()) return
+
+        var effectiveSilent = silent
+        if (CrateEffectsPlayEvent.getHandlerList().registeredListeners.isNotEmpty()) {
+            val event = CrateEffectsPlayEvent(
+                player = player,
+                crateId = crateId,
+                location = location,
+                placedCrate = placed?.let { ApiSnapshots.placedInfo(it, location) },
+                rewards = [],
+                rarity = "default",
+                silent = effectiveSilent,
+                preOpen = true,
+            )
+            plugin.server.pluginManager.callEvent(event)
+            if (event.isCancelled) return
+            effectiveSilent = event.silent
+        }
+        if (!effectiveSilent && pre.isNotEmpty()) {
+            executeActions(player, crateId, crate, pre, [], silent = false)
+        }
+        if (customPre.isNotEmpty()) {
+            runCustomEffects(player, location, crateId, crate, [], "default", placed, effectiveSilent, preOpen = true, customPre)
+        }
     }
 
     fun playOpenEffects(
@@ -46,6 +87,7 @@ class EffectPlayer(private val plugin: XaliCrates) {
         crateId: String,
         crate: CrateConfig,
         won: List<NamedReward>,
+        placed: PlacedCrateRecord? = null,
         silent: Boolean = false,
     ) {
         val rarity = won.firstOrNull()?.config?.rarity?.lowercase() ?: "default"
@@ -55,6 +97,7 @@ class EffectPlayer(private val plugin: XaliCrates) {
         val sounds = mutableListOf<SoundConfig>()
         val particles = mutableListOf<ParticleConfig>()
         val fireworks = mutableListOf<FireworkConfig>()
+        val custom = mutableListOf<CustomEffectConfig>()
 
         val includeDefaults = tier == null || !tier.overrideDefaults
         if (includeDefaults) {
@@ -62,19 +105,86 @@ class EffectPlayer(private val plugin: XaliCrates) {
             sounds.addAll(crate.effects.sounds)
             particles.addAll(crate.effects.particles)
             fireworks.addAll(crate.effects.fireworks)
+            custom.addAll(crate.effects.custom.filter { it.phase == EffectPhase.OPEN })
         }
         if (tier != null) {
             actions.addAll(tier.actions.filter { it.type != CrateActionType.PRE_BROADCAST })
             sounds.addAll(tier.sounds)
             particles.addAll(tier.particles)
             fireworks.addAll(tier.fireworks)
+            custom.addAll(tier.custom.filter { it.phase == EffectPhase.OPEN })
         }
 
-        executeActions(player, crateId, crate, actions, won, silent = silent)
+        var effectiveSilent = silent
+        if (CrateEffectsPlayEvent.getHandlerList().registeredListeners.isNotEmpty()) {
+            val apiRewards = won.map { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) }
+            val event = CrateEffectsPlayEvent(
+                player = player,
+                crateId = crateId,
+                location = location,
+                placedCrate = placed?.let { ApiSnapshots.placedInfo(it, location) },
+                rewards = apiRewards,
+                rarity = rarity,
+                silent = effectiveSilent,
+                preOpen = false,
+            )
+            plugin.server.pluginManager.callEvent(event)
+            if (event.isCancelled) return
+            effectiveSilent = event.silent
+        }
+
+        executeActions(player, crateId, crate, actions, won, silent = effectiveSilent)
         sounds.forEach { playSound(player, location, it) }
-        location.runTask(plugin) {
-            particles.forEach { spawnParticle(location, it, step = 0L) }
-            fireworks.forEach { launchFirework(location, it) }
+        if (particles.isNotEmpty() || fireworks.isNotEmpty()) {
+            location.runTask(plugin) {
+                particles.forEach { spawnParticle(location, it, step = 0L) }
+                fireworks.forEach { launchFirework(location, it) }
+            }
+        }
+        if (custom.isNotEmpty()) {
+            runCustomEffects(player, location, crateId, crate, won, rarity, placed, effectiveSilent, preOpen = false, custom)
+        }
+    }
+
+    private fun runCustomEffects(
+        player: Player,
+        location: Location,
+        crateId: String,
+        crate: CrateConfig,
+        won: List<NamedReward>,
+        rarity: String,
+        placed: PlacedCrateRecord?,
+        silent: Boolean,
+        preOpen: Boolean,
+        configs: List<CustomEffectConfig>,
+    ) {
+        val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, crateId, crate, player) }
+        val rewardSnapshots: List<RewardInfo> by lazy {
+            Collections.unmodifiableList(won.map { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) })
+        }
+        val placedSnapshot: PlacedCrateInfo? = placed?.let { ApiSnapshots.placedInfo(it, location) }
+        for (cfg in configs) {
+            val effect = plugin.extensionRegistry.effect(cfg.type) ?: continue
+            val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+            val ctx = object : EffectContext {
+                override val plugin: Plugin get() = this@EffectPlayer.plugin
+                override val player: Player get() = player
+                override val crateId: String get() = crateId
+                override val crate: CrateInfo get() = crateSnapshot
+                override fun getLocation(): Location = location.clone()
+                override val placedCrate: PlacedCrateInfo? get() = placedSnapshot
+                override val rewards: List<RewardInfo> get() = rewardSnapshots
+                override val rarity: String get() = rarity
+                override val isSilent: Boolean get() = silent
+                override val isPreOpen: Boolean get() = preOpen
+                override val settings: Map<String, String> get() = settingsMap
+                override fun formatText(text: String): String = fillPlaceholders(player, crateId, crate, won, text)
+            }
+            try {
+                effect.play(ctx)
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Custom crate effect '${cfg.type}' threw on crate '$crateId'", e)
+            }
         }
     }
 

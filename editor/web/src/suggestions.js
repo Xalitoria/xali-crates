@@ -18,6 +18,10 @@ const liveRegistries = {
   menus: [],
   vouchers: [],
   currencies: [],
+  extensionAnimations: [],
+  extensionEffects: [],
+  extensionAmbientEffects: [],
+  extensionBehaviors: [],
 }
 
 /** Updates cached live registries received from `/v1/registries`. */
@@ -264,11 +268,17 @@ function animationOptions(ctx) {
   }
   for (const id of [...fallbacks].sort()) {
     if (seen.has(id)) continue
+    seen.add(id)
     if (id === 'instant') {
       out.push({ value: id, label: 'No animation', badge: 'built-in' })
     } else {
       out.push({ value: id, meta: 'default', badge: 'provided' })
     }
+  }
+  for (const id of liveRegistries.extensionAnimations) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push({ value: id, badge: 'extension' })
   }
   return out
 }
@@ -365,6 +375,23 @@ function materialOptions({ includeCustomPrefixes = true } = {}) {
 export function resolveSuggestions({ typeName, fieldKey, kind = 'field', ctx = null }) {
   if (kind === 'field') {
     if (typeName === 'OpeningConfig' && fieldKey === 'animation') return () => animationOptions(ctx)
+    if (typeName === 'AnimationConfig' && fieldKey === 'extension') {
+      return liveRegistries.extensionAnimations.length > 0
+        ? () => liveRegistries.extensionAnimations.map((id) => ({ value: id, badge: 'extension' }))
+        : null
+    }
+    if (typeName === 'CustomEffectConfig' && fieldKey === 'type') {
+      const combined = [
+        ...liveRegistries.extensionEffects.map((id) => ({ value: id, badge: 'effect' })),
+        ...liveRegistries.extensionAmbientEffects.map((id) => ({ value: id, badge: 'ambient' })),
+      ]
+      return combined.length > 0 ? () => combined : null
+    }
+    if (typeName === 'CrateBehaviorConfig' && fieldKey === 'type') {
+      return liveRegistries.extensionBehaviors.length > 0
+        ? () => liveRegistries.extensionBehaviors.map((id) => ({ value: id, badge: 'behavior' }))
+        : null
+    }
     if (typeName === 'RewardConfig' && fieldKey === 'rarity') return () => crateTierOptions(ctx)
     if (typeName === 'FallbackRewardConfig' && fieldKey === 'reward') return () => crateRewardOptions(ctx)
     if (typeName === 'UnselectedItemConfig' && fieldKey === 'filler') {

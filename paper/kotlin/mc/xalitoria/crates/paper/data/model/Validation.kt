@@ -14,6 +14,19 @@ data class ConfigProblem(
     override fun toString(): String = "$path: $message"
 }
 
+/** Registered extension identifiers known to the validator. */
+data class KnownExtensions(
+    val loaded: Boolean = false,
+    val animations: Set<String> = emptySet(),
+    val effects: Set<String> = emptySet(),
+    val ambientEffects: Set<String> = emptySet(),
+    val behaviors: Set<String> = emptySet(),
+) {
+    companion object {
+        val Unchecked = KnownExtensions()
+    }
+}
+
 /**
  * Pure semantic validator for [CrateConfig] and [AnimationConfig].
  * Used on startup, `/xcrates validate`, `/xcrates reload`, and the web editor backend.
@@ -41,6 +54,7 @@ object Validation {
         knownAnimations: Set<String> = emptySet(),
         knownCrates: Set<String> = emptySet(),
         names: GameNames = GameNames.Unchecked,
+        extensions: KnownExtensions = KnownExtensions.Unchecked,
     ): List<ConfigProblem> = buildList {
         if (!ID_PATTERN.matches(id)) {
             add(ConfigProblem("id", "'$id' must be 1–64 lowercase letters, digits, '_' or '-'"))
@@ -112,7 +126,8 @@ object Validation {
             }
         } else {
             val anim = crate.opening.animation.lowercase()
-            if (anim !in BUILTIN_ANIMATIONS && knownAnimations.isNotEmpty() && anim !in knownAnimations) {
+            val isExtAnim = anim in extensions.animations || (!extensions.loaded && ':' in anim)
+            if (anim !in BUILTIN_ANIMATIONS && !isExtAnim && knownAnimations.isNotEmpty() && anim !in knownAnimations) {
                 add(ConfigProblem("opening.animation", "unknown animation '${crate.opening.animation}'", ConfigProblem.Severity.WARNING))
             }
             if (crate.rewards.isEmpty()) {
@@ -204,20 +219,29 @@ object Validation {
         }
 
         crate.ambient.particles.forEachIndexed { i, p -> validateParticle("ambient.particles[$i]", p, names, this) }
+        crate.ambient.custom.forEachIndexed { i, e -> validateCustomRef("ambient.custom[$i].type", e.type, "ambient effect", extensions.ambientEffects, extensions.loaded, this) }
         crate.effects.particles.forEachIndexed { i, p -> validateParticle("effects.particles[$i]", p, names, this) }
         crate.effects.sounds.forEachIndexed { i, s -> validateSound("effects.sounds[$i]", s, names, this) }
+        crate.effects.custom.forEachIndexed { i, e -> validateCustomRef("effects.custom[$i].type", e.type, "effect", extensions.effects, extensions.loaded, this) }
         crate.tiers.forEach { [tierName, tier] ->
             tier.particles.forEachIndexed { i, p -> validateParticle("tiers.$tierName.particles[$i]", p, names, this) }
             tier.sounds.forEachIndexed { i, s -> validateSound("tiers.$tierName.sounds[$i]", s, names, this) }
+            tier.custom.forEachIndexed { i, e -> validateCustomRef("tiers.$tierName.custom[$i].type", e.type, "effect", extensions.effects, extensions.loaded, this) }
         }
+        crate.behaviors.forEachIndexed { i, b -> validateCustomRef("behaviors[$i].type", b.type, "behavior", extensions.behaviors, extensions.loaded, this) }
     }
 
-    fun validateAnimation(id: String, anim: AnimationConfig, names: GameNames = GameNames.Unchecked): List<ConfigProblem> = buildList {
+    fun validateAnimation(
+        id: String,
+        anim: AnimationConfig,
+        names: GameNames = GameNames.Unchecked,
+        extensions: KnownExtensions = KnownExtensions.Unchecked,
+    ): List<ConfigProblem> = buildList {
         if (!ID_PATTERN.matches(id)) {
             add(ConfigProblem("id", "'$id' must be 1–64 lowercase letters, digits, '_' or '-'"))
         }
         if (anim.type != AnimationType.STAGES) {
-            validateBuiltInAnimation(anim, names, this)
+            validateBuiltInAnimation(anim, names, extensions, this)
             return@buildList
         }
         anim.fillers.forEach { [symbol, item] -> check("fillers.$symbol.material", names.item(item.material), this) }
@@ -283,7 +307,28 @@ object Validation {
         }
     }
 
-    private fun validateBuiltInAnimation(anim: AnimationConfig, names: GameNames, out: MutableList<ConfigProblem>) {
+    private fun validateCustomRef(
+        path: String,
+        rawType: String,
+        kind: String,
+        known: Set<String>,
+        loaded: Boolean,
+        out: MutableList<ConfigProblem>,
+    ) {
+        val clean = rawType.trim().lowercase()
+        if (clean.isEmpty()) {
+            out.add(ConfigProblem(path, "must not be blank"))
+        } else if ((loaded || known.isNotEmpty()) && clean !in known) {
+            warn(path, "unknown extension $kind '$rawType'", out)
+        }
+    }
+
+    private fun validateBuiltInAnimation(
+        anim: AnimationConfig,
+        names: GameNames,
+        extensions: KnownExtensions,
+        out: MutableList<ConfigProblem>,
+    ) {
         fun checkSound(path: String, sound: SoundConfig) {
             if (sound.sound.isNotBlank()) check("$path.sound", names.sound(sound.sound), out)
         }
@@ -358,6 +403,14 @@ object Validation {
                 if (cfg.rows !in 1..6) out.add(ConfigProblem("discover.rows", "must be between 1 and 6"))
                 if (cfg.minRewards < 1) out.add(ConfigProblem("discover.min-rewards", "must be at least 1"))
                 if (cfg.maxRewards < cfg.minRewards) out.add(ConfigProblem("discover.max-rewards", "must be at least min-rewards"))
+            }
+            AnimationType.EXTENSION -> {
+                val ext = anim.extension?.trim().orEmpty()
+                if (ext.isEmpty()) {
+                    out.add(ConfigProblem("extension", "must name a registered extension animation (namespace:name)"))
+                } else if ((extensions.loaded || extensions.animations.isNotEmpty()) && ext.lowercase() !in extensions.animations) {
+                    warn("extension", "unknown extension animation '$ext'", out)
+                }
             }
         }
     }

@@ -98,7 +98,8 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `/xalicrates edits [inspect\|apply\|drop <id>]` | `xalicrates.admin.edit` | Lists, inspects, approves or discards the held edits. |
 | `/xalicrates errors` | `xalicrates.admin` | Shows the configuration problems found at the last load. |
 | `/xalicrates menus reset [menu]` | `xalicrates.admin` | Puts the shipped menu, or every one, back, keeping your file as `<name>.conf.bak`. |
-| `/xalicrates animations reset [animation]` | `xalicrates.admin` | Restores a default animation file (`csgo`, `roulette`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `open-chest`, `starburst`), or all of them, keeping any previous file as `<id>.yml.bak`. |
+| `/xalicrates animations reset [animation]` | `xalicrates.admin` | Restores a provided animation file (`csgo`, `roulette`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `open-chest`, `starburst`), or all of them, keeping any previous file as `<id>.yml.bak`. |
+| `/xalicrates extensions [list\|info <id>\|reload]` | `xalicrates.admin` | Lists installed code extensions in `plugins/XaliCrates/extensions/`, inspects what an extension registers, or reloads all extension jars. |
 | `/xalicrates reload` / `debug [on\|off]` / `particles [on\|off]` | `xalicrates.admin` | Reloads the configuration, toggles or sets debug logging, toggles or sets ambient crate particles. |
 | `/xalicrates migrate specializedcrates\|crazycrates\|excellentcrates [path] [--dry-run] [--overwrite] [--skip-data]` | `xalicrates.admin.migrate` | Migrates crate configs, placed crates, and player data from SpecializedCrates, CrazyCrates, or ExcellentCrates. The path and flags can come in any order. |
 
@@ -117,7 +118,7 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `xalicrates.luckychest.toggle` | `true` | Toggle personal lucky chest spawns. |
 | `xalicrates.place.bypass` | `op` | Bypass block-placement restrictions for static crates. |
 | `xalicrates.alerts` | `op` | Told when a copied, forged or revoked key is used. |
-| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `odds`, `simulate`, `placed`, `reset cooldown`, `reset wins`, `lookup`, `errors`, `menus reset`, `animations reset`, `reload`, `debug`, `particles`, and sneak-breaking placed crates to remove them. |
+| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `odds`, `simulate`, `placed`, `reset cooldown`, `reset wins`, `lookup`, `errors`, `menus reset`, `animations reset`, `extensions`, `reload`, `debug`, `particles`, and sneak-breaking placed crates to remove them. |
 | `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates), `test`, and `grant`. |
 | `xalicrates.admin.take` | `op` | `take` (physical or virtual keys and crates) and `revoke`. |
 | `xalicrates.admin.edit` | `op` | Changing what is in the world and the files: `create`, `clone`, `delete`, `add reward`, `set`, `unset`, the in-game editor, the web editor, `share` and `edits`. |
@@ -128,7 +129,8 @@ Every command puts its verb first and reads from left to right (`give <player> <
 - `plugins/XaliCrates/config.yml` — global settings, written with its defaults on the first start (`database`, `keys`, `crates`, `lucky-chest`, `virtual`, `menus`, `redeem`, `holograms`, `particles`, `history`, `animations`, `editor`).
 - `plugins/XaliCrates/language/<lang>.yml` — all player messages.
 - `plugins/XaliCrates/crates/<id>.yml` — one typed YAML file per crate or multi-crate.
-- `plugins/XaliCrates/animations/<id>.yml` — editable animation definitions supporting both custom stage-based inventory grids (`type: STAGES`, 9-column grids per stage) and all provided procedural engines (`type: CSGO`, `ROULETTE`, `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`). Missing provided animation files are seeded on startup from `config.yml` `animations.*` when `animations.write-defaults: true` (never overwriting existing files) and can be duplicated into custom variants (e.g. `vip-csgo.yml`) or restored via `/xalicrates animations reset [animation]`. Supports optional animation-level and per-stage `inventory-title` updated in place without resetting the player's cursor, with colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, built-in `util` player placeholders `{player_...}`, and `%crate%`, `%player%`, `%stage%`, `%stages%`.
+- `plugins/XaliCrates/animations/<id>.yml` — editable animation definitions supporting custom stage-based inventory grids (`type: STAGES`, 9-column grids per stage), all provided procedural engines (`type: CSGO`, `ROULETTE`, `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`), and reusable code extension presets (`type: EXTENSION`, `extension: "<namespace>:<name>"`, `settings: {}`). Missing provided animation files are seeded on startup from `config.yml` `animations.*` when `animations.write-defaults: true` (never overwriting existing files) and can be duplicated into custom variants (e.g. `vip-csgo.yml`) or restored via `/xalicrates animations reset [animation]`. Supports optional animation-level and per-stage `inventory-title` updated in place without resetting the player's cursor, with colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, built-in `util` player placeholders `{player_...}`, and `%crate%`, `%player%`, `%stage%`, `%stages%`.
+- `plugins/XaliCrates/extensions/*.jar` — optional code extension jars (same model as XaliMenu extensions) that register custom animations (`CrateAnimationFactory`), opening/pre-open effects (`CrateEffect`), continuous world ambient effects (`AmbientCrateEffect`), crate behaviors (`CrateBehavior`), and Bukkit event listeners without needing a `plugin.yml`.
 
 ### Configuration problems
 
@@ -328,6 +330,37 @@ Reward configs (`display-item`, `items`, `commands`, `player-commands`, and `eff
 Requires PlaceholderAPI (`%xcrates_<key>%`; reported via `getPlaceholders()` for `/papi parse` tab-completion and `/papi info xcrates`, including loaded crate IDs, with thread-local cycle and recursion-depth guards against self-referential placeholders):
 `keys_<crate>`, `physical_keys_<crate>`, `total_keys_<crate>`, `total_virtual_keys`, `crates_<crate>`, `cooldown_<crate>`, `crate_name_<crate>`, `reward_name_<crate>_<reward>`, `reward_chance_<crate>_<reward>`, `reward_base_chance_<crate>_<reward>`, `reward_weight_<crate>_<reward>`, `reward_rarity_<crate>_<reward>`, `reward_rarity_name_<crate>_<reward>`, `reward_amount_<crate>_<reward>`, `reward_guaranteed_<crate>_<reward>`, `reward_fallback_only_<crate>_<reward>`, `reward_bonus_eligible_<crate>_<reward>`, `reward_wins_<crate>_<reward>`, `reward_max_wins_<crate>_<reward>`, `reward_remaining_wins_<crate>_<reward>`, `reward_global_wins_<crate>_<reward>`, `reward_global_max_wins_<crate>_<reward>`, `reward_obtainable_<crate>_<reward>`, `last_player_<crate>`, `last_reward_<crate>`, `last_reward_name_<crate>`, `lucky_enabled`, `opens_<period>`, `opens_<crate>_<period>`, `top_<period>_<n>_player`, `top_<period>_<n>_opens`, `top_<crate>_<period>_<n>_player`, `top_<crate>_<period>_<n>_opens`.
 
+## Extensions and API events
+
+XaliCrates exposes a pure Java/Bukkit public API (`net.xalitoria.crates`) and loads code extensions from `plugins/XaliCrates/extensions/*.jar` (the same architecture as XaliMenu extensions). External plugins can also register the same hooks directly through `XaliCratesApi` (automatically unregistered when the owning plugin disables).
+
+### Code extensions
+
+Subclass `net.xalitoria.crates.CrateExtension` (or declare a Kotlin `object`) with a public no-arg constructor, compile against `xali-crates-api` and Paper/Folia as `compileOnly` (never shading either or the Kotlin runtime), and drop the jar in `plugins/XaliCrates/extensions/`. Every registration is automatically namespaced as `<identifier>:<name>`:
+
+- **Custom animations (`CrateAnimationFactory` / `CrateAnimationSession`)**: go beyond chest GUIs with world-space 3D Display entities, beams, bossbars, custom mini-games, or optional guarded inventories (`AnimationContext.createGuardedInventory`), with orphan entity tagging (`tagTemporaryEntity`), optional placed-block retention (`keepsPlacedBlockUntilComplete`), win-cap/luck-aware rolling (`rollReward`, `rollOpening`), and safe disconnect/death/reload recovery. Reference directly via `opening.animation: "<namespace>:<name>"` (with `opening.animation-settings`) or as a reusable preset in `animations/<id>.yml` (`type: EXTENSION`, `extension: "<namespace>:<name>"`, `settings: {}`).
+- **Custom effects (`CrateEffect` & `AmbientCrateEffect`)**: trigger custom opening/pre-open effects from `effects.custom` and `tiers.<rarity>.custom` (`phase: OPEN` or `PRE_OPEN`), or tick continuous Folia region-safe world effects around placed crates from `ambient.custom`.
+- **Custom crate behaviors (`CrateBehavior`)**: attach to any crate via `behaviors:` to hook open eligibility (`checkOpen`), placed-crate clicks (`onInteract`), dynamic reward weights/pity (`modifyWeight`), pre-open (`onPreOpen`), custom reward delivery (`onRewardDeliver`), post-open (`onOpenComplete`), and world placement/removal (`onPlace`, `onRemove`).
+
+### Bukkit events
+
+| Event | Cancellable | Purpose |
+|---|---|---|
+| `CratePreOpenEvent` | Yes | Before payment/opening; override `animation`, `skipAnimation`, `silent`, or set `cancelMessage`. |
+| `KeyUseEvent` | Yes | Before spending keys (exposes `keyCrateId` for accepted/shared keys and `amount` for batch opens). |
+| `CrateAnimationStartEvent` | No | After payment, right before animation starts; override `animationId` or set `skipAnimation`. |
+| `CrateRewardRollEvent` | No | After rewards roll (normal, batch, or reroll); inspect `initialRewards` or mutate `getRewardIds()` / `setRewardIds()`. |
+| `CrateRerollEvent` | Yes | When clicking Reroll in the Claim/Reroll GUI; inspect/adjust `cost` or cancel. |
+| `CrateRewardDeliverEvent` | Yes | Before each reward is delivered; cancel to handle delivery yourself or set `suppressItems` / `suppressCommands`. |
+| `CrateEffectsPlayEvent` | Yes | Before open or pre-open effects play; cancel or toggle `silent`. |
+| `CrateOpenEvent` | No | After rewards are granted (or queued pending); includes location, `placedCrate`, `silent`, and `deferred`. |
+| `KeyGiveEvent` / `KeyTakeEvent` | No | When physical or virtual keys are given or taken. |
+| `CratePlaceEvent` | Yes | Before a crate is placed; adjust `expiresAt` or cancel placement. |
+| `CrateRemoveEvent` | No | After a placed crate is removed (`CrateRemoveReason`). |
+| `CratePreviewOpenEvent` | Yes | Before opening a crate reward preview menu. |
+| `LuckyChestSpawnEvent` | Yes | Before spawning a mining lucky chest. |
+| `CrateReloadEvent` | No | After `/xalicrates reload` finishes reloading crates, animations, and extensions. |
+
 ## Tests
 
 | Test | What it checks |
@@ -357,6 +390,7 @@ Requires PlaceholderAPI (`%xcrates_<key>%`; reported via `getPlaceholders()` for
 | `crates/paper/test/CustomFurnitureTest.kt` | Multi-barrier Nexo/ItemsAdder furniture crate lookup across every hitbox barrier (including legacy single-barrier records and nearby-chunk fallback), base-first fast-path lookup, cross-world isolation, `nexo:`/`itemsadder:`/`ia:`/head spec parsing, and `CompositeWorldObjectBridge` delegation. |
 | `crates/paper/test/PlayerPlaceholdersTest.kt` | Built-in `util` `{player_...}` `Placeholderable` expansion, `%`-shielding when combined with PlaceholderAPI, dynamic item preview cache bypass, per-viewer packet hologram rendering/deduplication, and PlaceholderAPI `getPlaceholders()` tab-completion suggestions. |
 | `crates/paper/test/RewardPlaceholdersTest.kt` | Reward `Placeholderable` (`{chance}`, `{base_chance}`, `{weight}`, `{rarity}`, `{wins}`, `{remaining_wins}`, etc. + legacy `%chance%`), luck/win-cap probability adjustment, self-referential name safety, `PlaceholderGuard` cycle/depth protection against `StackOverflowError`, all 16 `%xcrates_reward_*%` PlaceholderAPI fields, and preview cache bypass classification. |
+| `crates/paper/test/ExtensionsAndEventsTest.kt` | Extension registry namespacing/ownership, real jar loading/waiting/reload/unload lifecycle (`CrateExtensions`), `AnimationType.EXTENSION` round-trip & validation, crate custom effects/behaviors validation, and enhanced/new Bukkit API events. |
 | `crates/paper/test/RelayCryptoTest.kt` | PBKDF2 derivation and AES-256-GCM relay frame sealing/opening. |
 | `crates/editor/test/SchemaTest.kt` | Ensures `crates/editor/web/schema.json` matches the Kotlin model. |
 | `crates/editor/web/test/` | Node.js tests for web editor module boot/item normalization, contextual tab-completion suggestions, in-place animation preview playback, YAML round-trip, validation, store dirty/undo/redo, relay crypto/link parsing, and schema. |

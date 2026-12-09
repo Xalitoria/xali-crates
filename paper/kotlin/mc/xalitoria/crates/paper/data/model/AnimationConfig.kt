@@ -13,8 +13,9 @@ enum class StageInventoryChange {
 /**
  * Execution engine used by an animation file in `plugins/XaliCrates/animations/<id>.yml`.
  *
- * `STAGES` runs the custom 9xN stage-grid engine; the remaining values run the matching built-in procedural animation
- * using the settings in the same file (falling back to `config.yml` `animations.*` when a section is omitted).
+ * `STAGES` runs the custom 9xN stage-grid engine; `EXTENSION` delegates to a code animation registered by a
+ * `CrateExtension` or plugin (`extension: "<namespace>:<name>"`); the remaining values run the matching provided
+ * procedural animation using the settings in the same file (falling back to `config.yml` `animations.*`).
  */
 @Serializable
 enum class AnimationType {
@@ -29,6 +30,7 @@ enum class AnimationType {
     ENCLOSE,
     DISCOVER,
     DISCOVER_EULA,
+    EXTENSION,
 }
 
 /** Settings for the `open-chest` world animation. */
@@ -413,11 +415,15 @@ data class AnimationEndEffects(
  */
 @Serializable
 data class AnimationConfig(
-    /** Execution engine: `STAGES` for a custom 9xN stage grid, or a provided procedural engine such as `CSGO`, `ROULETTE`, `DISCOVER`. */
+    /** Execution engine: `STAGES` for a custom 9xN stage grid, `EXTENSION` for a code extension animation, or a provided procedural engine such as `CSGO`, `ROULETTE`, `DISCOVER`. */
     val type: AnimationType = AnimationType.STAGES,
     /** Optional default inventory title for this animation (null inherits the crate's `opening.inventory-title`). Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`. */
     @SerialName("inventory-title")
     val inventoryTitle: String? = null,
+    /** Registered extension animation id (`namespace:name`, e.g. `cinematic:meteor_drop`) used when `type` is `EXTENSION`. */
+    val extension: String? = null,
+    /** Key-value settings passed to the extension animation when `type` is `EXTENSION`. */
+    val settings: Map<String, String> = emptyMap(),
     /** Settings used when `type` is `OPEN_CHEST`. */
     @SerialName("open-chest")
     val openChest: OpenChestConfig? = null,

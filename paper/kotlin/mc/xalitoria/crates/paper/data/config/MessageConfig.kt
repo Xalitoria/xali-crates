@@ -24,6 +24,7 @@ data class MessageConfig(
     val editor: EditorMessages = EditorMessages(),
     val tools: ToolMessages = ToolMessages(),
     val migrate: MigrateMessages = MigrateMessages(),
+    val extensions: ExtensionMessages = ExtensionMessages(),
     @YamlComment("Localized time units for cooldowns and durations.")
     val words: TimeWords = TimeWords(),
 ) {
@@ -73,7 +74,8 @@ data class MessageConfig(
             &d/{label} &rlookup [key <serial> | player <name>] &7- follow a physical key, or the one you hold
             &d/{label} &rerrors|reload|debug|particles &7- config problems, reload, debug log, ambient particles
             &d/{label} &rmenus reset [menu] &7- put the shipped menus back, keeping yours as .conf.bak
-            &d/{label} &ranimations reset [animation] &7- restore default animation files, keeping yours as .yml.bak
+            &d/{label} &ranimations reset [animation] &7- restore provided animation files, keeping yours as .yml.bak
+            &d/{label} &rextensions [list|info <id>|reload] &7- list, inspect, or reload code extensions
         """.trimIndent(),
         @YamlComment("Placeholders: {label}")
         @SerialName("give-help")
@@ -293,6 +295,55 @@ data class MessageConfig(
             filler.fill(rerollDone, "remaining" to remaining)
         fun voidRescued(filler: SafeFiller, amount: Int, crate: String): String =
             filler.fillExcept(voidRescued, setOf("crate"), "amount" to amount, "crate" to crate)
+    }
+
+    /** Code extension listing, inspection, and reload messages. */
+    @Serializable
+    data class ExtensionMessages(
+        val none: String = "No extension jars are installed in plugins/XaliCrates/extensions/.",
+        @YamlComment("Placeholders: {count}")
+        private val header: String = "$HEAD &dEXTENSIONS &7({count|number})",
+        @YamlComment("Placeholders: {id}, {version}, {author}, {state}")
+        private val line: String = "&d{id} &7v{version} by &f{author} &7- {state}",
+        @YamlComment("Placeholders: {file}, {reason}")
+        private val problem: String = "&e{file}&7: {reason}",
+        @YamlComment("Placeholders: {id}")
+        private val unknown: String = "No extension called {id} is loaded.",
+        @YamlComment("Placeholders: {id}, {version}, {author}")
+        @SerialName("info-header")
+        private val infoHeader: String = "$HEAD &dEXTENSION &f{id} &7v{version} by {author}",
+        @YamlComment("Placeholders: {key}, {value}")
+        @SerialName("info-line")
+        private val infoLine: String = "&7{key}: &f{value}",
+        @SerialName("added-none")
+        val addedNone: String = "none",
+        @SerialName("state-registered")
+        val stateRegistered: String = "&aregistered",
+        @YamlComment("Placeholders: {plugins}")
+        @SerialName("state-waiting")
+        private val stateWaiting: String = "&ewaiting for {plugins}",
+        @SerialName("state-skipped")
+        val stateSkipped: String = "&7skipped",
+        @YamlComment("Placeholders: {reason}")
+        @SerialName("state-failed")
+        private val stateFailed: String = "&cfailed: {reason}",
+        @YamlComment("Placeholders: {registered}, {total}, {problems}")
+        private val reloaded: String = "Reloaded extensions: {registered|number}/{total|number} registered ({problems|number} broken {problems|plural:jar,jars}).",
+    ) {
+        fun header(filler: SafeFiller, count: Int): String = filler.fill(header, "count" to count)
+        fun line(filler: SafeFiller, id: String, version: String, author: String, state: String): String =
+            filler.fillExcept(line, setOf("state"), "id" to id, "version" to version, "author" to author, "state" to state)
+        fun problem(filler: SafeFiller, file: String, reason: String): String =
+            filler.fill(problem, "file" to file, "reason" to reason)
+        fun unknown(filler: SafeFiller, id: String): String = filler.fill(unknown, "id" to id)
+        fun infoHeader(filler: SafeFiller, id: String, version: String, author: String): String =
+            filler.fill(infoHeader, "id" to id, "version" to version, "author" to author)
+        fun infoLine(filler: SafeFiller, key: String, value: String): String =
+            filler.fillExcept(infoLine, setOf("value"), "key" to key, "value" to value)
+        fun stateWaiting(filler: SafeFiller, plugins: String): String = filler.fill(stateWaiting, "plugins" to plugins)
+        fun stateFailed(filler: SafeFiller, reason: String): String = filler.fill(stateFailed, "reason" to reason)
+        fun reloaded(filler: SafeFiller, registered: Int, total: Int, problems: Int): String =
+            filler.fill(reloaded, "registered" to registered, "total" to total, "problems" to problems)
     }
 
     /** Physical and virtual key balance, send, deposit, and validation templates. */

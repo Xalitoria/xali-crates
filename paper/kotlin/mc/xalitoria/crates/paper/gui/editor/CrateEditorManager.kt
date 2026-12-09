@@ -27,6 +27,7 @@ import mc.xalitoria.crates.paper.service.CrateRegistry
 import mc.xalitoria.crates.paper.service.CrateSave
 import mc.xalitoria.crates.paper.service.ItemProtectionRules
 import mc.xalitoria.crates.paper.service.RewardRoller
+import net.xalitoria.crates.CrateRemoveReason
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.TextDecoration
@@ -608,7 +609,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
             }
             screen.put(contentSlot(index), button(Material.LODESTONE, "&d${record.world} &f${record.x}, ${record.y}, ${record.z}", lore)) { p, click, _ ->
                 if (click == ClickType.SHIFT_RIGHT) {
-                    plugin.placed.removeAt(record.blockKey, clearBlock = false)
+                    plugin.placed.removeAt(record.blockKey, clearBlock = false, player = p, reason = CrateRemoveReason.COMMAND)
                     openPlaced(p, id, page)
                 } else if (click.isLeftClick) {
                     val world = Bukkit.getWorld(record.world)
@@ -717,7 +718,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         return null
     }
 
-    private fun animationIds(): List<String> = (Validation.BUILTIN_ANIMATIONS + plugin.animationConfigs.keys).toList()
+    private fun animationIds(): List<String> = (Validation.BUILTIN_ANIMATIONS + plugin.animationConfigs.keys + plugin.extensionRegistry.animationIds).toList()
 
     private fun problemLines(id: String): List<String> =
         plugin.problems["crates/$id"].orEmpty().take(LIST_SHOWN).map { "&7${it.toString().take(80).verbatim()}" } +

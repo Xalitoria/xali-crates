@@ -618,6 +618,18 @@ export class CratesTab {
           onChange: (next) => mutate((c) => { c.tiers = next.tiers }),
         }),
       ),
+      el('div', { class: 'card' },
+        el('div', { class: 'card-head' }, el('h3', {}, 'Extension Behaviors')),
+        renderObjectForm({
+          schema: this.schema,
+          typeName: 'CrateConfig',
+          value: crate,
+          readOnly,
+          ctx,
+          onlyKeys: ['behaviors'],
+          onChange: (next) => mutate((c) => { c.behaviors = next.behaviors }),
+        }),
+      ),
     )
   }
 

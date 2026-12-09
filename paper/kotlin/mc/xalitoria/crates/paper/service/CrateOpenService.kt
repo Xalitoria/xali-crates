@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.api.ApiSnapshots
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.db.repository.CooldownRepository
 import mc.xalitoria.crates.paper.data.db.repository.HistoryRecord
@@ -25,18 +26,31 @@ import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
 import mc.xalitoria.crates.paper.data.model.ObtainMethod
 import mc.xalitoria.crates.paper.data.model.PhysicalKeyLocation
 import mc.xalitoria.crates.paper.data.model.RedeemDeliveryMode
+import net.xalitoria.crates.BehaviorCompleteContext
+import net.xalitoria.crates.BehaviorDeliveryContext
+import net.xalitoria.crates.BehaviorOpenContext
+import net.xalitoria.crates.BehaviorRollContext
+import net.xalitoria.crates.CrateAnimationStartEvent
+import net.xalitoria.crates.CrateInfo
 import net.xalitoria.crates.CrateOpenEvent
 import net.xalitoria.crates.CratePreOpenEvent
+import net.xalitoria.crates.CrateRemoveReason
+import net.xalitoria.crates.CrateRewardDeliverEvent
+import net.xalitoria.crates.CrateRewardRollEvent
 import net.xalitoria.crates.KeyUseEvent
+import net.xalitoria.crates.PlacedCrateInfo
 import net.xalitoria.crates.RewardInfo
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import org.bukkit.plugin.Plugin
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Level
 
 /**
  * Orchestrates crate opening checks, confirmations, cooldowns, key & economy consumption, batch shift-click opening,
@@ -73,7 +87,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         globalRewardWins.putAll(globalWins)
     }
 
-    /** Builds the [RollContext] for an online or offline player (win caps + permission luck multipliers when online). */
+    /** Builds the [RollContext] for an online or offline player (win caps, permission luck multipliers, and behavior weight modifiers). */
     fun rollContextFor(playerId: UUID?, player: Player?, crateId: String): RollContext {
         val id = crateId.lowercase()
         val pMap = playerId?.let { playerRewardWins[it] }
@@ -84,11 +98,50 @@ class CrateOpenService(private val plugin: XaliCrates) {
             for ([k, v] in globalRewardWins) if (k.first == id) put(k.second, v)
         }
         val luckRules = if (player != null) plugin.config.data.luck else emptyList()
-        if (playerWins.isEmpty() && globalWins.isEmpty() && luckRules.isEmpty()) return RollContext.DEFAULT
-        val multiplierFn: (NamedReward) -> Double = if (luckRules.isEmpty() || player == null) {
+        val crate = plugin.crates[id]
+        val behaviorEntries = crate?.behaviors.orEmpty().mapNotNull { cfg ->
+            plugin.extensionRegistry.behavior(cfg.type)?.let { it to Collections.unmodifiableMap(LinkedHashMap(cfg.settings)) }
+        }
+        if (playerWins.isEmpty() && globalWins.isEmpty() && luckRules.isEmpty() && behaviorEntries.isEmpty()) return RollContext.DEFAULT
+        val multiplierFn: (NamedReward) -> Double = if (luckRules.isEmpty() && behaviorEntries.isEmpty()) {
             { 1.0 }
         } else {
-            { reward -> RewardRoller.resolveMultiplier(luckRules, reward.config.rarity) { perm -> player.hasPermission(perm) } }
+            { reward ->
+                val baseWeight = reward.config.weight
+                var mult = if (luckRules.isEmpty() || player == null) {
+                    1.0
+                } else {
+                    RewardRoller.resolveMultiplier(luckRules, reward.config.rarity) { perm -> player.hasPermission(perm) }
+                }
+                if (behaviorEntries.isNotEmpty() && baseWeight.isFinite() && baseWeight > 0.0) {
+                    var current = baseWeight * mult
+                    val pWins = playerWins[reward.id] ?: 0
+                    val gWins = globalWins[reward.id] ?: 0
+                    for ([behavior, settingsMap] in behaviorEntries) {
+                        val ctx = object : BehaviorRollContext {
+                            override val player: Player? get() = player
+                            override val playerId: UUID? get() = playerId
+                            override val crateId: String get() = id
+                            override val rewardId: String get() = reward.id
+                            override val rarity: String get() = reward.config.rarity
+                            override val baseWeight: Double get() = baseWeight
+                            override val currentWeight: Double get() = current
+                            override val playerWins: Int get() = pWins
+                            override val globalWins: Int get() = gWins
+                            override val settings: Map<String, String> get() = settingsMap
+                        }
+                        val adjusted = try {
+                            behavior.modifyWeight(ctx)
+                        } catch (e: Exception) {
+                            plugin.logger.log(Level.WARNING, "Crate behavior threw in modifyWeight for '$id'", e)
+                            current
+                        }
+                        current = if (adjusted.isFinite() && adjusted >= 0.0) adjusted else 0.0
+                    }
+                    mult = current / baseWeight
+                }
+                mult
+            }
         }
         return RollContext(playerWins = playerWins, globalWins = globalWins, weightMultiplier = multiplierFn)
     }
@@ -289,12 +342,92 @@ class CrateOpenService(private val plugin: XaliCrates) {
         if (!crate.enabled || crate.isMultiCrate) return false
         if (!crate.permission.isNullOrBlank() && !player.hasPermission(crate.permission)) return false
         if (remainingCooldownSeconds(player, id, null) > 0L) return false
+        if (checkBehaviorsOpen(player, id, crate, null, player.location, virtual = true, force = false, batch = false)?.allowed == false) {
+            return false
+        }
         val hasKey = !crate.key.required || plugin.keys.hasAnyKey(player, id)
         val hasMoney = crate.cost.amount <= 0.0 || (plugin.economyHook?.has(player, crate.cost.amount, crate.cost.currency) == true)
         return if (crate.key.required && crate.cost.amount > 0.0 && crate.cost.keyOrEconomy) {
             hasKey || hasMoney
         } else {
             hasKey && hasMoney
+        }
+    }
+
+    private fun checkBehaviorsOpen(
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        placed: PlacedCrateRecord?,
+        openLoc: Location,
+        virtual: Boolean,
+        force: Boolean,
+        batch: Boolean,
+    ): net.xalitoria.crates.BehaviorResult? {
+        if (crate.behaviors.isEmpty()) return null
+        val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, crateId, crate, player, includeItems = false) }
+        val placedSnapshot: PlacedCrateInfo? = placed?.let { ApiSnapshots.placedInfo(it, openLoc) }
+        for (cfg in crate.behaviors) {
+            val behavior = plugin.extensionRegistry.behavior(cfg.type) ?: continue
+            val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+            val ctx = object : BehaviorOpenContext {
+                override val plugin: Plugin get() = this@CrateOpenService.plugin
+                override val player: Player get() = player
+                override val crateId: String get() = crateId
+                override val crate: CrateInfo get() = crateSnapshot
+                override fun getLocation(): Location = openLoc.clone()
+                override val placedCrate: PlacedCrateInfo? get() = placedSnapshot
+                override val isVirtual: Boolean get() = virtual
+                override val isForce: Boolean get() = force
+                override val isBatch: Boolean get() = batch
+                override val settings: Map<String, String> get() = settingsMap
+                override fun formatText(text: String): String = this@CrateOpenService.plugin.effects.fillPlaceholders(player, crateId, crate, [], text)
+            }
+            val result = try {
+                behavior.checkOpen(ctx)
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Crate behavior '${cfg.type}' threw in checkOpen for '$crateId'", e)
+                net.xalitoria.crates.BehaviorResult.allow()
+            }
+            if (!result.allowed) return result
+        }
+        return null
+    }
+
+    private fun runBehaviorsPreOpen(
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        placed: PlacedCrateRecord?,
+        openLoc: Location,
+        virtual: Boolean,
+        force: Boolean,
+        batch: Boolean,
+    ) {
+        if (crate.behaviors.isEmpty()) return
+        val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, crateId, crate, player, includeItems = false) }
+        val placedSnapshot: PlacedCrateInfo? = placed?.let { ApiSnapshots.placedInfo(it, openLoc) }
+        for (cfg in crate.behaviors) {
+            val behavior = plugin.extensionRegistry.behavior(cfg.type) ?: continue
+            val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+            val ctx = object : BehaviorOpenContext {
+                override val plugin: Plugin get() = this@CrateOpenService.plugin
+                override val player: Player get() = player
+                override val crateId: String get() = crateId
+                override val crate: CrateInfo get() = crateSnapshot
+                override fun getLocation(): Location = openLoc.clone()
+                override val placedCrate: PlacedCrateInfo? get() = placedSnapshot
+                override val isVirtual: Boolean get() = virtual
+                override val isForce: Boolean get() = force
+                override val isBatch: Boolean get() = batch
+                override val settings: Map<String, String> get() = settingsMap
+                override fun formatText(text: String): String = this@CrateOpenService.plugin.effects.fillPlaceholders(player, crateId, crate, [], text)
+            }
+            try {
+                behavior.onPreOpen(ctx)
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Crate behavior '${cfg.type}' threw in onPreOpen for '$crateId'", e)
+            }
         }
     }
 
@@ -355,6 +488,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
             crate.obtain == ObtainMethod.STATIC && crate.key.required && !hasCooldown
         val effectiveSkipAnimation = skipAnimation || (!force && openAllShiftClick && plugin.config.data.keys.shiftClickOpenAll && crate.obtain == ObtainMethod.STATIC && !crate.key.required)
 
+        val openLoc = placed?.let { rec ->
+            Bukkit.getWorld(rec.world)?.let { Location(it, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble()) }
+        } ?: player.location
+
         if (!force) {
             if (player.gameMode == GameMode.CREATIVE && !plugin.config.data.crates.openCreative) {
                 player send msg.crate.denyCreative
@@ -363,6 +500,12 @@ class CrateOpenService(private val plugin: XaliCrates) {
             }
             if (!crate.permission.isNullOrBlank() && !player.hasPermission(crate.permission)) {
                 player send msg.crate.noPermission
+                pushBack(player, placed != null)
+                return false
+            }
+            val behaviorCheck = checkBehaviorsOpen(player, id, crate, placed, openLoc, virtual, force = false, batch = isBatchMode)
+            if (behaviorCheck != null && !behaviorCheck.allowed) {
+                behaviorCheck.denyMessage?.takeIf { it.isNotBlank() }?.let { player send it }
                 pushBack(player, placed != null)
                 return false
             }
@@ -445,33 +588,44 @@ class CrateOpenService(private val plugin: XaliCrates) {
             if (singleUseClaimed) plugin.placed.releaseSingleUse(placed.blockKey)
         }
 
-        val preEvent = CratePreOpenEvent(player, id, virtual, effectiveSkipAnimation || isBatchMode)
+        val preEvent = CratePreOpenEvent(
+            player = player,
+            crateId = id,
+            location = openLoc,
+            placedCrate = placed?.let { ApiSnapshots.placedInfo(it, openLoc) },
+            virtual = virtual,
+            force = force,
+            batch = isBatchMode,
+            skipAnimation = effectiveSkipAnimation || isBatchMode,
+            animation = crate.opening.animation,
+            silent = silent,
+        )
         plugin.server.pluginManager.callEvent(preEvent)
         if (preEvent.isCancelled) {
+            preEvent.cancelMessage?.takeIf { it.isNotBlank() }?.let { player send it }
             releaseClaim()
             return false
         }
+        val finalSkipAnimation = preEvent.skipAnimation
+        val finalAnimation = preEvent.animation.ifBlank { crate.opening.animation }
+        val finalSilent = preEvent.silent
 
         // Shift-click open-all batch mode on static crates
         if (isBatchMode) {
-            return openBatch(player, id, crate, placed, virtual)
+            return openBatch(player, id, crate, placed, virtual, finalSilent)
         }
-
-        val openLoc = placed?.let { rec ->
-            Bukkit.getWorld(rec.world)?.let { Location(it, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble()) }
-        } ?: player.location
 
         if (force) {
             if (onConfirmedStart != null && !onConfirmedStart()) {
                 releaseClaim()
                 return false
             }
-            startOpening(player, id, crate, placed, openLoc, effectiveSkipAnimation, virtual, silent)
+            startOpening(player, id, crate, placed, openLoc, finalSkipAnimation, virtual, finalSilent, force = true, animationOverride = finalAnimation)
             return true
         }
 
         // Consume payment (key and/or economy) cleanly
-        val ok = consumePaymentAndStart(player, id, crate, placed, openLoc, effectiveSkipAnimation, virtual, silent, onConfirmedStart, releaseClaim)
+        val ok = consumePaymentAndStart(player, id, crate, placed, openLoc, finalSkipAnimation, virtual, finalSilent, finalAnimation, onConfirmedStart, releaseClaim)
         if (!ok) releaseClaim()
         return ok
     }
@@ -556,6 +710,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         skipAnimation: Boolean,
         virtual: Boolean,
         silent: Boolean = false,
+        animationOverride: String = crate.opening.animation,
         onConfirmedStart: (() -> Boolean)? = null,
         onAbortClaim: () -> Unit = {},
     ): Boolean {
@@ -589,7 +744,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val takeVirtualKey = useKey && (resolvedKey?.second == true)
 
         if (useKey) {
-            val keyEvent = KeyUseEvent(player, crateId, takeVirtualKey)
+            val keyEvent = KeyUseEvent(player, crateId, spendKeyId, 1, takeVirtualKey)
             plugin.server.pluginManager.callEvent(keyEvent)
             if (keyEvent.isCancelled) return false
         }
@@ -628,7 +783,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 return false
             }
             applyCooldown(player, crateId, crate, placed)
-            startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
+            startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent, force = false, animationOverride = animationOverride)
             return true
         }
 
@@ -684,7 +839,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
                         openingInFlight.remove(playerId)
                         if (onConfirmedStart != null && !onConfirmedStart()) return@onPlayer false
                         applyCooldown(player, crateId, crate, placed)
-                        startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent)
+                        startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent, force = false, animationOverride = animationOverride)
                         true
                     }
                     if (started != true) {
@@ -762,6 +917,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         crate: CrateConfig,
         placed: PlacedCrateRecord?,
         virtual: Boolean,
+        silent: Boolean = false,
     ): Boolean {
         val msg = plugin.messageConfig.data
         val crateDisplay = plugin.displayNameOf(crateId, crate)
@@ -833,7 +989,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return false
         }
 
-        val keyEvent = KeyUseEvent(player, crateId, plan.primaryIsVirtual)
+        val primaryKeyId = (plan.physical.keys.firstOrNull() ?: plan.virtual.keys.firstOrNull()) ?: crateId
+        val keyEvent = KeyUseEvent(player, crateId, primaryKeyId, plan.total, plan.primaryIsVirtual)
         plugin.server.pluginManager.callEvent(keyEvent)
         if (keyEvent.isCancelled) return false
 
@@ -986,8 +1143,24 @@ class CrateOpenService(private val plugin: XaliCrates) {
                                 }
                             }
                         }
+                        runBehaviorsPreOpen(player, crateId, crate, placed, openLoc, virtual, force = false, batch = true)
+                        var batchRewards: List<NamedReward> = allWon
+                        if (CrateRewardRollEvent.getHandlerList().registeredListeners.isNotEmpty() && batchRewards.isNotEmpty()) {
+                            val rollEvent = CrateRewardRollEvent(
+                                player = player,
+                                crateId = crateId,
+                                location = openLoc,
+                                placedCrate = placed?.let { ApiSnapshots.placedInfo(it, openLoc) },
+                                virtual = virtual,
+                                batch = true,
+                                reroll = false,
+                                initialRewards = batchRewards.map { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) },
+                            )
+                            plugin.server.pluginManager.callEvent(rollEvent)
+                            batchRewards = rollEvent.getRewardIds().mapNotNull { rid -> crate.rewards[rid]?.let { NamedReward(rid, it) } }
+                        }
                         activeOpenings.incrementAndGet()
-                        completeOpening(player, crateId, crate, placed, openLoc, allWon, actualOpened, virtual)
+                        completeOpening(player, crateId, crate, placed, openLoc, batchRewards, actualOpened, virtual, silent)
                         player send msg.crate.batchOpened(plugin.filler, actualOpened, crateDisplay)
                         true
                     }
@@ -1009,23 +1182,54 @@ class CrateOpenService(private val plugin: XaliCrates) {
         skipAnimation: Boolean,
         virtual: Boolean,
         silent: Boolean = false,
+        force: Boolean = false,
+        animationOverride: String = crate.opening.animation,
     ) {
         activeOpenings.incrementAndGet()
-        plugin.effects.playPreOpen(player, crateId, crate, silent = silent)
+        runBehaviorsPreOpen(player, crateId, crate, placed, openLoc, virtual, force = force, batch = false)
+        plugin.effects.playPreOpen(player, crateId, crate, location = openLoc, placed = placed, silent = silent)
 
-        // Remove non-static placed crate immediately unless open-chest handles it at end
-        val animName = crate.opening.animation.lowercase()
-        if (placed != null && crate.obtain != ObtainMethod.STATIC && (skipAnimation || animName != "open-chest")) {
-            plugin.placed.removeAt(openLoc, clearBlock = true)
+        var effectiveAnim = animationOverride.lowercase()
+        var effectiveSkip = skipAnimation
+        if (CrateAnimationStartEvent.getHandlerList().registeredListeners.isNotEmpty()) {
+            val animEvent = CrateAnimationStartEvent(
+                player = player,
+                crateId = crateId,
+                animationId = effectiveAnim,
+                location = openLoc,
+                placedCrate = placed?.let { ApiSnapshots.placedInfo(it, openLoc) },
+                virtual = virtual,
+                skipAnimation = effectiveSkip,
+            )
+            plugin.server.pluginManager.callEvent(animEvent)
+            effectiveAnim = animEvent.animationId.ifBlank { effectiveAnim }.lowercase()
+            effectiveSkip = animEvent.skipAnimation
         }
 
         val rollCtx = rollContextFor(player, crateId)
-        val allowReroll = !skipAnimation && !silent && crate.reroll.enabled &&
+        val allowReroll = !effectiveSkip && !silent && crate.reroll.enabled &&
             (crate.reroll.permission.isNullOrBlank() || player.hasPermission(crate.reroll.permission))
 
-        fun finishOrReroll(finalWon: List<NamedReward>, deferDelivery: Boolean) {
+        fun fireRollEvent(candidates: List<NamedReward>): List<NamedReward> {
+            if (CrateRewardRollEvent.getHandlerList().registeredListeners.isEmpty() || candidates.isEmpty()) return candidates
+            val rollEvent = CrateRewardRollEvent(
+                player = player,
+                crateId = crateId,
+                location = openLoc,
+                placedCrate = placed?.let { ApiSnapshots.placedInfo(it, openLoc) },
+                virtual = virtual,
+                batch = false,
+                reroll = false,
+                initialRewards = candidates.map { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) },
+            )
+            plugin.server.pluginManager.callEvent(rollEvent)
+            return rollEvent.getRewardIds().mapNotNull { rid -> crate.rewards[rid]?.let { NamedReward(rid, it) } }
+        }
+
+        fun finishOrReroll(rawWon: List<NamedReward>, deferDelivery: Boolean) {
+            val finalWon = fireRollEvent(rawWon)
             if (allowReroll && !deferDelivery && player.isOnline && !player.isDead && finalWon.isNotEmpty()) {
-                plugin.animations.startReroll(player, crateId, crate, openLoc, rollCtx, finalWon) { claimed, rerollDefer ->
+                plugin.animations.startReroll(player, crateId, crate, placed, openLoc, virtual, rollCtx, finalWon) { claimed, rerollDefer ->
                     completeOpening(player, crateId, crate, placed, openLoc, claimed, 1, virtual, silent, rerollDefer)
                 }
             } else {
@@ -1033,15 +1237,28 @@ class CrateOpenService(private val plugin: XaliCrates) {
             }
         }
 
-        if (skipAnimation || animName == "instant") {
+        if (effectiveSkip || effectiveAnim == "instant") {
+            if (placed != null && crate.obtain != ObtainMethod.STATIC) {
+                plugin.placed.removeAt(openLoc, clearBlock = true, player = player, reason = CrateRemoveReason.SINGLE_USE)
+            }
             val rolled = RewardRoller.rollOpening(crate, rollCtx)
             finishOrReroll(rolled, deferDelivery = false)
             return
         }
 
-        plugin.animations.start(player, crateId, crate, placed, openLoc, virtual, rollCtx) { won, deferDelivery ->
-            if (placed != null && crate.obtain != ObtainMethod.STATIC && animName == "open-chest") {
-                plugin.placed.removeAt(openLoc, clearBlock = true)
+        var keptPlacedUntilComplete = false
+        keptPlacedUntilComplete = plugin.animations.start(
+            player = player,
+            crateId = crateId,
+            crate = crate,
+            placed = placed,
+            openLoc = openLoc,
+            virtual = virtual,
+            rollContext = rollCtx,
+            animationId = effectiveAnim,
+        ) { won, deferDelivery ->
+            if (placed != null && crate.obtain != ObtainMethod.STATIC && keptPlacedUntilComplete) {
+                plugin.placed.removeAt(openLoc, clearBlock = true, player = player, reason = CrateRemoveReason.SINGLE_USE)
             }
             val finalWon = ArrayList(won)
             val nonGuaranteed = finalWon.count { !it.config.guaranteed }
@@ -1054,6 +1271,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 RewardRoller.roll(crate, finalWon, context = rollCtx, bonus = true)?.let { finalWon.add(it) }
             }
             finishOrReroll(finalWon, deferDelivery)
+        }
+        if (placed != null && crate.obtain != ObtainMethod.STATIC && !keptPlacedUntilComplete) {
+            plugin.placed.removeAt(openLoc, clearBlock = true, player = player, reason = CrateRemoveReason.SINGLE_USE)
         }
     }
 
@@ -1165,7 +1385,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
             }
 
             if (!shouldDefer) {
-                plugin.effects.playOpenEffects(player, openLoc, crateId, crate, delivered, silent = silent)
+                plugin.effects.playOpenEffects(player, openLoc, crateId, crate, delivered, placed = placed, silent = silent)
                 if (placed != null && crate.obtain == ObtainMethod.STATIC && crate.hologram.rewardLine.isNotBlank()) {
                     val text = plugin.effects.fillPlaceholders(player, crateId, crate, delivered, crate.hologram.rewardLine)
                     plugin.placed.showRewardHologram(placed, crate, text)
@@ -1200,20 +1420,44 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 plugin.leaderboards.recordOpen(player.uniqueId, crateId, openedCount.coerceAtLeast(1).toLong())
             }
 
-            if (CrateOpenEvent.getHandlerList().registeredListeners.isNotEmpty()) {
-                val apiRewards = delivered.map { r ->
-                    RewardInfo(
-                        id = r.id,
-                        displayName = PlayerPlaceholders.apply(player, r.config.displayItem.name ?: r.id),
-                        weight = r.config.weight,
-                        probabilityPercent = RewardRoller.probabilityPercent(crate, r.id),
-                        rarity = r.config.rarity,
-                        guaranteed = r.config.guaranteed,
-                        fallbackOnly = r.config.fallbackOnly,
-                        displayStack = plugin.items.buildRewardPreviewItem(crateId, r.id, player),
+            val hasOpenListeners = CrateOpenEvent.getHandlerList().registeredListeners.isNotEmpty()
+            val hasBehaviors = crate.behaviors.isNotEmpty()
+            if (hasOpenListeners || hasBehaviors) {
+                val apiRewards = Collections.unmodifiableList(
+                    delivered.map { r -> ApiSnapshots.rewardInfo(plugin, crateId, crate, r, player) },
+                )
+                val placedSnapshot = placed?.let { ApiSnapshots.placedInfo(it, openLoc) }
+                if (hasOpenListeners) {
+                    plugin.server.pluginManager.callEvent(
+                        CrateOpenEvent(player, crateId, apiRewards, openedCount, virtual, openLoc, placedSnapshot, silent, shouldDefer),
                     )
                 }
-                plugin.server.pluginManager.callEvent(CrateOpenEvent(player, crateId, apiRewards, openedCount, virtual))
+                if (hasBehaviors) {
+                    val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, crateId, crate, player) }
+                    for (cfg in crate.behaviors) {
+                        val behavior = plugin.extensionRegistry.behavior(cfg.type) ?: continue
+                        val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+                        val ctx = object : BehaviorCompleteContext {
+                            override val plugin: Plugin get() = this@CrateOpenService.plugin
+                            override val player: Player get() = player
+                            override val crateId: String get() = crateId
+                            override val crate: CrateInfo get() = crateSnapshot
+                            override fun getLocation(): Location = openLoc.clone()
+                            override val placedCrate: PlacedCrateInfo? get() = placedSnapshot
+                            override val rewards: List<RewardInfo> get() = apiRewards
+                            override val openedCount: Int get() = openedCount
+                            override val isVirtual: Boolean get() = virtual
+                            override val isSilent: Boolean get() = silent
+                            override val isDeferred: Boolean get() = shouldDefer
+                            override val settings: Map<String, String> get() = settingsMap
+                        }
+                        try {
+                            behavior.onOpenComplete(ctx)
+                        } catch (e: Exception) {
+                            plugin.logger.log(Level.WARNING, "Crate behavior '${cfg.type}' threw in onOpenComplete for '$crateId'", e)
+                        }
+                    }
+                }
             }
         } finally {
             activeOpenings.updateAndGet { (it - 1).coerceAtLeast(0) }
@@ -1227,6 +1471,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         original: NamedReward,
         delivered: MutableList<NamedReward>,
         visited: MutableSet<String>,
+        isLinked: Boolean = false,
     ) {
         if (!visited.add(original.id)) return
         val [resolved, wasFallback] = RewardRoller.resolveFallback(crate, original) { perm -> player.hasPermission(perm) }
@@ -1238,85 +1483,134 @@ class CrateOpenService(private val plugin: XaliCrates) {
             )
         }
         delivered.add(resolved)
+
+        var handledByBehavior = false
+        val hasDeliverListeners = CrateRewardDeliverEvent.getHandlerList().registeredListeners.isNotEmpty()
+        val rewardSnapshot: RewardInfo by lazy { ApiSnapshots.rewardInfo(plugin, crateId, crate, resolved, player) }
+        if (crate.behaviors.isNotEmpty()) {
+            val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, crateId, crate, player) }
+            for (cfg in crate.behaviors) {
+                val behavior = plugin.extensionRegistry.behavior(cfg.type) ?: continue
+                val settingsMap = Collections.unmodifiableMap(LinkedHashMap(cfg.settings))
+                val ctx = object : BehaviorDeliveryContext {
+                    override val plugin: Plugin get() = this@CrateOpenService.plugin
+                    override val player: Player get() = player
+                    override val crateId: String get() = crateId
+                    override val crate: CrateInfo get() = crateSnapshot
+                    override val reward: RewardInfo get() = rewardSnapshot
+                    override val wasFallback: Boolean get() = wasFallback
+                    override val isLinked: Boolean get() = isLinked
+                    override val settings: Map<String, String> get() = settingsMap
+                    override fun formatText(text: String): String =
+                        this@CrateOpenService.plugin.effects.fillPlaceholders(player, crateId, crate, [resolved], text)
+                }
+                val handled = try {
+                    behavior.onRewardDeliver(ctx)
+                } catch (e: Exception) {
+                    plugin.logger.log(Level.WARNING, "Crate behavior '${cfg.type}' threw in onRewardDeliver for '$crateId'", e)
+                    false
+                }
+                if (handled) handledByBehavior = true
+            }
+        }
+
+        var suppressItems = false
+        var suppressCommands = false
+        var skipDefault = handledByBehavior
+        if (!skipDefault && hasDeliverListeners) {
+            val deliverEvent = CrateRewardDeliverEvent(player, crateId, rewardSnapshot, wasFallback, isLinked)
+            plugin.server.pluginManager.callEvent(deliverEvent)
+            if (deliverEvent.isCancelled) {
+                skipDefault = true
+            } else {
+                suppressItems = deliverEvent.suppressItems
+                suppressCommands = deliverEvent.suppressCommands
+            }
+        }
+
         val cfg = resolved.config
-        val rollCtx = rollContextFor(player, crateId)
-        val rewardValues = RewardPlaceholders.compute(crateId, crate, plugin.displayNameOf(crateId, crate), resolved.id, cfg, rollCtx)
-        val rewardDisplay = PlayerPlaceholders.apply(player, rewardValues.displayName)
-        val crateDisplay = PlayerPlaceholders.apply(player, plugin.displayNameOf(crateId, crate))
+        if (!skipDefault) {
+            val rollCtx = rollContextFor(player, crateId)
+            val rewardValues = RewardPlaceholders.compute(crateId, crate, plugin.displayNameOf(crateId, crate), resolved.id, cfg, rollCtx)
+            val rewardDisplay = PlayerPlaceholders.apply(player, rewardValues.displayName)
+            val crateDisplay = PlayerPlaceholders.apply(player, plugin.displayNameOf(crateId, crate))
 
-        // Check explicit static XaliRedeem voucher grant
-        val redeemHook = plugin.redeemHook
-        if (redeemHook != null && plugin.config.data.redeem.enabled && !cfg.redeem.voucher.isNullOrBlank()) {
-            redeemHook.giveVoucher(player.uniqueId, cfg.redeem.voucher, cfg.redeem.voucherAmount)
-        }
+            // Check explicit static XaliRedeem voucher grant
+            val redeemHook = plugin.redeemHook
+            if (redeemHook != null && plugin.config.data.redeem.enabled && !cfg.redeem.voucher.isNullOrBlank()) {
+                redeemHook.giveVoucher(player.uniqueId, cfg.redeem.voucher, cfg.redeem.voucherAmount)
+            }
 
-        // Build all ItemStacks to give for this reward, splitting overstacked items into legal stack sizes so
-        // non-stackable items (swords, tools, shulkers) never create illegal stacks on vanilla or ViaBackwards clients.
-        val itemsToGive = mutableListOf<ItemStack>()
-        if (cfg.giveItem.enabled) {
-            plugin.items.buildRewardGrantItem(crateId, resolved.id, player)?.let { addSplitStacks(itemsToGive, it) }
-        }
-        for (extra in cfg.items) {
-            addSplitStacks(
-                itemsToGive,
-                plugin.items.build(extra, placeholderable = rewardValues, player = player, expandPapi = plugin.hasPlaceholders),
-            )
-        }
-
-        val expandedConsoleCmds = cfg.commands.map { expandRewardCommand(player, crateId, crate, resolved, it) }
-        val expandedPlayerCmds = cfg.playerCommands.map { expandRewardCommand(player, crateId, crate, resolved, it) }
-
-        val forceRedeemForDead = player.isDead && cfg.redeem.mode != RedeemDeliveryMode.NEVER &&
-            redeemHook != null && plugin.config.data.redeem.enabled
-
-        // Route entire ad-hoc reward into XaliRedeem when redeem.mode == ALWAYS (or when player died mid-animation)
-        if ((cfg.redeem.mode == RedeemDeliveryMode.ALWAYS || forceRedeemForDead) && redeemHook != null && plugin.config.data.redeem.enabled) {
-            val icon = plugin.items.buildRewardPreviewItem(crateId, resolved.id, player) ?: itemsToGive.firstOrNull()
-            redeemHook.storeReward(
-                player = player.uniqueId,
-                crateId = crateId,
-                title = rewardDisplay,
-                description = ["&7Won from $crateDisplay"],
-                icon = icon,
-                items = itemsToGive,
-                commands = expandedConsoleCmds,
-                playerCommands = expandedPlayerCmds,
-            )
-        } else {
-            // Give items directly; handle overflow via XaliRedeem or drop. Never insert into a dead player's inventory.
-            if (itemsToGive.isNotEmpty()) {
-                val overflow = if (player.isDead) itemsToGive else player.inventory.addItem(*itemsToGive.toTypedArray()).values.toList()
-                if (overflow.isNotEmpty()) {
-                    val policy = effectiveFullInventoryPolicy(crate)
-                    val allowRedeem = cfg.redeem.mode != RedeemDeliveryMode.NEVER &&
-                        policy == FullInventoryPolicy.REDEEM &&
-                        redeemHook != null &&
-                        plugin.config.data.redeem.enabled
-                    if (allowRedeem) {
-                        redeemHook.storeOverflow(
-                            player = player.uniqueId,
-                            crateId = crateId,
-                            crateName = crateDisplay,
-                            rewardName = rewardDisplay,
-                            items = overflow,
-                            icon = overflow.first(),
-                        )
-                        player send plugin.messageConfig.data.crate.overflowRedeem(plugin.filler, rewardDisplay)
-                    } else {
-                        overflow.forEach { player.world.dropItemNaturally(player.location, it) }
-                    }
+            // Build all ItemStacks to give for this reward, splitting overstacked items into legal stack sizes so
+            // non-stackable items (swords, tools, shulkers) never create illegal stacks on vanilla or ViaBackwards clients.
+            val itemsToGive = mutableListOf<ItemStack>()
+            if (!suppressItems) {
+                if (cfg.giveItem.enabled) {
+                    plugin.items.buildRewardGrantItem(crateId, resolved.id, player)?.let { addSplitStacks(itemsToGive, it) }
+                }
+                for (extra in cfg.items) {
+                    addSplitStacks(
+                        itemsToGive,
+                        plugin.items.build(extra, placeholderable = rewardValues, player = player, expandPapi = plugin.hasPlaceholders),
+                    )
                 }
             }
-            for (cmd in expandedConsoleCmds) plugin.runConsoleCommand(cmd.removePrefix("/"))
-            if (!player.isDead && player.isOnline) {
-                for (cmd in expandedPlayerCmds) player.performCommand(cmd.removePrefix("/"))
+
+            val expandedConsoleCmds = if (suppressCommands) [] else cfg.commands.map { expandRewardCommand(player, crateId, crate, resolved, it) }
+            val expandedPlayerCmds = if (suppressCommands) [] else cfg.playerCommands.map { expandRewardCommand(player, crateId, crate, resolved, it) }
+
+            val forceRedeemForDead = player.isDead && cfg.redeem.mode != RedeemDeliveryMode.NEVER &&
+                redeemHook != null && plugin.config.data.redeem.enabled
+
+            // Route entire ad-hoc reward into XaliRedeem when redeem.mode == ALWAYS (or when player died mid-animation)
+            if ((cfg.redeem.mode == RedeemDeliveryMode.ALWAYS || forceRedeemForDead) && redeemHook != null && plugin.config.data.redeem.enabled) {
+                val icon = plugin.items.buildRewardPreviewItem(crateId, resolved.id, player) ?: itemsToGive.firstOrNull()
+                redeemHook.storeReward(
+                    player = player.uniqueId,
+                    crateId = crateId,
+                    title = rewardDisplay,
+                    description = ["&7Won from $crateDisplay"],
+                    icon = icon,
+                    items = itemsToGive,
+                    commands = expandedConsoleCmds,
+                    playerCommands = expandedPlayerCmds,
+                )
+            } else {
+                // Give items directly; handle overflow via XaliRedeem or drop. Never insert into a dead player's inventory.
+                if (itemsToGive.isNotEmpty()) {
+                    val overflow = if (player.isDead) itemsToGive else player.inventory.addItem(*itemsToGive.toTypedArray()).values.toList()
+                    if (overflow.isNotEmpty()) {
+                        val policy = effectiveFullInventoryPolicy(crate)
+                        val allowRedeem = cfg.redeem.mode != RedeemDeliveryMode.NEVER &&
+                            policy == FullInventoryPolicy.REDEEM &&
+                            redeemHook != null &&
+                            plugin.config.data.redeem.enabled
+                        if (allowRedeem) {
+                            redeemHook.storeOverflow(
+                                player = player.uniqueId,
+                                crateId = crateId,
+                                crateName = crateDisplay,
+                                rewardName = rewardDisplay,
+                                items = overflow,
+                                icon = overflow.first(),
+                            )
+                            player send plugin.messageConfig.data.crate.overflowRedeem(plugin.filler, rewardDisplay)
+                        } else {
+                            overflow.forEach { player.world.dropItemNaturally(player.location, it) }
+                        }
+                    }
+                }
+                for (cmd in expandedConsoleCmds) plugin.runConsoleCommand(cmd.removePrefix("/"))
+                if (!player.isDead && player.isOnline) {
+                    for (cmd in expandedPlayerCmds) player.performCommand(cmd.removePrefix("/"))
+                }
             }
         }
 
         // Linked rewards
         for (linkedId in cfg.linkedRewards) {
             val child = crate.rewards[linkedId] ?: continue
-            deliverSingleReward(player, crateId, crate, NamedReward(linkedId, child), delivered, visited)
+            deliverSingleReward(player, crateId, crate, NamedReward(linkedId, child), delivered, visited, isLinked = true)
         }
     }
 

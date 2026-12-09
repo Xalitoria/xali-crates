@@ -1,18 +1,21 @@
 package mc.xalitoria.crates.paper.api
 
-import com.xalitoria.util.kotlin.parseDuration
 import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.db.repository.VirtualBalanceRepository
-import mc.xalitoria.crates.paper.service.RewardRoller
+import mc.xalitoria.crates.paper.extension.ExtensionRegistry
+import net.xalitoria.crates.AmbientCrateEffect
+import net.xalitoria.crates.CrateAnimationFactory
+import net.xalitoria.crates.CrateBehavior
+import net.xalitoria.crates.CrateEffect
 import net.xalitoria.crates.CrateInfo
 import net.xalitoria.crates.PlacedCrateInfo
-import net.xalitoria.crates.RewardInfo
 import net.xalitoria.crates.XaliCratesApi
-import org.bukkit.Bukkit
 import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import org.bukkit.plugin.Plugin
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
@@ -23,40 +26,14 @@ class CratesApiImpl(private val plugin: XaliCrates) : XaliCratesApi {
     override fun getCrate(crateId: String): CrateInfo? {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return null
-        val rewards = crate.rewards.entries.map { [rId, r] ->
-            RewardInfo(
-                id = rId,
-                displayName = r.displayItem.name ?: rId,
-                weight = r.weight,
-                probabilityPercent = RewardRoller.probabilityPercent(crate, rId),
-                rarity = r.rarity,
-                guaranteed = r.guaranteed,
-                fallbackOnly = r.fallbackOnly,
-                displayStack = plugin.items.buildRewardPreviewItem(id, rId),
-            )
-        }
-        val cdSec = runCatching { parseDuration("cooldown", crate.cooldown.duration).inWholeSeconds }.getOrDefault(0L)
-        return CrateInfo(
-            id = id,
-            displayName = plugin.displayNameOf(id, crate),
-            enabled = crate.enabled,
-            multiCrate = crate.isMultiCrate,
-            requireKey = crate.key.required,
-            animation = crate.opening.animation,
-            cost = crate.cost.amount,
-            cooldownSeconds = cdSec,
-            rewards = rewards,
-        )
+        return ApiSnapshots.crateInfo(plugin, id, crate)
     }
 
-    override fun getPlacedCrates(): List<PlacedCrateInfo> = plugin.placed.all().map { rec ->
-        val loc = Bukkit.getWorld(rec.world)?.let { Location(it, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble()) }
-        PlacedCrateInfo(rec.id, rec.crateId, rec.world, rec.x, rec.y, rec.z, rec.placedAt, rec.expiresAt, loc)
-    }
+    override fun getPlacedCrates(): List<PlacedCrateInfo> = plugin.placed.all().map { ApiSnapshots.placedInfo(it) }
 
     override fun getPlacedCrateAt(location: Location): PlacedCrateInfo? {
         val rec = plugin.placed.at(location) ?: return null
-        return PlacedCrateInfo(rec.id, rec.crateId, rec.world, rec.x, rec.y, rec.z, rec.placedAt, rec.expiresAt, location)
+        return ApiSnapshots.placedInfo(rec, location)
     }
 
     override fun getVirtualKeys(player: UUID, crateId: String): CompletableFuture<Int> = future {
@@ -99,6 +76,40 @@ class CratesApiImpl(private val plugin: XaliCrates) : XaliCratesApi {
     override fun openPreview(player: Player, crateId: String): Boolean = plugin.menuHook.openPreview(player, crateId)
 
     override fun reload(): Int = plugin.reload().first
+
+    override fun isInAnimation(playerId: UUID): Boolean = plugin.animations.isInAnimation(playerId)
+
+    override fun registerAnimation(owner: Plugin, name: String, factory: CrateAnimationFactory) {
+        val qualified = ExtensionRegistry.qualifyForPlugin(owner.name, name)
+        plugin.extensionRegistry.addAnimation(owner, qualified, factory)
+    }
+
+    override fun registerEffect(owner: Plugin, name: String, effect: CrateEffect) {
+        val qualified = ExtensionRegistry.qualifyForPlugin(owner.name, name)
+        plugin.extensionRegistry.addEffect(owner, qualified, effect)
+    }
+
+    override fun registerAmbientEffect(owner: Plugin, name: String, effect: AmbientCrateEffect) {
+        val qualified = ExtensionRegistry.qualifyForPlugin(owner.name, name)
+        plugin.extensionRegistry.addAmbientEffect(owner, qualified, effect)
+    }
+
+    override fun registerBehavior(owner: Plugin, name: String, behavior: CrateBehavior) {
+        val qualified = ExtensionRegistry.qualifyForPlugin(owner.name, name)
+        plugin.extensionRegistry.addBehavior(owner, qualified, behavior)
+    }
+
+    override fun unregisterAll(owner: Plugin) {
+        plugin.extensionRegistry.removeAll(owner)
+    }
+
+    override fun getRegisteredAnimations(): Set<String> = Collections.unmodifiableSet(plugin.extensionRegistry.animationIds)
+
+    override fun getRegisteredEffects(): Set<String> = Collections.unmodifiableSet(plugin.extensionRegistry.effectIds)
+
+    override fun getRegisteredAmbientEffects(): Set<String> = Collections.unmodifiableSet(plugin.extensionRegistry.ambientEffectIds)
+
+    override fun getRegisteredBehaviors(): Set<String> = Collections.unmodifiableSet(plugin.extensionRegistry.behaviorIds)
 
     private fun <T> future(block: suspend () -> T): CompletableFuture<T> {
         val result = CompletableFuture<T>()

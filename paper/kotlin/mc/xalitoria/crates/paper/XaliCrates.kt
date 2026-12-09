@@ -35,6 +35,10 @@ import mc.xalitoria.crates.paper.editor.EditorRelay
 import mc.xalitoria.crates.paper.editor.EditorServer
 import mc.xalitoria.crates.paper.editor.EditorSessions
 import mc.xalitoria.crates.paper.editor.PendingEdits
+import mc.xalitoria.crates.paper.extension.CrateExtensionHost
+import mc.xalitoria.crates.paper.extension.CrateExtensions
+import mc.xalitoria.crates.paper.extension.ExtensionPluginListener
+import mc.xalitoria.crates.paper.extension.ExtensionRegistry
 import mc.xalitoria.crates.paper.external.CratesExpansion
 import mc.xalitoria.crates.paper.external.EconomyHook
 import mc.xalitoria.crates.paper.external.ItemsAdderHook
@@ -60,6 +64,7 @@ import mc.xalitoria.crates.paper.service.ProximityHider
 import mc.xalitoria.crates.paper.service.WorldObjectBridge
 import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.event.HoverEvent
+import net.xalitoria.crates.CrateReloadEvent
 import net.xalitoria.crates.XaliCratesApi
 import org.bukkit.command.CommandSender
 import org.bukkit.permissions.Permission
@@ -138,6 +143,18 @@ class XaliCrates : JavaPlugin() {
         private set
 
     lateinit var editorGui: CrateEditorManager
+        private set
+
+    /** Registered code animations, effects, ambient effects, and crate behaviors (from extensions and plugins). */
+    lateinit var extensionRegistry: ExtensionRegistry
+        private set
+
+    /** Extension jar loader for `plugins/XaliCrates/extensions/`. */
+    lateinit var extensions: CrateExtensions
+        private set
+
+    /** Public API implementation registered with Bukkit's services manager. */
+    lateinit var api: CratesApiImpl
         private set
 
     /** Changes to crate files made from inside the game. */
@@ -219,7 +236,10 @@ class XaliCrates : JavaPlugin() {
         leaderboards = CrateLeaderboardService(this)
         animations = AnimationManager(this)
         editorGui = CrateEditorManager(this)
-        crateStore = CrateStore({ dataPath.resolve("crates") }, { animationConfigs.keys }, BukkitNames) { id, crate -> applyCrate(id, crate) }
+        extensionRegistry = ExtensionRegistry()
+        api = CratesApiImpl(this)
+        extensions = CrateExtensions(CrateExtensionHost(this, api), extensionRegistry)
+        crateStore = CrateStore({ dataPath.resolve("crates") }, { animationConfigs.keys + extensionRegistry.animationIds }, BukkitNames) { id, crate -> applyCrate(id, crate) }
 
         CrateRegistry.writeDefaultsIfEmpty(dataPath, config.data.animations)
         loadCatalog()
@@ -269,9 +289,10 @@ class XaliCrates : JavaPlugin() {
             editorServer.start()?.let { err -> logger.warning("Could not start web editor HTTP endpoint: $err") }
         }
 
-        server.servicesManager.register(XaliCratesApi::class.java, CratesApiImpl(this), this, ServicePriority.Normal)
+        server.servicesManager.register(XaliCratesApi::class.java, api, this, ServicePriority.Normal)
         listeners = CrateListeners(this)
         pm.registerEvents(listeners, this)
+        pm.registerEvents(ExtensionPluginListener(this), this)
         itemProtection.start()
         val bridges = mutableListOf<WorldObjectBridge>()
         if (pm.isPluginEnabled("Nexo")) {
@@ -333,6 +354,7 @@ class XaliCrates : JavaPlugin() {
         if (::editorRelay.isInitialized) editorRelay.close()
         if (::editorServer.isInitialized) editorServer.stop()
         if (::animations.isInitialized) animations.shutdown()
+        if (::extensions.isInitialized) extensions.unload(closing = true)
         if (::itemProtection.isInitialized) itemProtection.shutdown()
         if (::leaderboards.isInitialized) leaderboards.shutdown()
         if (::proximity.isInitialized) proximity.shutdown()
@@ -379,7 +401,25 @@ class XaliCrates : JavaPlugin() {
         } else if (editorServer.running) {
             editorServer.stop()
         }
+        extensions.notifyReload()
+        server.pluginManager.callEvent(CrateReloadEvent(crates.size, animationConfigs.size, extensions.registeredCount()))
         return crates.size to animationConfigs.size
+    }
+
+    /** Re-runs catalog validation after extensions register or unregister so `/xalicrates errors` stays accurate. */
+    fun revalidateCatalog() {
+        val ext = extensionRegistry.knownExtensions(extensions.isLoaded)
+        val nextProblems = LinkedHashMap<String, List<ConfigProblem>>()
+        problems["config.yml"]?.let { nextProblems["config.yml"] = it }
+        for ([id, anim] in animationConfigs) {
+            val issues = Validation.validateAnimation(id, anim, BukkitNames, ext)
+            if (issues.isNotEmpty()) nextProblems["animations/$id"] = issues
+        }
+        for ([id, crate] in crates) {
+            val issues = Validation.validateCrate(id, crate, animationConfigs.keys, crates.keys, BukkitNames, ext)
+            if (issues.isNotEmpty()) nextProblems["crates/$id"] = issues
+        }
+        problems = nextProblems
     }
 
     /**
@@ -394,7 +434,7 @@ class XaliCrates : JavaPlugin() {
             problems = problems - source
             return
         }
-        val found = Validation.validateCrate(cleanId, updated, animationConfigs.keys, crates.keys + cleanId, BukkitNames)
+        val found = Validation.validateCrate(cleanId, updated, animationConfigs.keys, crates.keys + cleanId, BukkitNames, extensionRegistry.knownExtensions(extensions.isLoaded))
         problems = if (found.isEmpty()) problems - source else problems + (source to found)
         if (found.any { it.severity == ConfigProblem.Severity.ERROR }) return
         crates = crates + (cleanId to updated)
@@ -494,7 +534,7 @@ class XaliCrates : JavaPlugin() {
     }
 
     private fun loadCatalog() {
-        val loaded = CrateRegistry.loadAll(dataPath, BukkitNames)
+        val loaded = CrateRegistry.loadAll(dataPath, BukkitNames, extensionRegistry.knownExtensions(extensions.isLoaded))
         val found = LinkedHashMap(loaded.problems)
         val next = LinkedHashMap(loaded.crates)
         // A file that cannot be loaded changes nothing: what was loaded from it before stays.

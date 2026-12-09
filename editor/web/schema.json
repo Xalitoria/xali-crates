@@ -44,6 +44,19 @@
           "required": false,
           "default": [],
           "doc": "Ambient particles displayed around placed crates."
+        },
+        {
+          "key": "custom",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "object",
+              "type": "CustomEffectConfig"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Custom ambient effects provided by extensions or plugins (`namespace:name`)."
         }
       ]
     },
@@ -65,12 +78,13 @@
               "MENU",
               "ENCLOSE",
               "DISCOVER",
-              "DISCOVER_EULA"
+              "DISCOVER_EULA",
+              "EXTENSION"
             ]
           },
           "required": false,
           "default": "STAGES",
-          "doc": "Execution engine: `STAGES` for a custom 9xN stage grid, or a provided procedural engine such as `CSGO`, `ROULETTE`, `DISCOVER`."
+          "doc": "Execution engine: `STAGES` for a custom 9xN stage grid, `EXTENSION` for a code extension animation, or a provided procedural engine such as `CSGO`, `ROULETTE`, `DISCOVER`."
         },
         {
           "key": "inventory-title",
@@ -80,6 +94,27 @@
           "required": false,
           "nullable": true,
           "doc": "Optional default inventory title for this animation (null inherits the crate's `opening.inventory-title`). Supports colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, and `%crate%`, `%player%`, `%stage%`, `%stages%`."
+        },
+        {
+          "key": "extension",
+          "type": {
+            "kind": "string"
+          },
+          "required": false,
+          "nullable": true,
+          "doc": "Registered extension animation id (`namespace:name`, e.g. `cinematic:meteor_drop`) used when `type` is `EXTENSION`."
+        },
+        {
+          "key": "settings",
+          "type": {
+            "kind": "map",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": {},
+          "doc": "Key-value settings passed to the extension animation when `type` is `EXTENSION`."
         },
         {
           "key": "open-chest",
@@ -859,6 +894,31 @@
         }
       ]
     },
+    "CrateBehaviorConfig": {
+      "doc": "One custom extension behavior attached to a crate.",
+      "fields": [
+        {
+          "key": "type",
+          "type": {
+            "kind": "string"
+          },
+          "required": true,
+          "doc": "Registered extension behavior id (`namespace:name`, e.g. `pity:guaranteed_legendary`)."
+        },
+        {
+          "key": "settings",
+          "type": {
+            "kind": "map",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": {},
+          "doc": "Arbitrary string key-value settings passed to the extension behavior."
+        }
+      ]
+    },
     "CrateConfig": {
       "doc": "Root configuration of a crate file (`plugins/XaliCrates/crates/<id>.yml`). The file name without `.yml` is the crate's identifier.",
       "fields": [
@@ -1043,6 +1103,19 @@
           "required": false,
           "nullable": true,
           "doc": "Multi-crate hub configuration."
+        },
+        {
+          "key": "behaviors",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "object",
+              "type": "CrateBehaviorConfig"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Custom crate behaviors provided by extensions or plugins (`namespace:name`)."
         },
         {
           "key": "rewards",
@@ -1421,6 +1494,44 @@
             "gray_stained_glass_pane"
           ],
           "doc": "Filler materials cycled across rows 1 and 3."
+        }
+      ]
+    },
+    "CustomEffectConfig": {
+      "doc": "One custom extension effect triggered on crate open, pre-open, rarity tier, or ambient tick.",
+      "fields": [
+        {
+          "key": "type",
+          "type": {
+            "kind": "string"
+          },
+          "required": true,
+          "doc": "Registered extension effect id (`namespace:name`, e.g. `cinematic:lightning_ring`)."
+        },
+        {
+          "key": "phase",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "OPEN",
+              "PRE_OPEN"
+            ]
+          },
+          "required": false,
+          "default": "OPEN",
+          "doc": "Trigger phase for open/tier effects (`OPEN` or `PRE_OPEN`; ignored for ambient effects)."
+        },
+        {
+          "key": "settings",
+          "type": {
+            "kind": "map",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": {},
+          "doc": "Arbitrary string key-value settings passed to the extension effect."
         }
       ]
     },
@@ -2370,6 +2481,19 @@
           "required": false,
           "default": [],
           "doc": "Fireworks launched on open."
+        },
+        {
+          "key": "custom",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "object",
+              "type": "CustomEffectConfig"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Custom effects provided by extensions or plugins (`namespace:name`)."
         }
       ]
     },
@@ -2419,7 +2543,19 @@
           },
           "required": false,
           "default": "csgo",
-          "doc": "Animation id: `instant`, a provided animation (`open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`), or a custom animation file from `animations/`."
+          "doc": "Animation id: `instant`, a provided animation (`open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`), a file from `animations/`, or an extension animation (`namespace:name`)."
+        },
+        {
+          "key": "animation-settings",
+          "type": {
+            "kind": "map",
+            "of": {
+              "kind": "string"
+            }
+          },
+          "required": false,
+          "default": {},
+          "doc": "Optional key-value settings passed to an extension animation (overrides `settings` from an `EXTENSION` preset file)."
         },
         {
           "key": "inventory-title",
@@ -3276,6 +3412,19 @@
           "required": false,
           "default": [],
           "doc": "Tier-specific fireworks."
+        },
+        {
+          "key": "custom",
+          "type": {
+            "kind": "list",
+            "of": {
+              "kind": "object",
+              "type": "CustomEffectConfig"
+            }
+          },
+          "required": false,
+          "default": [],
+          "doc": "Tier-specific custom effects provided by extensions or plugins (`namespace:name`)."
         }
       ]
     },

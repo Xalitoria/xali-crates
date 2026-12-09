@@ -20,8 +20,9 @@ const BUILTIN_ENGINE_META = {
   ENCLOSE: { key: 'enclose', typeName: 'EncloseConfig', title: 'Enclose Settings', desc: 'Progressively closes outer slots inward until final reward(s) remain.' },
   DISCOVER: { key: 'discover', typeName: 'DiscoverConfig', title: 'Discover Settings', desc: 'Interactive pick-your-chests animation revealing selected rewards.' },
   DISCOVER_EULA: { key: 'discover', typeName: 'DiscoverConfig', title: 'Discover (EULA) Settings', desc: 'Interactive pick-your-chests animation hiding unselected slots on reveal.' },
+  EXTENSION: { key: null, typeName: null, title: 'Extension Animation', desc: 'Delegates to a code extension animation (namespace:name) with optional settings.' },
 }
-const BUILTIN_SECTION_KEYS = ['open-chest', 'roulette', 'csgo', 'slot-machine', 'match', 'choose', 'menu', 'enclose', 'discover']
+const BUILTIN_SECTION_KEYS = ['extension', 'settings', 'open-chest', 'roulette', 'csgo', 'slot-machine', 'match', 'choose', 'menu', 'enclose', 'discover']
 
 const ROLE_COLORS = {
   air: '#555a66',
@@ -244,7 +245,10 @@ export class AnimationsTab {
       const t = String(a?.type ?? 'STAGES').toUpperCase()
       const metaText = t === 'STAGES'
         ? `${a?.['inventory-size'] ?? 27} slots · ${(a?.stages ?? []).length} stages`
-        : `${t.toLowerCase().replaceAll('_', '-')} engine`
+        : t === 'EXTENSION'
+          ? (a?.extension ? `ext: ${a.extension}` : 'extension animation')
+          : `${t.toLowerCase().replaceAll('_', '-')} engine`
+      const tagLabel = t === 'STAGES' ? 'STAGES' : (t === 'EXTENSION' ? 'EXT' : 'ENGINE')
       body.append(el('button', {
         class: `doc-row${active ? ' active' : ''}`,
         onClick: () => { this.stopPlayback(); this.stageIndex = 0; this.store.select('animation', id) },
@@ -253,7 +257,7 @@ export class AnimationsTab {
           el('div', { style: 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, id, dirty ? el('span', { class: 'dirty' }, ' •') : ''),
           el('div', { class: 'meta' }, metaText),
         ),
-        el('span', { class: `tag${t === 'STAGES' ? ' accent' : ''}` }, t === 'STAGES' ? 'STAGES' : 'ENGINE'),
+        el('span', { class: `tag${t === 'STAGES' ? ' accent' : ''}` }, tagLabel),
       ))
     }
 
@@ -343,25 +347,29 @@ export class AnimationsTab {
         deleteBtn,
       ))
 
+      const headerKeys = animType === 'EXTENSION' ? ['type', 'inventory-title', 'extension', 'settings'] : ['type', 'inventory-title']
       center.append(el('div', { class: 'card' },
-        el('div', { class: 'card-head' }, el('h3', {}, 'Animation Engine & Title')),
+        el('div', { class: 'card-head' }, el('h3', {}, animType === 'EXTENSION' ? 'Extension Animation' : 'Animation Engine & Title')),
         renderObjectForm({
           schema: this.schema,
           typeName: 'AnimationConfig',
           value: anim,
           readOnly,
           ctx: animCtx,
-          onlyKeys: ['type', 'inventory-title'],
+          onlyKeys: headerKeys,
           onChange: (next) => mutate((a) => {
             const nextType = String(next.type ?? 'STAGES').toUpperCase()
             a.type = nextType
             a['inventory-title'] = next['inventory-title']
-            if (nextType === 'STAGES' && (!Array.isArray(a.stages) || a.stages.length === 0)) {
+            if (nextType === 'EXTENSION') {
+              a.extension = next.extension ?? a.extension ?? ''
+              a.settings = next.settings ?? a.settings ?? {}
+            } else if (nextType === 'STAGES' && (!Array.isArray(a.stages) || a.stages.length === 0)) {
               const seed = starterAnimation()
               a['inventory-size'] = a['inventory-size'] ?? seed['inventory-size']
               a.fillers = a.fillers ?? seed.fillers
               a.stages = seed.stages
-            } else if (BUILTIN_ENGINE_META[nextType]) {
+            } else if (BUILTIN_ENGINE_META[nextType]?.key) {
               const m = BUILTIN_ENGINE_META[nextType]
               if (!a[m.key]) a[m.key] = defaultObject(this.schema, m.typeName)
             }
@@ -369,17 +377,19 @@ export class AnimationsTab {
         }),
       ))
 
-      center.append(el('div', { class: 'card' },
-        el('div', { class: 'card-head' }, el('h3', {}, engineMeta.title)),
-        renderObjectForm({
-          schema: this.schema,
-          typeName: engineMeta.typeName,
-          value: anim[engineMeta.key] ?? defaultObject(this.schema, engineMeta.typeName),
-          readOnly,
-          ctx: animCtx,
-          onChange: (nextCfg) => mutate((a) => { a[engineMeta.key] = nextCfg }),
-        }),
-      ))
+      if (engineMeta.key && engineMeta.typeName) {
+        center.append(el('div', { class: 'card' },
+          el('div', { class: 'card-head' }, el('h3', {}, engineMeta.title)),
+          renderObjectForm({
+            schema: this.schema,
+            typeName: engineMeta.typeName,
+            value: anim[engineMeta.key] ?? defaultObject(this.schema, engineMeta.typeName),
+            readOnly,
+            ctx: animCtx,
+            onChange: (nextCfg) => mutate((a) => { a[engineMeta.key] = nextCfg }),
+          }),
+        ))
+      }
 
       root.append(center)
       return root
@@ -630,7 +640,7 @@ export class AnimationsTab {
         Object.assign(a, next, { stages: keepStages })
         const nextType = String(a.type ?? 'STAGES').toUpperCase()
         const m = BUILTIN_ENGINE_META[nextType]
-        if (m && !a[m.key]) a[m.key] = defaultObject(this.schema, m.typeName)
+        if (m?.key && !a[m.key]) a[m.key] = defaultObject(this.schema, m.typeName)
       }),
     }))
     right.append(rBody)

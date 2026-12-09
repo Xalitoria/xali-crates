@@ -14,6 +14,7 @@ import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
+import net.xalitoria.crates.CrateRemoveReason
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.GiveItemConfig
 import mc.xalitoria.crates.paper.data.model.RewardConfig
@@ -375,7 +376,7 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             player send msg.admin.noCrateTargeted
             return
         }
-        val placed = plugin.placed.place(target, id, setBlock = false) ?: return
+        val placed = plugin.placed.place(target, id, setBlock = false, player = player) ?: return
         player send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(id, crate), "${placed.x}, ${placed.y}, ${placed.z}")
     }
 
@@ -390,7 +391,7 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             return
         }
         val loc = Location(world, x.toDouble(), y.toDouble(), z.toDouble())
-        plugin.placed.place(loc, id, setBlock = true)
+        plugin.placed.place(loc, id, setBlock = true, player = sender as? Player) ?: return
         sender send msg.crate.placedSuccess(plugin.filler, plugin.displayNameOf(id, crate), "$worldName $x, $y, $z")
     }
 
@@ -399,7 +400,7 @@ internal class CrateCommands(plugin: XaliCrates) : CommandGroup(plugin) {
             player send msg.admin.noCrateTargeted
             return
         }
-        val removed = plugin.placed.removeAt(target, clearBlock = false) ?: run {
+        val removed = plugin.placed.removeAt(target, clearBlock = false, player = player, reason = CrateRemoveReason.COMMAND) ?: run {
             player send msg.admin.notAPlacedCrate
             return
         }

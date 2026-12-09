@@ -3,6 +3,9 @@ package mc.xalitoria.crates.paper.external
 import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.message.toComponent
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.api.ApiSnapshots
+import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
+import net.xalitoria.crates.CratePreviewOpenEvent
 import mc.xalitoria.crates.paper.service.PlayerPlaceholders
 import mc.xalitoria.crates.paper.service.RewardPlaceholders
 import mc.xalitoria.crates.paper.service.RewardRoller
@@ -146,9 +149,12 @@ class MenuHook(private val plugin: XaliCrates) {
         return open(player, menuName, [multiCrateId])
     }
 
-    fun openPreview(player: Player, crateId: String): Boolean {
+    fun openPreview(player: Player, crateId: String, placed: PlacedCrateRecord? = null): Boolean {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return false
+        val event = CratePreviewOpenEvent(player, id, placed?.let { ApiSnapshots.placedInfo(it) })
+        plugin.server.pluginManager.callEvent(event)
+        if (event.isCancelled) return false
         val menuName = crate.menus.preview?.takeIf { it.isNotBlank() } ?: plugin.config.data.menus.preview
         return open(player, menuName, [id])
     }

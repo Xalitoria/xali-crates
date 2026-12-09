@@ -74,3 +74,21 @@ test('validateAnimation accepts built-in engine types without stages and validat
   assert.ok(bad.some((p) => p.path === 'csgo.tile-update-ticks' && p.severity === 'ERROR'))
   assert.ok(bad.some((p) => p.path === 'csgo.final-tick-length' && p.severity === 'ERROR'))
 })
+
+test('validateAnimation validates EXTENSION presets and validateCrate accepts namespaced extension animation ids', () => {
+  assert.deepEqual(
+    validateAnimation('meteor', { type: 'EXTENSION', extension: 'cinematic:meteor', settings: { height: '14' } }),
+    [],
+  )
+  const missing = validateAnimation('meteor', { type: 'EXTENSION', extension: '' })
+  assert.ok(missing.some((p) => p.path === 'extension' && p.severity === 'ERROR'))
+
+  const crateProblems = validateCrate('vip', {
+    enabled: true,
+    obtain: 'STATIC',
+    key: { required: true },
+    opening: { animation: 'cinematic:meteor' },
+    rewards: { gem: { weight: 10, 'display-item': { material: 'diamond' } } },
+  }, { builtinAnimations: ['csgo'] })
+  assert.ok(!crateProblems.some((p) => p.path === 'opening.animation'))
+})

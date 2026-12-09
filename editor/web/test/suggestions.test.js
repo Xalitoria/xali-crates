@@ -123,6 +123,10 @@ test('resolveSuggestions covers Minecraft enum-like strings and merges live serv
     vouchers: ['vip_rank'],
     worlds: ['survival', 'spawn'],
     menus: ['xalicrates:preview', 'custom:crates'],
+    extensionAnimations: ['cinematic:meteor'],
+    extensionEffects: ['cinematic:beam'],
+    extensionAmbientEffects: ['cinematic:halo'],
+    extensionBehaviors: ['cinematic:pity'],
   })
 
   assert.deepEqual(resolveSuggestions({ typeName: 'CostConfig', fieldKey: 'currency' })().map((o) => o.value), ['gems', 'coins'])
@@ -132,6 +136,12 @@ test('resolveSuggestions covers Minecraft enum-like strings and merges live serv
   assert.deepEqual(liveMenus.map((o) => o.value), ['xalicrates:preview', 'custom:crates'])
   assert.equal(liveMenus.find((o) => o.value === 'xalicrates:preview')?.badge, 'provided')
   assert.equal(liveMenus.find((o) => o.value === 'custom:crates')?.badge, 'server')
+
+  const openingAnims = resolveSuggestions({ typeName: 'OpeningConfig', fieldKey: 'animation', ctx: sampleCtx() })()
+  assert.ok(openingAnims.some((o) => o.value === 'cinematic:meteor' && o.badge === 'extension'))
+  assert.deepEqual(resolveSuggestions({ typeName: 'AnimationConfig', fieldKey: 'extension' })().map((o) => o.value), ['cinematic:meteor'])
+  assert.deepEqual(resolveSuggestions({ typeName: 'CustomEffectConfig', fieldKey: 'type' })().map((o) => o.value), ['cinematic:beam', 'cinematic:halo'])
+  assert.deepEqual(resolveSuggestions({ typeName: 'CrateBehaviorConfig', fieldKey: 'type' })().map((o) => o.value), ['cinematic:pity'])
 
   clearLiveRegistries()
 })

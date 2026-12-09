@@ -23,6 +23,7 @@ import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
 import mc.xalitoria.crates.paper.data.model.KeySource
 import mc.xalitoria.crates.paper.data.model.PhysicalKeyLocation
 import net.xalitoria.crates.KeyGiveEvent
+import net.xalitoria.crates.KeyTakeEvent
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
 import org.bukkit.entity.Player
@@ -505,7 +506,12 @@ class KeyService(private val plugin: XaliCrates) {
     suspend fun takeVirtualKeys(player: UUID, crateId: String, amount: Int): Int {
         val id = crateId.lowercase()
         val taken = VirtualBalanceRepository.takeKeys(player, id, amount)
-        if (taken > 0) updateCachedBalance(player, id) { if (it.keys < taken) null else it.copy(keys = it.keys - taken) }
+        if (taken > 0) {
+            updateCachedBalance(player, id) { if (it.keys < taken) null else it.copy(keys = it.keys - taken) }
+            plugin.runTask {
+                plugin.server.pluginManager.callEvent(KeyTakeEvent(player, id, taken, virtual = true))
+            }
+        }
         return taken
     }
 

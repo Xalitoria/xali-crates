@@ -5,6 +5,7 @@ import com.xalitoria.util.bukkit.runTaskLater
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.api.ApiSnapshots
 import mc.xalitoria.crates.paper.data.db.repository.BlockPos
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
@@ -32,6 +33,14 @@ import mc.xalitoria.crates.paper.service.RewardRoller
 import mc.xalitoria.crates.paper.service.RollContext
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextDecoration
+import net.xalitoria.crates.AnimationContext
+import net.xalitoria.crates.CrateAnimationFactory
+import net.xalitoria.crates.CrateAnimationSession
+import net.xalitoria.crates.CrateInfo
+import net.xalitoria.crates.CrateRerollEvent
+import net.xalitoria.crates.CrateRewardRollEvent
+import net.xalitoria.crates.PlacedCrateInfo
+import net.xalitoria.crates.RewardInfo
 import org.bukkit.Bukkit
 import org.bukkit.EntityEffect
 import org.bukkit.Location
@@ -47,12 +56,15 @@ import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
+import org.bukkit.plugin.Plugin
 import org.bukkit.potion.PotionEffect
 import org.bukkit.util.Vector
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Level
 import kotlin.random.Random
 
 /** Marker holder identifying an active XaliCrates opening animation inventory. */
@@ -97,6 +109,11 @@ class AnimationManager(private val plugin: XaliCrates) {
         return removed
     }
 
+    /**
+     * Starts an opening animation for [player] and returns `true` when the started session keeps a non-static placed
+     * crate block in the world until completion (such as `open-chest` or an extension animation overriding
+     * [CrateAnimationSession.keepsPlacedBlockUntilComplete]).
+     */
     fun start(
         player: Player,
         crateId: String,
@@ -105,9 +122,10 @@ class AnimationManager(private val plugin: XaliCrates) {
         openLoc: Location,
         virtual: Boolean,
         rollContext: RollContext = RollContext.DEFAULT,
+        animationId: String = crate.opening.animation,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
-    ) {
-        val animId = crate.opening.animation.lowercase()
+    ): Boolean {
+        val animId = animationId.lowercase()
         val custom = plugin.animationConfigs[animId]
         val defaults = plugin.config.data.animations
         val session: ActiveSession = if (custom != null) {
@@ -123,25 +141,49 @@ class AnimationManager(private val plugin: XaliCrates) {
                 AnimationType.ENCLOSE -> EncloseSession(plugin, player, crateId, crate, openLoc, rollContext, custom.enclose ?: defaults.enclose, custom.inventoryTitle, onComplete)
                 AnimationType.DISCOVER -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = false, rollContext, custom.discover ?: defaults.discover, custom.inventoryTitle, onComplete)
                 AnimationType.DISCOVER_EULA -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = true, rollContext, custom.discover ?: defaults.discover, custom.inventoryTitle, onComplete)
+                AnimationType.EXTENSION -> {
+                    val extId = custom.extension?.trim().orEmpty()
+                    val factory = extId.takeIf { it.isNotEmpty() }?.let { plugin.extensionRegistry.animation(it) }
+                    if (factory != null) {
+                        val mergedSettings = LinkedHashMap(custom.settings).apply { putAll(crate.opening.animationSettings) }
+                        ExtensionAnimationSession(
+                            plugin, player, crateId, crate, placed, openLoc, virtual, animId, mergedSettings,
+                            custom.inventoryTitle, factory, floatingItems, rollItemMarkerKey, rollContext, onComplete,
+                        )
+                    } else {
+                        plugin.logger.warning("Extension animation '$extId' (referenced by animations/$animId.yml) is not registered; falling back to csgo.")
+                        CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.csgo, custom.inventoryTitle, onComplete)
+                    }
+                }
             }
         } else {
-            when (animId) {
-                "open-chest" -> OpenChestSession(plugin, player, crateId, crate, placed, openLoc, floatingItems, openLids, rollItemMarkerKey, rollContext, defaults.openChest, onComplete)
-                "roulette" -> RouletteSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.roulette, null, onComplete)
-                "csgo" -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.csgo, null, onComplete)
-                "slot-machine" -> SlotMachineSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.slotMachine, null, onComplete)
-                "match" -> MatchSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.match, null, onComplete)
-                "choose" -> ChooseSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.choose, null, onComplete)
-                "menu" -> MenuSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.menu, null, onComplete)
-                "enclose" -> EncloseSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.enclose, null, onComplete)
-                "discover" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = false, rollContext, defaults.discover, null, onComplete)
-                "discover-eula" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = true, rollContext, defaults.discover, null, onComplete)
-                else -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.csgo, null, onComplete)
+            val directFactory = plugin.extensionRegistry.animation(animId)
+            if (directFactory != null) {
+                ExtensionAnimationSession(
+                    plugin, player, crateId, crate, placed, openLoc, virtual, animId, crate.opening.animationSettings,
+                    null, directFactory, floatingItems, rollItemMarkerKey, rollContext, onComplete,
+                )
+            } else {
+                when (animId) {
+                    "open-chest" -> OpenChestSession(plugin, player, crateId, crate, placed, openLoc, floatingItems, openLids, rollItemMarkerKey, rollContext, defaults.openChest, onComplete)
+                    "roulette" -> RouletteSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.roulette, null, onComplete)
+                    "csgo" -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.csgo, null, onComplete)
+                    "slot-machine" -> SlotMachineSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.slotMachine, null, onComplete)
+                    "match" -> MatchSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.match, null, onComplete)
+                    "choose" -> ChooseSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.choose, null, onComplete)
+                    "menu" -> MenuSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.menu, null, onComplete)
+                    "enclose" -> EncloseSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.enclose, null, onComplete)
+                    "discover" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = false, rollContext, defaults.discover, null, onComplete)
+                    "discover-eula" -> DiscoverSession(plugin, player, crateId, crate, openLoc, eulaFriendly = true, rollContext, defaults.discover, null, onComplete)
+                    else -> CsgoSession(plugin, player, crateId, crate, openLoc, rollContext, defaults.csgo, null, onComplete)
+                }
             }
         }
+        val keepsBlock = session.keepsPlacedBlockUntilComplete
         sessions[player.uniqueId] = session
         session.onCleanup = { sessions.remove(player.uniqueId, session) }
         session.start()
+        return keepsBlock
     }
 
     /**
@@ -152,12 +194,14 @@ class AnimationManager(private val plugin: XaliCrates) {
         player: Player,
         crateId: String,
         crate: CrateConfig,
+        placed: PlacedCrateRecord?,
         openLoc: Location,
+        virtual: Boolean,
         rollContext: RollContext,
         initialRewards: List<NamedReward>,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
     ) {
-        val session = RerollSession(plugin, player, crateId, crate, openLoc, rollContext, initialRewards, onComplete)
+        val session = RerollSession(plugin, player, crateId, crate, placed, openLoc, virtual, rollContext, initialRewards, onComplete)
         sessions[player.uniqueId] = session
         session.onCleanup = { sessions.remove(player.uniqueId, session) }
         session.start()
@@ -270,6 +314,7 @@ class AnimationManager(private val plugin: XaliCrates) {
         private val rewardStackCache = HashMap<String, ItemStack>()
         private val fillerStackCache = HashMap<Pair<String, String>, ItemStack>()
 
+        open val keepsPlacedBlockUntilComplete: Boolean = false
         abstract fun start()
         open fun onClick(slot: Int) {}
 
@@ -425,6 +470,7 @@ class AnimationManager(private val plugin: XaliCrates) {
     ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete) {
         private var itemId: UUID? = null
         private var lidPos: BlockPos? = null
+        override val keepsPlacedBlockUntilComplete: Boolean = true
 
         override fun start() {
             val picked = RewardRoller.roll(crate, context = rollContext) ?: run { finishImmediately(false); return }
@@ -1480,6 +1526,220 @@ class AnimationManager(private val plugin: XaliCrates) {
     }
 
     /**
+     * Adapter hosting a code-provided [CrateAnimationSession] inside XaliCrates' Folia-safe session lifecycle,
+     * GUI guard, orphan entity sweeper, and deferred offline reward recovery.
+     */
+    private class ExtensionAnimationSession(
+        plugin: XaliCrates,
+        player: Player,
+        crateId: String,
+        crate: CrateConfig,
+        private val placed: PlacedCrateRecord?,
+        openLoc: Location,
+        private val virtual: Boolean,
+        private val animationId: String,
+        rawSettings: Map<String, String>,
+        titleOverride: String?,
+        factory: CrateAnimationFactory,
+        private val floatingItems: MutableSet<UUID>,
+        private val rollItemMarkerKey: NamespacedKey,
+        rollContext: RollContext,
+        onComplete: (List<NamedReward>, Boolean) -> Unit,
+    ) : ActiveSession(plugin, player, crateId, crate, openLoc, rollContext, onComplete, titleOverride) {
+        private val settingsMap: Map<String, String> = Collections.unmodifiableMap(LinkedHashMap(rawSettings))
+        private val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, crateId, crate, player) }
+        private val placedSnapshot: PlacedCrateInfo? = placed?.let { ApiSnapshots.placedInfo(it, openLoc) }
+        private val taggedItemIds = ConcurrentHashMap.newKeySet<UUID>()
+        private val extSession: CrateAnimationSession?
+
+        private val apiContext = object : AnimationContext {
+            override val plugin: Plugin get() = this@ExtensionAnimationSession.plugin
+            override val player: Player get() = this@ExtensionAnimationSession.player
+            override val crateId: String get() = this@ExtensionAnimationSession.crateId
+            override val crate: CrateInfo get() = crateSnapshot
+            override val animationId: String get() = this@ExtensionAnimationSession.animationId
+            override val settings: Map<String, String> get() = settingsMap
+            override fun getLocation(): Location = openLoc.clone()
+            override val placedCrate: PlacedCrateInfo? get() = placedSnapshot
+            override val isVirtual: Boolean get() = virtual
+            override val isAllowSkip: Boolean get() = crate.opening.allowSkip
+            override val isAutoClose: Boolean get() = crate.opening.autoClose
+            override val rewardCount: Int get() = crate.opening.rewardCount
+            override val inventoryTitle: String get() = titleOverride ?: crate.opening.inventoryTitle
+
+            override fun rollReward(): RewardInfo? =
+                RewardRoller.roll(crate, context = rollContext)?.let { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) }
+
+            override fun rollReward(excludeIds: Collection<String>): RewardInfo? {
+                val excluded = excludeIds.mapNotNull { id -> crate.rewards[id]?.let { NamedReward(id, it) } }
+                return RewardRoller.roll(crate, excluded, context = rollContext)
+                    ?.let { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) }
+            }
+
+            override fun rollOpening(): List<RewardInfo> =
+                Collections.unmodifiableList(
+                    RewardRoller.rollOpening(crate, rollContext).map { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) },
+                )
+
+            override fun getEligibleRewards(): List<RewardInfo> = Collections.unmodifiableList(
+                RewardRoller.rollable(crate)
+                    .filter { RewardRoller.isObtainable(crate, it.id, rollContext) }
+                    .map { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) },
+            )
+
+            override fun getRewardItem(rewardId: String): ItemStack? {
+                val cfg = crate.rewards[rewardId] ?: return null
+                return rewardStack(NamedReward(rewardId, cfg)).clone()
+            }
+
+            override fun formatText(text: String): String = plugin.effects.fillPlaceholders(player, crateId, crate, [], text)
+
+            override fun createGuardedInventory(size: Int, title: String): Inventory =
+                createInventory(size, customTitle = title)
+
+            override fun markGuiItem(item: ItemStack): ItemStack = GuiGuard.mark(item)
+
+            override fun updateInventoryTitle(title: String): Boolean {
+                val inv = inventory ?: return false
+                val comp = resolveTitle(title)
+                if (comp == shownTitle) return true
+                return if (InventoryTitles.updateTitle(player, inv, comp)) {
+                    shownTitle = comp
+                    true
+                } else {
+                    false
+                }
+            }
+
+            override fun tagTemporaryEntity(entity: Entity) {
+                entity.persistentDataContainer.set(rollItemMarkerKey, PersistentDataType.BYTE, 1)
+                if (entity is Item) {
+                    floatingItems.add(entity.uniqueId)
+                    taggedItemIds.add(entity.uniqueId)
+                }
+            }
+
+            override fun complete(rewardIds: List<String>) {
+                finishFromExtension(rewardIds)
+            }
+
+            override fun completeWithRolled() {
+                finishFromExtension([])
+            }
+
+            override fun isFinished(): Boolean = finished
+        }
+
+        init {
+            extSession = try {
+                factory.create(apiContext)
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Extension animation '$animationId' failed to create session for '$crateId'", e)
+                null
+            }
+        }
+
+        override val keepsPlacedBlockUntilComplete: Boolean = try {
+            extSession?.keepsPlacedBlockUntilComplete() ?: false
+        } catch (_: Exception) {
+            false
+        }
+
+        override fun start() {
+            val s = extSession
+            if (s == null) {
+                finishImmediately(closeInv = false, deferDelivery = false)
+                return
+            }
+            try {
+                s.start()
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Extension animation '$animationId' threw in start() for '$crateId'", e)
+                finishImmediately(closeInv = true, deferDelivery = false)
+            }
+        }
+
+        override fun onClick(slot: Int) {
+            if (finished) return
+            try {
+                extSession?.onInventoryClick(slot)
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Extension animation '$animationId' threw in onInventoryClick()", e)
+            }
+        }
+
+        override fun onClose(viewer: Player, deferDelivery: Boolean) {
+            if (finished) {
+                onCleanup()
+                return
+            }
+            val useDefault = try {
+                extSession?.onInventoryClose(viewer) ?: true
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Extension animation '$animationId' threw in onInventoryClose()", e)
+                true
+            }
+            if (useDefault) super.onClose(viewer, deferDelivery)
+        }
+
+        private fun finishFromExtension(rewardIds: List<String>) {
+            if (!markFinished()) return
+            for (rid in rewardIds) {
+                val cfg = crate.rewards[rid] ?: continue
+                won.add(NamedReward(rid, cfg))
+            }
+            if (won.isEmpty()) {
+                RewardRoller.roll(crate, context = rollContext)?.let { won.add(it) }
+            }
+            val deliver: () -> Unit = {
+                try {
+                    extSession?.onFinish(immediate = false, deferred = !player.isOnline || player.isDead)
+                } catch (e: Exception) {
+                    plugin.logger.log(Level.WARNING, "Extension animation '$animationId' threw in onFinish()", e)
+                }
+                releaseTaggedItems()
+                val defer = !player.isOnline || player.isDead
+                deliverOnce(defer)
+                if (!defer && crate.opening.autoClose && inventory != null && player.openInventory.topInventory == inventory) {
+                    player.closeInventory()
+                }
+                onCleanup()
+            }
+            if (plugin.isEnabled && player.isOnline) {
+                val scheduled = runCatching {
+                    player.scheduler.run(plugin, { deliver() }, { deliver() })
+                }.getOrNull()
+                if (scheduled == null) deliver()
+            } else {
+                deliver()
+            }
+        }
+
+        override fun finishImmediately(closeInv: Boolean, deferDelivery: Boolean) {
+            if (!markFinished()) return
+            try {
+                extSession?.onFinish(immediate = true, deferred = deferDelivery)
+            } catch (e: Exception) {
+                plugin.logger.log(Level.WARNING, "Extension animation '$animationId' threw in onFinish()", e)
+            }
+            releaseTaggedItems()
+            if (won.isEmpty()) {
+                RewardRoller.roll(crate, context = rollContext)?.let { won.add(it) }
+            }
+            deliverOnce(deferDelivery)
+            if (closeInv && player.isOnline && inventory != null && player.openInventory.topInventory == inventory) {
+                player.closeInventory()
+            }
+            onCleanup()
+        }
+
+        private fun releaseTaggedItems() {
+            for (id in taggedItemIds) floatingItems.remove(id)
+            taggedItemIds.clear()
+        }
+    }
+
+    /**
      * Post-roll Claim / Reroll confirmation GUI.
      * Holds the currently rolled rewards in [won] (already including guaranteed/bonus rewards) and delivers or defers
      * them safely on Claim, close (`claim-on-close`), quit, death, reload, or server shutdown.
@@ -1489,7 +1749,9 @@ class AnimationManager(private val plugin: XaliCrates) {
         player: Player,
         crateId: String,
         crate: CrateConfig,
+        private val placed: PlacedCrateRecord?,
         openLoc: Location,
+        private val virtual: Boolean,
         rollContext: RollContext,
         initialRewards: List<NamedReward>,
         onComplete: (List<NamedReward>, Boolean) -> Unit,
@@ -1593,9 +1855,16 @@ class AnimationManager(private val plugin: XaliCrates) {
                         plugin.effects.playSound(player, player.location, SoundConfig("entity.villager.no", 0.8f, 1.0f))
                         return
                     }
-                    val cost = nextCost()
+                    var cost = nextCost()
                     val eco = plugin.economyHook
                     val chargeWorld = player.world.name
+                    if (CrateRerollEvent.getHandlerList().registeredListeners.isNotEmpty()) {
+                        val held = won.map { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) }
+                        val rerollEvent = CrateRerollEvent(player, crateId, rerollsUsed + 1, maxRerolls, cost, reroll.currency, held)
+                        plugin.server.pluginManager.callEvent(rerollEvent)
+                        if (rerollEvent.isCancelled) return
+                        cost = rerollEvent.cost.coerceAtLeast(0.0)
+                    }
                     if (!cost.isFinite()) {
                         plugin.effects.playSound(player, player.location, SoundConfig("entity.villager.no", 0.8f, 1.0f))
                         return
@@ -1611,7 +1880,22 @@ class AnimationManager(private val plugin: XaliCrates) {
                         }
                     }
                     val freshCtx = plugin.openService.rollContextFor(player, crateId)
-                    val next = RewardRoller.rollOpening(crate, freshCtx)
+                    var next = RewardRoller.rollOpening(crate, freshCtx)
+                    if (CrateRewardRollEvent.getHandlerList().registeredListeners.isNotEmpty() && next.isNotEmpty()) {
+                        val rollEvent = CrateRewardRollEvent(
+                            player = player,
+                            crateId = crateId,
+                            location = openLoc,
+                            placedCrate = placed?.let { ApiSnapshots.placedInfo(it, openLoc) },
+                            virtual = virtual,
+                            batch = false,
+                            reroll = true,
+                            initialRewards = next.map { ApiSnapshots.rewardInfo(plugin, crateId, crate, it, player) },
+                        )
+                        plugin.server.pluginManager.callEvent(rollEvent)
+                        val modified = rollEvent.getRewardIds().mapNotNull { rid -> crate.rewards[rid]?.let { NamedReward(rid, it) } }
+                        next = modified
+                    }
                     if (next.isEmpty()) {
                         if (cost > 0.0) runCatching { eco?.deposit(player.uniqueId, chargeWorld, cost, reroll.currency) }
                         plugin.effects.playSound(player, player.location, SoundConfig("entity.villager.no", 0.8f, 1.0f))

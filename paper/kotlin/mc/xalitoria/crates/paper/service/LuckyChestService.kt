@@ -165,7 +165,7 @@ class LuckyChestService(private val plugin: XaliCrates) {
             if (giveItem) {
                 plugin.keys.givePhysicalCrates(player, id, 1)
             } else {
-                plugin.placed.place(block.location, id, setBlock = true)
+                plugin.placed.place(block.location, id, setBlock = true, player = player)
             }
             player send plugin.messageConfig.data.lucky.spawned(plugin.filler, plugin.displayNameOf(id, crate))
             return !giveItem

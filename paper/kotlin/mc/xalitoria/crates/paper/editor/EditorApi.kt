@@ -227,6 +227,10 @@ internal class EditorApi(
         val menus = plugin.menuHook?.menus ?: []
         val vouchers = runCatching { plugin.redeemHook?.vouchers?.sorted() ?: [] }.getOrDefault([])
         val currencies = plugin.economyHook?.currencies() ?: []
+        val extensionAnimations = plugin.extensionRegistry.animationIds.toList()
+        val extensionEffects = plugin.extensionRegistry.effectIds.toList()
+        val extensionAmbientEffects = plugin.extensionRegistry.ambientEffectIds.toList()
+        val extensionBehaviors = plugin.extensionRegistry.behaviorIds.toList()
 
         return json(
             200,
@@ -236,6 +240,10 @@ internal class EditorApi(
                     "menus" to menus,
                     "vouchers" to vouchers,
                     "currencies" to currencies,
+                    "extensionAnimations" to extensionAnimations,
+                    "extensionEffects" to extensionEffects,
+                    "extensionAmbientEffects" to extensionAmbientEffects,
+                    "extensionBehaviors" to extensionBehaviors,
                 ),
             ),
             cache = "private, max-age=60",

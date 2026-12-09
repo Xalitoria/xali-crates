@@ -23,6 +23,7 @@ import mc.xalitoria.crates.paper.data.model.GameNames
 import mc.xalitoria.crates.paper.data.model.GiveItemConfig
 import mc.xalitoria.crates.paper.data.model.HologramConfig
 import mc.xalitoria.crates.paper.data.model.KeyConfig
+import mc.xalitoria.crates.paper.data.model.KnownExtensions
 import mc.xalitoria.crates.paper.data.model.MatchConfig
 import mc.xalitoria.crates.paper.data.model.MenuAnimConfig
 import mc.xalitoria.crates.paper.data.model.MultiCrateConfig
@@ -100,7 +101,7 @@ object CrateRegistry {
         "starburst",
     ]
 
-    private val NULL_ENGINE_SECTION_LINE = Regex("""^(open-chest|roulette|csgo|slot-machine|match|choose|menu|enclose|discover): null$""")
+    private val NULL_ENGINE_SECTION_LINE = Regex("""^(extension|open-chest|roulette|csgo|slot-machine|match|choose|menu|enclose|discover): null$""")
 
     /** Builds the shipped default animation configs, seeding built-in engines from [base]. */
     fun defaultAnimations(base: MainConfig.BuiltInAnimationsConfig = MainConfig.BuiltInAnimationsConfig()): Map<String, AnimationConfig> = linkedMapOf(
@@ -177,7 +178,9 @@ object CrateRegistry {
         val prefix = if (headerComment.isNullOrBlank()) "" else "$headerComment\n"
         if (anim.type == AnimationType.STAGES) {
             val raw = yaml.encodeToString(AnimationConfig.serializer(), anim)
-            val cleaned = raw.lineSequence().filterNot { NULL_ENGINE_SECTION_LINE.matches(it) }.joinToString("\n")
+            val cleaned = raw.lineSequence()
+                .filterNot { NULL_ENGINE_SECTION_LINE.matches(it) || it == "settings: {}" }
+                .joinToString("\n")
             return "$prefix$cleaned\n"
         }
         val sb = StringBuilder(prefix)
@@ -188,8 +191,22 @@ object CrateRegistry {
         } else {
             sb.append("inventory-title: null\n")
         }
+        if (anim.type == AnimationType.EXTENSION) {
+            val ext = anim.extension.orEmpty().replace("\\", "\\\\").replace("\"", "\\\"")
+            sb.append("extension: \"").append(ext).append("\"\n")
+            if (anim.settings.isEmpty()) {
+                sb.append("settings: {}\n")
+            } else {
+                sb.append("settings:\n")
+                for ([k, v] in anim.settings) {
+                    val ev = v.replace("\\", "\\\\").replace("\"", "\\\"")
+                    sb.append("  ").append(k).append(": \"").append(ev).append("\"\n")
+                }
+            }
+            return sb.toString()
+        }
         val section: Pair<String, String> = when (anim.type) {
-            AnimationType.STAGES -> "" to ""
+            AnimationType.STAGES, AnimationType.EXTENSION -> "" to ""
             AnimationType.OPEN_CHEST -> "open-chest" to yaml.encodeToString(OpenChestConfig.serializer(), anim.openChest ?: OpenChestConfig())
             AnimationType.ROULETTE -> "roulette" to yaml.encodeToString(RouletteConfig.serializer(), anim.roulette ?: RouletteConfig())
             AnimationType.CSGO -> "csgo" to yaml.encodeToString(CsgoConfig.serializer(), anim.csgo ?: CsgoConfig())
@@ -209,7 +226,11 @@ object CrateRegistry {
         return sb.toString()
     }
 
-    fun loadAll(dataDir: Path, names: GameNames = GameNames.Unchecked): LoadedCatalog {
+    fun loadAll(
+        dataDir: Path,
+        names: GameNames = GameNames.Unchecked,
+        extensions: KnownExtensions = KnownExtensions.Unchecked,
+    ): LoadedCatalog {
         val cratesDir = dataDir.resolve("crates").also { it.createDirectories() }
         val animsDir = dataDir.resolve("animations").also { it.createDirectories() }
 
@@ -221,7 +242,7 @@ object CrateRegistry {
             try {
                 val text = file.readText()
                 val anim = yaml.decodeFromString(AnimationConfig.serializer(), text)
-                val issues = Validation.validateAnimation(id, anim, names) + listOfNotNull(unknownSetting(AnimationConfig.serializer(), text))
+                val issues = Validation.validateAnimation(id, anim, names, extensions) + listOfNotNull(unknownSetting(AnimationConfig.serializer(), text))
                 if (issues.isNotEmpty()) problems.getOrPut("animations/$id") { mutableListOf() }.addAll(issues)
                 if (issues.none { it.severity == ConfigProblem.Severity.ERROR }) {
                     animations[id] = anim
@@ -252,7 +273,7 @@ object CrateRegistry {
         val crates = linkedMapOf<String, CrateConfig>()
         val allIds = rawCrates.keys
         for ([id, crate] in rawCrates) {
-            val issues = Validation.validateCrate(id, crate, animations.keys, allIds, names)
+            val issues = Validation.validateCrate(id, crate, animations.keys, allIds, names, extensions)
             if (issues.isNotEmpty()) problems.getOrPut("crates/$id") { mutableListOf() }.addAll(issues)
             if (issues.none { it.severity == ConfigProblem.Severity.ERROR }) {
                 crates[id] = crate
