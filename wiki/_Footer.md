@@ -1,0 +1,1 @@
+[Repository](https://github.com/Xalitoria/xali-crates) | [README](https://github.com/Xalitoria/xali-crates/blob/main/README.md) | [Web Editor](https://crate.xali.to) | [Issues](https://github.com/Xalitoria/xali-crates/issues)
