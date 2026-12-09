@@ -11,6 +11,9 @@ import { PackTab } from './packTab.js'
 import { RawTab } from './rawTab.js'
 import { assetSettings, clearResolvedItems, configureRenderer, loadResourcePack, PACK_FORMATS, registerResolvedItems, renderEnv } from './renderer.js'
 import { loadSchema } from './schema.js'
+import { t } from './shared/i18n.js'
+import { createPrefsStore } from './shared/prefs.js'
+import { openPrefsDialog } from './shared/prefsPanel.js'
 import { createSource, DirectSource, isSafeEndpoint, parseLinkInput } from './source.js'
 import { RelaySource } from './relay.js'
 import { EditorStore } from './store.js'
@@ -52,6 +55,7 @@ function clearDraft() {
 }
 
 export async function boot() {
+  const prefs = createPrefsStore()
   const root = document.getElementById('app')
   const schema = await loadSchema('./schema.json')
   const store = new EditorStore()
@@ -483,6 +487,12 @@ export async function boot() {
         onClick: saveActive,
         title: 'Save active document (Ctrl+S)',
       }, source.mode === 'local' ? 'Export .yml' : (info.shared || info.ipVerified === false) ? 'Submit Edit' : (dirty ? 'Save*' : 'Save')) : null,
+      el('button', {
+        class: 'small prefs-trigger',
+        title: t('prefs.buttonTitle'),
+        'aria-label': t('prefs.button'),
+        onClick: () => openPrefsDialog(prefs, { onNotice: (msg) => showToast(msg) }),
+      }, '⚙'),
     )
 
     const nav = el('nav', { class: 'tabs' },
@@ -611,5 +621,6 @@ export async function boot() {
     writeDraft(store)
     render()
   })
+  prefs.onChange(() => render())
   render()
 }

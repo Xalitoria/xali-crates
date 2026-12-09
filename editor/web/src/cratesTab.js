@@ -8,7 +8,10 @@ import { renderEnv, renderItemIcon, renderItemTooltip } from './renderer.js'
 import { plain } from './shared/mctext.js'
 import { mcTextCanvas } from './shared/textpreview.js'
 
-const SWATCH_COLORS = ['#b87cff', '#5b9dff', '#5fc27b', '#e2b453', '#e5675f', '#4dd0e1', '#f06292', '#aed581', '#ffb74d', '#90a4ae']
+const SWATCH_COLORS = ['#b87cff', '#5b9dff', '#4cc38a', '#e5b84b', '#f06a6a', '#4dd0e1', '#f06292', '#aed581', '#ffb74d', '#90a4ae']
+// Okabe-Ito colorblind-safe categorical palette for reward odds bars and cards.
+const SWATCH_COLORS_CB = ['#0072B2', '#E69F00', '#56B4E9', '#D55E00', '#009E73', '#CC79A7', '#F0E442', '#882255', '#44AA99', '#999933']
+const swatchColors = () => (typeof document !== 'undefined' && document.documentElement?.dataset?.contrast === 'colorblind' ? SWATCH_COLORS_CB : SWATCH_COLORS)
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
 export class CratesTab {
@@ -373,12 +376,13 @@ export class CratesTab {
     }
     barCard.append(barHead)
 
+    const swatches = swatchColors()
     const bar = el('div', { class: 'prob-bar' })
     entries.forEach(([rid, r], idx) => {
       if (r?.['fallback-only'] || r?.guaranteed) return
       const pct = percentages[rid] ?? 0
       if (pct <= 0) return
-      const color = SWATCH_COLORS[idx % SWATCH_COLORS.length]
+      const color = swatches[idx % swatches.length]
       bar.append(el('div', {
         class: `prob-seg${this.selectedReward === rid ? ' active' : ''}`,
         style: `width:${pct}%;background:${color}`,
@@ -402,7 +406,7 @@ export class CratesTab {
         const mat = String(r?.['display-item']?.material ?? 'diamond')
         if (q && !rid.toLowerCase().includes(q) && !title.toLowerCase().includes(q) && !mat.toLowerCase().includes(q)) return
         const pct = percentages[rid] ?? 0
-        const color = SWATCH_COLORS[idx % SWATCH_COLORS.length]
+        const color = swatches[idx % swatches.length]
         const tags = []
         if (r?.rarity && r.rarity !== 'default') tags.push(el('span', { class: 'tag accent' }, r.rarity))
         if (r?.guaranteed) tags.push(el('span', { class: 'tag good' }, 'GUARANTEED'))
