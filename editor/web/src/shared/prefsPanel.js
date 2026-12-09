@@ -1,8 +1,80 @@
-// Shared accessible Preferences modal for Xali web editors (theme, colorblind/high contrast, monospace font, locale, cookies).
+// Shared accessible Preferences modal and GDPR/ePrivacy opt-in cookie consent modal for Xali web editors.
 
 import { h } from './dom.js'
 import { availableLocales, getLocaleInfo, t } from './i18n.js'
 import { PREFS_COOKIE } from './prefs.js'
+
+/**
+ * Opens the opt-in cookie consent modal when the user has not yet accepted or declined preference cookies.
+ * Zero cookies are written unless the user explicitly clicks Accept.
+ */
+export function openCookieConsentModal(prefsStore, { onNotice = null } = {}) {
+  if (!prefsStore.needsConsent) return null
+  const existing = document.querySelector('.prefs-backdrop')
+  if (existing) existing.remove()
+
+  const backdrop = h('div', { class: 'prefs-backdrop', role: 'presentation' })
+  const card = h('div', {
+    class: 'prefs-dialog prefs-consent',
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-labelledby': 'consent-dialog-title',
+    'aria-describedby': 'consent-dialog-body',
+  })
+
+  const close = () => {
+    document.removeEventListener('keydown', onKey)
+    backdrop.remove()
+  }
+
+  const accept = () => {
+    prefsStore.acceptCookies()
+    close()
+    onNotice?.(t('prefs.cookies.accepted'))
+  }
+
+  const decline = () => {
+    prefsStore.declineCookies()
+    close()
+    onNotice?.(t('prefs.cookies.cleared'))
+  }
+
+  // Pressing Escape declines (session-only) so users are never forced into accepting.
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      decline()
+    }
+  }
+  document.addEventListener('keydown', onKey)
+
+  card.replaceChildren(
+    h('div', { class: 'prefs-head' },
+      h('h3', { id: 'consent-dialog-title' }, t('consent.title')),
+    ),
+    h('p', { id: 'consent-dialog-body', class: 'prefs-consent-text' }, t('consent.body', { cookie: PREFS_COOKIE })),
+    h('p', { class: 'prefs-hint' }, t('consent.declineNote')),
+    h('div', { class: 'prefs-consent-actions' },
+      h('button', {
+        type: 'button',
+        class: 'small',
+        onclick: () => {
+          close()
+          openPrefsDialog(prefsStore, { onNotice })
+        },
+      }, t('consent.customize')),
+      h('div', { class: 'prefs-consent-choices' },
+        h('button', { type: 'button', class: 'small', onclick: decline }, t('consent.decline')),
+        h('button', { type: 'button', class: 'small primary', onclick: accept }, t('consent.accept')),
+      ),
+    ),
+  )
+
+  backdrop.append(card)
+  document.body.append(backdrop)
+  card.querySelector('button.primary')?.focus()
+  return { close }
+}
 
 /**
  * Opens the shared Preferences dialog bound to [prefsStore].
@@ -69,6 +141,30 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
       }, loc.nativeName === loc.name ? `${loc.name} (${loc.code})` : `${loc.nativeName} — ${loc.name} (${loc.code})`)),
     )
 
+    const cookieStatus = st.consent === 'accepted'
+      ? t('prefs.cookies.statusAccepted', { cookie: PREFS_COOKIE })
+      : st.consent === 'declined'
+        ? t('prefs.cookies.statusDeclined')
+        : t('prefs.cookies.statusUndecided')
+
+    const cookieActionBtn = st.consent === 'accepted'
+      ? h('button', {
+          type: 'button',
+          class: 'small danger',
+          onclick: () => {
+            prefsStore.declineCookies()
+            onNotice?.(t('prefs.cookies.cleared'))
+          },
+        }, t('prefs.cookies.withdrawBtn'))
+      : h('button', {
+          type: 'button',
+          class: 'small primary',
+          onclick: () => {
+            prefsStore.acceptCookies()
+            onNotice?.(t('prefs.cookies.accepted'))
+          },
+        }, t('prefs.cookies.acceptBtn'))
+
     card.replaceChildren(
       h('div', { class: 'prefs-head' },
         h('h3', { id: 'prefs-dialog-title' }, t('prefs.title')),
@@ -121,16 +217,20 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
         h('div', { class: 'prefs-hint' }, t('prefs.locale.hint')),
       ),
       h('div', { class: 'prefs-cookie-box' },
-        h('div', { class: 'prefs-label' }, t('prefs.cookies.label')),
+        h('div', { class: 'prefs-cookie-head' },
+          h('div', { class: 'prefs-label' }, t('prefs.cookies.label')),
+          cookieActionBtn,
+        ),
+        h('div', { class: `prefs-cookie-status ${st.consent === 'accepted' ? 'good' : 'muted'}` }, cookieStatus),
         h('div', { class: 'prefs-hint' }, t('prefs.cookies.notice', { cookie: PREFS_COOKIE })),
       ),
       h('div', { class: 'prefs-actions' },
         h('button', {
           type: 'button',
-          class: 'small danger',
+          class: 'small',
           onclick: () => {
             prefsStore.reset()
-            onNotice?.(t('prefs.cookies.cleared'))
+            onNotice?.(t('prefs.cookies.resetDone'))
           },
         }, t('prefs.reset')),
         h('button', { type: 'button', class: 'small primary', onclick: close }, t('prefs.close')),

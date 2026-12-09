@@ -13,7 +13,7 @@ import { assetSettings, clearResolvedItems, configureRenderer, loadResourcePack,
 import { loadSchema } from './schema.js'
 import { t } from './shared/i18n.js'
 import { createPrefsStore } from './shared/prefs.js'
-import { openPrefsDialog } from './shared/prefsPanel.js'
+import { openCookieConsentModal, openPrefsDialog } from './shared/prefsPanel.js'
 import { createSource, DirectSource, isSafeEndpoint, parseLinkInput } from './source.js'
 import { RelaySource } from './relay.js'
 import { EditorStore } from './store.js'
@@ -623,4 +623,7 @@ export async function boot() {
   })
   prefs.onChange(() => render())
   render()
+  if (prefs.needsConsent) {
+    openCookieConsentModal(prefs, { onNotice: (msg) => showToast(msg) })
+  }
 }

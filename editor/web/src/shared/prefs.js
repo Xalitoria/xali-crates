@@ -1,14 +1,17 @@
-// Cookie-backed UI preferences shared across Xali web editors:
+// Cookie-backed UI preferences shared across Xali web editors with explicit opt-in cookie consent:
 // theme (system / dark / light), contrast (standard / colorblind / high), typography (mono / sans), and locale.
+// Zero cookies or persistent preference storage are written until the user explicitly opts in.
 
 import { applyLocaleToDocument, normalizeCode, setLocale } from './i18n.js'
 
 export const PREFS_COOKIE = 'xali_editor_prefs'
+export const CONSENT_SESSION_KEY = 'xali_editor_cookie_consent'
 export const PREFS_MAX_AGE = 60 * 60 * 24 * 365 // 1 year
 
 export const THEMES = Object.freeze(['system', 'dark', 'light'])
 export const CONTRASTS = Object.freeze(['standard', 'colorblind', 'high'])
 export const FONTS = Object.freeze(['mono', 'sans'])
+export const CONSENT_STATES = Object.freeze(['undecided', 'accepted', 'declined'])
 
 export const DEFAULT_PREFS = Object.freeze({
   theme: 'system',
@@ -30,10 +33,11 @@ export function sanitizePrefs(raw) {
   return { theme, contrast, font, locale }
 }
 
-/** Encodes preferences as a compact, safe URL-query value for cookie storage. */
-export function serializePrefs(prefs) {
+/** Encodes consented preferences as a compact, safe URL-query value for cookie storage. */
+export function serializePrefs(prefs, { consent = 'accepted' } = {}) {
   const clean = sanitizePrefs(prefs)
   const parts = [
+    `consent=${encodeURIComponent(consent === 'accepted' ? 'accepted' : 'declined')}`,
     `theme=${encodeURIComponent(clean.theme)}`,
     `contrast=${encodeURIComponent(clean.contrast)}`,
     `font=${encodeURIComponent(clean.font)}`,
@@ -42,28 +46,39 @@ export function serializePrefs(prefs) {
   return parts.join('&')
 }
 
-/** Parses a compact cookie value (or legacy JSON string) into validated preferences. */
-export function parsePrefs(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) return { ...DEFAULT_PREFS }
+/** Parses a compact cookie value (or legacy JSON string) into validated preferences + consent flag. */
+export function parsePrefsWithConsent(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return { prefs: { ...DEFAULT_PREFS }, consent: 'undecided' }
   const trimmed = raw.trim()
   if (trimmed.startsWith('{')) {
     try {
-      return sanitizePrefs(JSON.parse(trimmed))
+      const obj = JSON.parse(trimmed)
+      return {
+        prefs: sanitizePrefs(obj),
+        consent: obj?.consent === 'accepted' ? 'accepted' : 'undecided',
+      }
     } catch {
-      return { ...DEFAULT_PREFS }
+      return { prefs: { ...DEFAULT_PREFS }, consent: 'undecided' }
     }
   }
   const parsed = {}
+  let consent = 'undecided'
   for (const pair of trimmed.split('&')) {
     const eq = pair.indexOf('=')
     if (eq <= 0) continue
     try {
       const k = decodeURIComponent(pair.slice(0, eq))
       const v = decodeURIComponent(pair.slice(eq + 1))
-      if (k === 'theme' || k === 'contrast' || k === 'font' || k === 'locale') parsed[k] = v
+      if (k === 'consent' && v === 'accepted') consent = 'accepted'
+      else if (k === 'theme' || k === 'contrast' || k === 'font' || k === 'locale') parsed[k] = v
     } catch { /* ignore malformed segments */ }
   }
-  return sanitizePrefs(parsed)
+  return { prefs: sanitizePrefs(parsed), consent }
+}
+
+/** Parses a compact cookie value (or legacy JSON string) into validated preferences. */
+export function parsePrefs(raw) {
+  return parsePrefsWithConsent(raw).prefs
 }
 
 /** Reads a named cookie from a `document.cookie` string. */
@@ -121,31 +136,44 @@ export function applyPrefsToDocument(docNode, prefs, { prefersLight = false, bro
 }
 
 /**
- * Loads persisted preferences from cookie (falling back to localStorage), applies them to the document,
- * watches OS theme changes when `theme === 'system'`, and provides reactive `update()` / `reset()` helpers.
+ * Loads consented preferences from cookie (falling back to localStorage), applies them to the document,
+ * watches OS theme changes when `theme === 'system'`, and enforces opt-in cookie compliance:
+ * nothing is written to cookies or localStorage until `acceptCookies()` is called.
  */
 export function createPrefsStore({
   docNode = typeof document !== 'undefined' ? document : null,
   win = typeof window !== 'undefined' ? window : null,
   storage = typeof localStorage !== 'undefined' ? localStorage : null,
+  session = typeof sessionStorage !== 'undefined' ? sessionStorage : null,
   cookieName = PREFS_COOKIE,
 } = {}) {
   const isHttps = Boolean(win?.location?.protocol === 'https:')
 
-  function loadRaw() {
+  function loadInitial() {
     try {
       const fromCookie = readCookie(docNode?.cookie ?? '', cookieName)
-      if (fromCookie) return parsePrefs(fromCookie)
+      if (fromCookie) {
+        const parsed = parsePrefsWithConsent(fromCookie)
+        if (parsed.consent === 'accepted') return parsed
+      }
     } catch { /* ignore cookie access failures */ }
     try {
       const fromStorage = storage?.getItem?.(cookieName)
-      if (fromStorage) return parsePrefs(fromStorage)
+      if (fromStorage) {
+        const parsed = parsePrefsWithConsent(fromStorage)
+        if (parsed.consent === 'accepted') return parsed
+      }
     } catch { /* ignore storage access failures */ }
-    return { ...DEFAULT_PREFS }
+    try {
+      if (session?.getItem?.(CONSENT_SESSION_KEY) === 'declined') {
+        return { prefs: { ...DEFAULT_PREFS }, consent: 'declined' }
+      }
+    } catch { /* ignore sessionStorage errors */ }
+    return { prefs: { ...DEFAULT_PREFS }, consent: 'undecided' }
   }
 
   function persist(next) {
-    const encoded = serializePrefs(next)
+    const encoded = serializePrefs(next, { consent: 'accepted' })
     try {
       if (docNode) docNode.cookie = formatCookie(cookieName, encoded, { maxAge: PREFS_MAX_AGE, secure: isHttps })
     } catch { /* ignore cookie write failures (e.g. file://) */ }
@@ -163,11 +191,14 @@ export function createPrefsStore({
     } catch { /* ignore */ }
   }
 
-  let prefs = loadRaw()
+  const initial = loadInitial()
+  let prefs = initial.prefs
+  let consent = initial.consent
   const listeners = new Set()
 
   function apply() {
-    return applyPrefsToDocument(docNode, prefs, { prefersLight: detectPrefersLight(win) })
+    const applied = applyPrefsToDocument(docNode, prefs, { prefersLight: detectPrefersLight(win) })
+    return { ...applied, consent }
   }
 
   let state = apply()
@@ -192,15 +223,33 @@ export function createPrefsStore({
   return {
     get state() { return state },
     get prefs() { return { ...prefs } },
+    get consent() { return consent },
+    get needsConsent() { return consent === 'undecided' },
+    acceptCookies() {
+      consent = 'accepted'
+      try { session?.removeItem?.(CONSENT_SESSION_KEY) } catch { /* ignore */ }
+      persist(prefs)
+      emit()
+      return state
+    },
+    declineCookies() {
+      consent = 'declined'
+      clearPersisted()
+      try { session?.setItem?.(CONSENT_SESSION_KEY, 'declined') } catch { /* ignore */ }
+      emit()
+      return state
+    },
     update(patch) {
       prefs = sanitizePrefs({ ...prefs, ...patch })
-      persist(prefs)
+      // Only persist when the user has explicitly opted into the preference cookie.
+      if (consent === 'accepted') persist(prefs)
       emit()
       return state
     },
     reset() {
       prefs = { ...DEFAULT_PREFS }
-      clearPersisted()
+      if (consent === 'accepted') persist(prefs)
+      else clearPersisted()
       emit()
       return state
     },

@@ -886,8 +886,14 @@ textarea.raw-yaml.bad { border-color: var(--danger); }
   background: var(--nested-bg);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
+.prefs-cookie-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.prefs-cookie-status { font-size: 12px; font-weight: 600; }
+.prefs-consent-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); }
+.prefs-consent p.prefs-hint { margin: 0; }
+.prefs-consent-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.prefs-consent-choices { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 
 .toast {
   position: fixed;
