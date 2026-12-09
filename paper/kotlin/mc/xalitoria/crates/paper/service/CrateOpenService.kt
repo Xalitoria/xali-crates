@@ -73,25 +73,29 @@ class CrateOpenService(private val plugin: XaliCrates) {
         globalRewardWins.putAll(globalWins)
     }
 
-    /** Builds the per-player [RollContext] for [crateId] (win caps + permission luck multipliers). */
-    fun rollContextFor(player: Player, crateId: String): RollContext {
+    /** Builds the [RollContext] for an online or offline player (win caps + permission luck multipliers when online). */
+    fun rollContextFor(playerId: UUID?, player: Player?, crateId: String): RollContext {
         val id = crateId.lowercase()
-        val pMap = playerRewardWins[player.uniqueId]
+        val pMap = playerId?.let { playerRewardWins[it] }
         val playerWins = if (pMap == null || pMap.isEmpty()) emptyMap() else buildMap {
             for ([k, v] in pMap) if (k.first == id) put(k.second, v)
         }
         val globalWins = if (globalRewardWins.isEmpty()) emptyMap() else buildMap {
             for ([k, v] in globalRewardWins) if (k.first == id) put(k.second, v)
         }
-        val luckRules = plugin.config.data.luck
+        val luckRules = if (player != null) plugin.config.data.luck else emptyList()
         if (playerWins.isEmpty() && globalWins.isEmpty() && luckRules.isEmpty()) return RollContext.DEFAULT
-        val multiplierFn: (NamedReward) -> Double = if (luckRules.isEmpty()) {
+        val multiplierFn: (NamedReward) -> Double = if (luckRules.isEmpty() || player == null) {
             { 1.0 }
         } else {
             { reward -> RewardRoller.resolveMultiplier(luckRules, reward.config.rarity) { perm -> player.hasPermission(perm) } }
         }
         return RollContext(playerWins = playerWins, globalWins = globalWins, weightMultiplier = multiplierFn)
     }
+
+    /** Builds the per-player [RollContext] for [crateId] (win caps + permission luck multipliers). */
+    fun rollContextFor(player: Player, crateId: String): RollContext =
+        rollContextFor(player.uniqueId, player, crateId)
 
     /** Whether [rewardId] of [crateId] can still be won by [player] (not capped by `max-wins` / `global-max-wins`). */
     fun isRewardObtainable(player: Player, crateId: String, rewardId: String): Boolean {
@@ -1191,7 +1195,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
         }
         delivered.add(resolved)
         val cfg = resolved.config
-        val rewardDisplay = PlayerPlaceholders.apply(player, cfg.displayItem.name ?: resolved.id)
+        val rollCtx = rollContextFor(player, crateId)
+        val rewardValues = RewardPlaceholders.compute(crateId, crate, plugin.displayNameOf(crateId, crate), resolved.id, cfg, rollCtx)
+        val rewardDisplay = PlayerPlaceholders.apply(player, rewardValues.displayName)
         val crateDisplay = PlayerPlaceholders.apply(player, plugin.displayNameOf(crateId, crate))
 
         // Check explicit static XaliRedeem voucher grant
@@ -1207,7 +1213,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
             plugin.items.buildRewardGrantItem(crateId, resolved.id, player)?.let { addSplitStacks(itemsToGive, it) }
         }
         for (extra in cfg.items) {
-            addSplitStacks(itemsToGive, plugin.items.build(extra, player = player))
+            addSplitStacks(
+                itemsToGive,
+                plugin.items.build(extra, placeholderable = rewardValues, player = player, expandPapi = plugin.hasPlaceholders),
+            )
         }
 
         val expandedConsoleCmds = cfg.commands.map { expandRewardCommand(player, crateId, crate, resolved, it) }

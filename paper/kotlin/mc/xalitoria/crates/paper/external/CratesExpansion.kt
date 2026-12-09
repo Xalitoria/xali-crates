@@ -3,8 +3,9 @@ package mc.xalitoria.crates.paper.external
 import com.xalitoria.util.time.Period
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.model.CrateConfig
-import mc.xalitoria.crates.paper.service.RewardRoller
-import mc.xalitoria.crates.paper.service.RollContext
+import mc.xalitoria.crates.paper.service.PlaceholderGuard
+import mc.xalitoria.crates.paper.service.RewardPlaceholderValues
+import mc.xalitoria.crates.paper.service.RewardPlaceholders
 import me.clip.placeholderapi.PlaceholderAPI
 import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import org.bukkit.OfflinePlayer
@@ -25,7 +26,21 @@ import org.bukkit.entity.Player
  * - `%xcrates_last_crate_opened_rewards%` — rewards from player's most recent opening
  * - `%xcrates_crate_name_<crate>%` — formatted crate display name (for XaliMenu titles/items)
  * - `%xcrates_reward_name_<crate>_<reward>%` — formatted reward display name
- * - `%xcrates_reward_chance_<crate>_<reward>%` — formatted reward chance percent
+ * - `%xcrates_reward_chance_<crate>_<reward>%` — player-calculated reward chance percent (with luck & win caps)
+ * - `%xcrates_reward_base_chance_<crate>_<reward>%` — base reward chance percent (without luck/win caps)
+ * - `%xcrates_reward_weight_<crate>_<reward>%` — configured reward weight
+ * - `%xcrates_reward_rarity_<crate>_<reward>%` — raw rarity tier id
+ * - `%xcrates_reward_rarity_name_<crate>_<reward>%` — formatted rarity tier display name
+ * - `%xcrates_reward_amount_<crate>_<reward>%` — reward display item stack amount
+ * - `%xcrates_reward_guaranteed_<crate>_<reward>%` — whether the reward is guaranteed
+ * - `%xcrates_reward_fallback_only_<crate>_<reward>%` — whether the reward is fallback-only
+ * - `%xcrates_reward_bonus_eligible_<crate>_<reward>%` — whether the reward is eligible on bonus rolls
+ * - `%xcrates_reward_wins_<crate>_<reward>%` — player's recorded win count for this reward
+ * - `%xcrates_reward_max_wins_<crate>_<reward>%` — per-player win cap (`0` = unlimited)
+ * - `%xcrates_reward_remaining_wins_<crate>_<reward>%` — remaining wins for this player (`unlimited` if uncapped)
+ * - `%xcrates_reward_global_wins_<crate>_<reward>%` — server-wide win count for this reward
+ * - `%xcrates_reward_global_max_wins_<crate>_<reward>%` — server-wide win cap (`0` = unlimited)
+ * - `%xcrates_reward_obtainable_<crate>_<reward>%` — whether the player can still win this reward
  */
 class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
     override fun getIdentifier() = "xcrates"
@@ -36,6 +51,12 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
 
     override fun onRequest(offline: OfflinePlayer?, params: String): String? {
         val lower = params.lowercase()
+        return PlaceholderGuard.guardRequest(lower) {
+            resolveRequest(offline, params, lower)
+        }
+    }
+
+    private fun resolveRequest(offline: OfflinePlayer?, params: String, lower: String): String? {
         val player = offline?.player
         return when {
             lower == "placed" || lower == "placedcrates" -> plugin.placed.count().toString()
@@ -99,21 +120,21 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
                 val crate = plugin.crates[id] ?: return ""
                 plugin.displayNameOf(id, crate)
             }
-            lower.startsWith("reward_name_") -> {
-                val [crateId, rewardId] = splitCrateReward(params.substring("reward_name_".length)) ?: return ""
-                val reward = plugin.crates[crateId]?.rewards?.get(rewardId) ?: return ""
-                reward.displayItem.name ?: rewardId
-            }
-            lower.startsWith("reward_chance_") -> {
-                val [crateId, rewardId] = splitCrateReward(params.substring("reward_chance_".length)) ?: return ""
-                val crate = plugin.crates[crateId] ?: return ""
-                val ctx = if (player != null) plugin.openService.rollContextFor(player, crateId) else RollContext.DEFAULT
-                RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId, ctx))
-            }
+            lower.startsWith("reward_") -> resolveRewardRequest(offline, player, params, lower)
             lower.startsWith("opens_") -> resolveOpensPlaceholder(offline, lower.removePrefix("opens_"))
             lower.startsWith("top_") -> resolveTopPlaceholder(lower.removePrefix("top_"))
             else -> null
         }
+    }
+
+    private fun resolveRewardRequest(offline: OfflinePlayer?, player: Player?, params: String, lower: String): String? {
+        val [field, rawRest] = splitRewardField(params, lower) ?: return null
+        val [crateId, rewardId] = splitCrateReward(rawRest) ?: return ""
+        val crate = plugin.crates[crateId] ?: return ""
+        val reward = crate.rewards[rewardId] ?: return ""
+        val ctx = plugin.openService.rollContextFor(offline?.uniqueId, player, crateId)
+        val values = RewardPlaceholders.compute(crateId, crate, plugin.displayNameOf(crateId, crate), rewardId, reward, ctx)
+        return resolveRewardFieldValue(field, values)
     }
 
     private fun resolveOpensPlaceholder(offline: OfflinePlayer?, rest: String): String? {
@@ -169,9 +190,59 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
     }
 
     companion object {
-        fun parse(player: Player, text: String): String =
-            if ('%' !in text) text else PlaceholderAPI.setPlaceholders(player, text)
+        fun parse(player: Player, text: String): String {
+            if ('%' !in text) return text
+            return PlaceholderGuard.guardParse(text) { PlaceholderAPI.setPlaceholders(player, it) }
+        }
     }
+}
+
+private val REWARD_FIELD_PREFIXES: List<Pair<String, String>> = listOf(
+    "reward_rarity_name_" to "rarity_name",
+    "reward_base_chance_" to "base_chance",
+    "reward_fallback_only_" to "fallback_only",
+    "reward_bonus_eligible_" to "bonus_eligible",
+    "reward_remaining_wins_" to "remaining_wins",
+    "reward_global_max_wins_" to "global_max_wins",
+    "reward_global_wins_" to "global_wins",
+    "reward_max_wins_" to "max_wins",
+    "reward_guaranteed_" to "guaranteed",
+    "reward_obtainable_" to "obtainable",
+    "reward_chance_" to "chance",
+    "reward_weight_" to "weight",
+    "reward_rarity_" to "rarity",
+    "reward_amount_" to "amount",
+    "reward_name_" to "name",
+    "reward_wins_" to "wins",
+)
+
+/** Splits `reward_<field>_<crate>_<reward>` into `(field, "<crate>_<reward>")`, matching longer prefixes first. */
+internal fun splitRewardField(params: String, lower: String = params.lowercase()): Pair<String, String>? {
+    for ([prefix, field] in REWARD_FIELD_PREFIXES) {
+        if (lower.startsWith(prefix)) return field to params.substring(prefix.length)
+    }
+    return null
+}
+
+/** Resolves a reward placeholder [field] from precomputed [values] without re-entering PlaceholderAPI. */
+internal fun resolveRewardFieldValue(field: String, values: RewardPlaceholderValues): String? = when (field) {
+    "name" -> values.displayName
+    "chance" -> values.chance
+    "base_chance" -> values.baseChance
+    "weight" -> values.weight
+    "rarity" -> values.rarityId
+    "rarity_name" -> values.rarityDisplay
+    "amount" -> values.amount.toString()
+    "guaranteed" -> values.guaranteed.toString()
+    "fallback_only" -> values.fallbackOnly.toString()
+    "bonus_eligible" -> values.bonusEligible.toString()
+    "wins" -> values.wins.toString()
+    "max_wins" -> values.maxWins.toString()
+    "remaining_wins" -> values.remainingWins
+    "global_wins" -> values.globalWins.toString()
+    "global_max_wins" -> values.globalMaxWins.toString()
+    "obtainable" -> values.obtainable.toString()
+    else -> null
 }
 
 private const val MAX_DYNAMIC_CRATES = 16
@@ -209,6 +280,20 @@ private val CRATES_STATIC_PLACEHOLDERS: List<String> = listOf(
     "%xcrates_crate_name_<crate>%",
     "%xcrates_reward_name_<crate>_<reward>%",
     "%xcrates_reward_chance_<crate>_<reward>%",
+    "%xcrates_reward_base_chance_<crate>_<reward>%",
+    "%xcrates_reward_weight_<crate>_<reward>%",
+    "%xcrates_reward_rarity_<crate>_<reward>%",
+    "%xcrates_reward_rarity_name_<crate>_<reward>%",
+    "%xcrates_reward_amount_<crate>_<reward>%",
+    "%xcrates_reward_guaranteed_<crate>_<reward>%",
+    "%xcrates_reward_fallback_only_<crate>_<reward>%",
+    "%xcrates_reward_bonus_eligible_<crate>_<reward>%",
+    "%xcrates_reward_wins_<crate>_<reward>%",
+    "%xcrates_reward_max_wins_<crate>_<reward>%",
+    "%xcrates_reward_remaining_wins_<crate>_<reward>%",
+    "%xcrates_reward_global_wins_<crate>_<reward>%",
+    "%xcrates_reward_global_max_wins_<crate>_<reward>%",
+    "%xcrates_reward_obtainable_<crate>_<reward>%",
     "%xcrates_opens_<crate>_<period>%",
     "%xcrates_top_<crate>_<period>_<n>_player%",
     "%xcrates_top_<crate>_<period>_<n>_opens%",

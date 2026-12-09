@@ -4,6 +4,7 @@ import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.message.toComponent
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.service.PlayerPlaceholders
+import mc.xalitoria.crates.paper.service.RewardPlaceholders
 import mc.xalitoria.crates.paper.service.RewardRoller
 import net.kyori.adventure.text.format.TextDecoration
 import net.xalitoria.menu.Action
@@ -244,16 +245,31 @@ class MenuHook(private val plugin: XaliCrates) {
                         (!hideUnobtainable || RewardRoller.isObtainable(crate, rewardId, rollCtx))
                 }
                 .map { [rewardId, reward] ->
-                    val pct = RewardRoller.probabilityPercent(crate, rewardId, rollCtx)
+                    val values = RewardPlaceholders.compute(
+                        crateId = crateId,
+                        crate = crate,
+                        crateDisplayName = plugin.displayNameOf(crateId, crate),
+                        rewardId = rewardId,
+                        reward = reward,
+                        rollCtx = rollCtx,
+                    )
                     mapOf(
                         "id" to rewardId,
                         "crate" to crateId,
-                        "name" to PlayerPlaceholders.apply(ctx.player, reward.displayItem.name ?: rewardId),
+                        "name" to PlayerPlaceholders.apply(ctx.player, values.displayName),
                         "material" to "xalicrates:reward/$crateId/$rewardId",
-                        "chance" to RewardRoller.formatPercent(pct),
-                        "weight" to reward.weight.toString(),
-                        "rarity" to reward.rarity,
-                        "guaranteed" to reward.guaranteed.toString(),
+                        "chance" to values.chance,
+                        "base_chance" to values.baseChance,
+                        "weight" to values.weight,
+                        "rarity" to values.rarityId,
+                        "rarity_name" to values.rarityDisplay,
+                        "guaranteed" to values.guaranteed.toString(),
+                        "wins" to values.wins.toString(),
+                        "max_wins" to values.maxWins.toString(),
+                        "remaining_wins" to values.remainingWins,
+                        "global_wins" to values.globalWins.toString(),
+                        "global_max_wins" to values.globalMaxWins.toString(),
+                        "obtainable" to values.obtainable.toString(),
                     )
                 }
         }
@@ -440,9 +456,17 @@ class MenuHook(private val plugin: XaliCrates) {
             "name" to "3x Diamonds",
             "material" to "diamond",
             "chance" to "25",
-            "weight" to "30.0",
+            "base_chance" to "25",
+            "weight" to "30",
             "rarity" to "rare",
+            "rarity_name" to "Rare",
             "guaranteed" to "false",
+            "wins" to "0",
+            "max_wins" to "0",
+            "remaining_wins" to "unlimited",
+            "global_wins" to "0",
+            "global_max_wins" to "0",
+            "obtainable" to "true",
         )
 
         private val KEYS_VALUES = mapOf(

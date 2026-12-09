@@ -565,7 +565,7 @@ data class FireworkConfig(
 data class CrateActionConfig(
     /** What kind of action to execute. */
     val type: CrateActionType,
-    /** Text or command payload. Placeholders: `%player%`, `%displayname%`, `%crate%`, `%cratename%`, `%key%`, `%reward%`, `%rarity%`. */
+    /** Text or command payload. Placeholders: `{player}`, `{crate}`, `{cratename}`, `{key}`, `{reward}`, `{rarity}`, `{chance}`, `{base_chance}`, `{weight}`, `{wins}`, `{max_wins}`, `{remaining_wins}` (plus legacy `%...%` forms and PlaceholderAPI). */
     val value: String,
 )
 
@@ -716,7 +716,7 @@ data class RewardConfig(
     /** If true, this reward is excluded from random rolls and only granted via another reward's `fallback`. */
     @SerialName("fallback-only")
     val fallbackOnly: Boolean = false,
-    /** Item shown in preview menus and animations (and optionally given via `give-item`). */
+    /** Item shown in preview menus and animations (and optionally given via `give-item`). Name and lore support `{chance}`, `{base_chance}`, `{weight}`, `{rarity}`, `{wins}`, `{max_wins}`, `{remaining_wins}`, `{global_wins}`, `{global_max_wins}`, `{obtainable}`, `{player_...}`, and PlaceholderAPI. */
     @SerialName("display-item")
     val displayItem: CrateItem = CrateItem(material = "diamond", name = "&bReward"),
     /** Whether and how to give `display-item` to the player. */

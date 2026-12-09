@@ -1,6 +1,7 @@
 package mc.xalitoria.crates.paper.service
 
 import com.destroystokyo.paper.profile.ProfileProperty
+import com.xalitoria.util.message.Placeholderable
 import com.xalitoria.util.message.toComponent
 import io.papermc.paper.datacomponent.DataComponentTypes
 import io.papermc.paper.datacomponent.item.CustomModelData
@@ -11,6 +12,7 @@ import mc.xalitoria.crates.paper.data.model.BannerPatternSpec
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FireworkConfig
 import mc.xalitoria.crates.paper.data.model.PotionEffectSpec
+import mc.xalitoria.crates.paper.external.CratesExpansion
 import mc.xalitoria.crates.paper.external.CustomItemHook
 import mc.xalitoria.crates.paper.gui.GuiGuard
 import net.kyori.adventure.text.format.TextDecoration
@@ -96,10 +98,22 @@ class ItemFactory(private val plugin: XaliCrates) {
         spec: CrateItem,
         amountOverride: Int? = null,
         placeholders: Map<String, String> = emptyMap(),
+        placeholderable: Placeholderable? = null,
         keepName: Boolean = true,
         keepLore: Boolean = true,
         player: Player? = null,
+        expandPapi: Boolean = false,
     ): ItemStack {
+        val papi = if (expandPapi && player != null && plugin.hasPlaceholders) CratesExpansion::parse else null
+        fun expandText(raw: String, isName: Boolean): String {
+            val withPlaceholders = when (placeholderable) {
+                is RewardPlaceholderValues -> placeholderable.setPlaceholders(raw, includeDisplayName = !isName)
+                null -> raw
+                else -> placeholderable.setPlaceholders(raw)
+            }
+            val withVars = applyVars(withPlaceholders, placeholders)
+            return if (papi != null) PlayerPlaceholders.applyWithPapi(player, withVars, papi) else PlayerPlaceholders.apply(player, withVars)
+        }
         val decoded = spec.data?.let(::decodeItem)
         val stack = if (decoded != null) {
             decoded.editMeta { meta ->
@@ -118,7 +132,7 @@ class ItemFactory(private val plugin: XaliCrates) {
 
         stack.editMeta { meta ->
             if (keepName && spec.name != null) {
-                val renderedName = PlayerPlaceholders.apply(player, applyVars(spec.name, placeholders))
+                val renderedName = expandText(spec.name, isName = true)
                 meta.customName(renderedName.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
             } else if (!keepName) {
                 meta.customName(null)
@@ -126,7 +140,7 @@ class ItemFactory(private val plugin: XaliCrates) {
             if (keepLore && spec.lore.isNotEmpty()) {
                 meta.lore(
                     spec.lore.map {
-                        val renderedLine = PlayerPlaceholders.apply(player, applyVars(it, placeholders))
+                        val renderedLine = expandText(it, isName = false)
                         renderedLine.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)
                     },
                 )
@@ -261,7 +275,12 @@ class ItemFactory(private val plugin: XaliCrates) {
         val currentCrates = plugin.crates
         val crate = currentCrates[id] ?: return null
         val reward = crate.rewards[rewardId] ?: return null
-        val dynamic = player != null && PlayerPlaceholders.hasDynamicPlaceholders(reward.displayItem)
+        val rollCtx = if (player != null) plugin.openService.rollContextFor(player, id) else RollContext.DEFAULT
+        val dynamic = player != null && (
+            PlayerPlaceholders.hasDynamicPlaceholders(reward.displayItem) ||
+                RewardPlaceholders.hasPerPlayerTokens(reward.displayItem, plugin.hasPlaceholders) ||
+                (rollCtx !== RollContext.DEFAULT && RewardPlaceholders.hasChanceTokens(reward.displayItem))
+            )
         val cache = if (dynamic) {
             null
         } else {
@@ -270,15 +289,20 @@ class ItemFactory(private val plugin: XaliCrates) {
         }
         val cacheKey = "$id/$rewardId"
         cache?.items?.get(cacheKey)?.let { return it.clone() }
-        val pct = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
-        val vars = mapOf(
-            "%rewardname%" to rewardId,
-            "%displayname%" to (reward.displayItem.name ?: rewardId),
-            "%chance%" to pct,
-            "%writtenchance%" to reward.weight.toString(),
-            "%rarity%" to (crate.tiers[reward.rarity]?.displayName ?: reward.rarity),
+        val values = RewardPlaceholders.compute(
+            crateId = id,
+            crate = crate,
+            crateDisplayName = plugin.displayNameOf(id, crate),
+            rewardId = rewardId,
+            reward = reward,
+            rollCtx = if (dynamic) rollCtx else RollContext.DEFAULT,
         )
-        val stack = build(reward.displayItem, placeholders = vars, player = if (dynamic) player else null)
+        val stack = build(
+            spec = reward.displayItem,
+            placeholderable = values,
+            player = if (dynamic) player else null,
+            expandPapi = dynamic && plugin.hasPlaceholders,
+        )
         stack.editMeta { it.persistentDataContainer.set(rewardTagKey, PersistentDataType.STRING, rewardId) }
         if (cache != null) {
             cache.items[cacheKey] = stack
@@ -291,11 +315,17 @@ class ItemFactory(private val plugin: XaliCrates) {
         val id = crateId.lowercase()
         val crate = plugin.crates[id] ?: return null
         val reward = crate.rewards[rewardId] ?: return null
+        val rollCtx = if (player != null) plugin.openService.rollContextFor(player, id) else RollContext.DEFAULT
+        val crateDisplay = plugin.displayNameOf(id, crate)
+        val values = RewardPlaceholders.compute(id, crate, crateDisplay, rewardId, reward, rollCtx)
+        val expandPapi = player != null && plugin.hasPlaceholders
         val stack = build(
-            reward.displayItem,
+            spec = reward.displayItem,
+            placeholderable = values,
             keepName = reward.giveItem.keepName,
             keepLore = reward.giveItem.keepLore,
             player = player,
+            expandPapi = expandPapi,
         )
         if (reward.shulkerContents.isNotEmpty() && stack.itemMeta is BlockStateMeta) {
             val meta = stack.itemMeta as BlockStateMeta
@@ -303,12 +333,15 @@ class ItemFactory(private val plugin: XaliCrates) {
             if (state is ShulkerBox) {
                 for (childId in reward.shulkerContents) {
                     val child = crate.rewards[childId] ?: continue
+                    val childValues = RewardPlaceholders.compute(id, crate, crateDisplay, childId, child, rollCtx)
                     state.inventory.addItem(
                         build(
-                            child.displayItem,
+                            spec = child.displayItem,
+                            placeholderable = childValues,
                             keepName = child.giveItem.keepName,
                             keepLore = child.giveItem.keepLore,
                             player = player,
+                            expandPapi = expandPapi,
                         ),
                     )
                 }

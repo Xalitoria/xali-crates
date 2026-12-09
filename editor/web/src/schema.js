@@ -155,7 +155,7 @@ export function starterCrate() {
         'bonus-eligible': true,
         'max-wins': 0,
         'global-max-wins': 0,
-        'display-item': { material: 'diamond', amount: 4, name: '&b4x Diamonds', lore: ['&7Chance: &f%chance%%'] },
+        'display-item': { material: 'diamond', amount: 4, name: '&b4x Diamonds', lore: ['&7Chance: &f{chance}%'] },
         'give-item': { enabled: true, 'keep-name': false, 'keep-lore': false },
         items: [],
         commands: [],

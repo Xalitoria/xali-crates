@@ -164,24 +164,47 @@ class EffectPlayer(private val plugin: XaliCrates) {
     }
 
     fun fillPlaceholders(player: Player, crateId: String, crate: CrateConfig, won: List<NamedReward>, text: String): String {
-        val rewardNames = won.joinToString(", ") { it.config.displayItem.name ?: it.id }
-        val rarityKey = won.firstOrNull()?.config?.rarity ?: "default"
-        val rarityDisplay = crate.tiers[rarityKey]?.displayName ?: rarityKey
+        val crateDisplay = plugin.displayNameOf(crateId, crate)
+        val rollCtx = plugin.openService.rollContextFor(player, crateId)
+        val wonValues = won.map { RewardPlaceholders.compute(crateId, crate, crateDisplay, it.id, it.config, rollCtx) }
+        val primary = wonValues.firstOrNull()
+        val rewardNames = wonValues.joinToString(", ") { it.displayName }
+        val rewardIds = wonValues.joinToString(", ") { it.rewardId }
+        val chances = wonValues.joinToString(", ") { it.chance }
+        val baseChances = wonValues.joinToString(", ") { it.baseChance }
+        val rarityKey = primary?.rarityId ?: "default"
+        val rarityDisplay = primary?.rarityDisplay ?: (crate.tiers[rarityKey]?.displayName ?: rarityKey)
         val keyName = crate.key.item.name ?: crate.key.item.material
-        val result = text
+        var result = text
             .replace("%player%", player.name)
             .replace("%name%", player.name)
             .replace("{player}", player.name)
             .replace("{name}", player.name)
             .replace("%displayname%", player.name)
             .replace("%crate%", crateId)
-            .replace("%cratename%", plugin.displayNameOf(crateId, crate))
+            .replace("{crate}", crateId)
+            .replace("%cratename%", crateDisplay)
+            .replace("{cratename}", crateDisplay)
             .replace("%key%", keyName)
             .replace("%keyname%", keyName)
+            .replace("{key}", keyName)
             .replace("%reward%", rewardNames)
             .replace("%rewards%", rewardNames)
+            .replace("{reward}", rewardNames)
+            .replace("{rewards}", rewardNames)
+            .replace("{reward_id}", rewardIds)
             .replace("%rarity%", rarityDisplay)
             .replace("%tier%", rarityDisplay)
+            .replace("{rarity}", rarityDisplay)
+            .replace("{rarity_id}", rarityKey)
+            .replace("%chance%", chances)
+            .replace("{chance}", chances)
+            .replace("%base_chance%", baseChances)
+            .replace("{base_chance}", baseChances)
+        if (primary != null) {
+            result = primary.setPlaceholders(result)
+            result = primary.setPlaceholders(result, "reward_")
+        }
         return PlayerPlaceholders.applyWithPapi(player, result, if (plugin.hasPlaceholders) CratesExpansion::parse else null)
     }
 
