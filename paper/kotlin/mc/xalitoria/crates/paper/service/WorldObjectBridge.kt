@@ -55,9 +55,12 @@ interface WorldObjectBridge {
 
     /**
      * Places the custom furniture or custom block identified by [materialSpec] (such as `nexo:lucky_crate` or
-     * `itemsadder:my_ns:lucky_crate`) at [location]. Returns `true` when [materialSpec] matched a known custom object.
+     * `itemsadder:my_ns:lucky_crate`) at [location]. When [allowFurniture] is `false` (such as during
+     * `keep-block-consistent` restart/chunk-load reconciliation), entity-backed custom furniture is never respawned so
+     * persisted world furniture is neither duplicated nor stripped of its rotation; only idempotent custom blocks may be
+     * restored. Returns `true` when [materialSpec] matched a known custom object.
      */
-    fun placeForMaterial(materialSpec: String, location: Location): Boolean
+    fun placeForMaterial(materialSpec: String, location: Location, allowFurniture: Boolean = true): Boolean
 
     /**
      * Removes any custom furniture or custom block occupying [location] without dropping loot. Returns `true` if removed.
@@ -116,8 +119,8 @@ class CompositeWorldObjectBridge(private val bridges: List<WorldObjectBridge>) :
 
     override fun isCustomObjectAt(location: Location): Boolean = bridges.any { it.isCustomObjectAt(location) }
 
-    override fun placeForMaterial(materialSpec: String, location: Location): Boolean =
-        bridges.any { it.placeForMaterial(materialSpec, location) }
+    override fun placeForMaterial(materialSpec: String, location: Location, allowFurniture: Boolean): Boolean =
+        bridges.any { it.placeForMaterial(materialSpec, location, allowFurniture) }
 
     override fun removeAt(location: Location): Boolean = bridges.any { it.removeAt(location) }
 }
@@ -192,6 +195,31 @@ object PlacedLookup {
         val lower = trimmed.lowercase()
         if (!lower.startsWith("itemsadder:") && !lower.startsWith("ia:")) return null
         return trimmed.substringAfter(':').trim().takeIf { it.isNotEmpty() }
+    }
+
+    /** Whether [spec] refers to a custom-plugin object (`nexo:`, `itemsadder:`, `ia:`). */
+    fun isCustomObjectSpec(spec: String): Boolean = nexoItemId(spec) != null || itemsAdderItemId(spec) != null
+
+    /** Outcome of reconciling a `BLOCK`-display crate at its world location. */
+    enum class BlockDisplayAction { KEEP, PLACE_CUSTOM, PLACE_VANILLA }
+
+    /**
+     * Pure decision rule for `PlacedCrateService.applyWorldDisplay` (`CrateDisplayKind.BLOCK`):
+     * - Keeps any custom object already present (including vanilla-material crates anchored to custom furniture).
+     * - Routes `nexo:` / `itemsadder:` / `ia:` specs to the custom bridge when available and never falls back to a
+     *   vanilla `CHEST` if the custom object plugin is unavailable or declines furniture respawning.
+     * - Keeps existing player heads for head specs (`hdb:`, `head:`, `texture:`).
+     */
+    fun decideBlockDisplay(
+        materialSpec: String,
+        hasCustomObject: Boolean,
+        hasBridge: Boolean,
+        isExistingHead: Boolean,
+    ): BlockDisplayAction = when {
+        hasCustomObject -> BlockDisplayAction.KEEP
+        isCustomObjectSpec(materialSpec) -> if (hasBridge) BlockDisplayAction.PLACE_CUSTOM else BlockDisplayAction.KEEP
+        isHeadSpec(materialSpec) && isExistingHead -> BlockDisplayAction.KEEP
+        else -> BlockDisplayAction.PLACE_VANILLA
     }
 
     /** Whether [spec] refers to a custom player head (`hdb:`, `headdatabase:`, `head:`, `texture:`). */

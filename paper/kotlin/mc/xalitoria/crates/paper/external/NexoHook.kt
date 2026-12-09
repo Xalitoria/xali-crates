@@ -123,25 +123,19 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
     override fun isCustomObjectAt(location: Location): Boolean {
         val world = location.world ?: return false
         return runCatching {
-            if (NexoFurniture.baseEntity(location)?.isDead == false) return@runCatching true
+            if (findBaseEntity(location, world) != null) return@runCatching true
             if (NexoFurniture.isFurniture(location)) return@runCatching true
-            val center = location.toBlockLocation().add(0.5, 0.5, 0.5)
-            if (world.getNearbyEntitiesByType(ItemDisplay::class.java, center, 0.5)
-                    .any { !it.isDead && NexoFurniture.isFurniture(it) }
-            ) {
-                return@runCatching true
-            }
             NexoBlocks.isCustomBlock(location.block)
         }.getOrDefault(false)
     }
 
-    override fun placeForMaterial(materialSpec: String, location: Location): Boolean {
+    override fun placeForMaterial(materialSpec: String, location: Location, allowFurniture: Boolean): Boolean {
         val nexoId = PlacedLookup.nexoItemId(materialSpec) ?: return false
         return runCatching {
             when {
                 NexoFurniture.isFurniture(nexoId) -> {
-                    NexoFurniture.place(nexoId, location, 0f, BlockFace.UP)
-                    true
+                    if (!allowFurniture) return@runCatching false
+                    NexoFurniture.place(nexoId, location, 0f, BlockFace.UP) != null
                 }
                 NexoBlocks.isCustomBlock(nexoId) -> {
                     NexoBlocks.place(nexoId, location)
@@ -358,9 +352,28 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
     }
 
     private fun findBaseEntity(location: Location, world: org.bukkit.World): ItemDisplay? {
-        NexoFurniture.baseEntity(location)?.let { if (!it.isDead) return it }
-        val center = location.toBlockLocation().add(0.5, 0.5, 0.5)
-        return world.getNearbyEntitiesByType(ItemDisplay::class.java, center, 0.5)
-            .firstOrNull { !it.isDead && NexoFurniture.isFurniture(it) }
+        runCatching { NexoFurniture.baseEntity(location) }.getOrNull()?.let { if (!it.isDead) return it }
+        val bx = location.blockX
+        val by = location.blockY
+        val bz = location.blockZ
+        val center = Location(world, bx + 0.5, by + 0.5, bz + 0.5)
+        // Use a 0.55 radius so floor-placed ItemDisplays at (bx + 0.5, by + 0.0, bz + 0.5) are strictly inside
+        // Minecraft's AABB intersection check (which uses strict inequality and misses exact 0.5 boundary entities).
+        return world.getNearbyEntitiesByType(ItemDisplay::class.java, center, 0.55)
+            .firstOrNull { candidate ->
+                !candidate.isDead &&
+                    candidate.location.let { it.blockX == bx && it.blockY == by && it.blockZ == bz } &&
+                    isNexoFurnitureEntity(candidate)
+            }
+    }
+
+    private fun isNexoFurnitureEntity(entity: ItemDisplay): Boolean {
+        if (runCatching { NexoFurniture.isFurniture(entity) }.getOrDefault(false)) return true
+        // Fallback before NexoItemsLoadedEvent finishes registering mechanics: persisted Nexo furniture entities
+        // always carry Nexo's furniture PDC key on the ItemDisplay itself.
+        val pdc = entity.persistentDataContainer
+        return runCatching {
+            pdc.has(FurnitureMechanic.FURNITURE_KEY) || pdc.has(FurnitureMechanic.INVALID_FURNITURE_KEY)
+        }.getOrDefault(false)
     }
 }

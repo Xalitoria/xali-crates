@@ -136,12 +136,13 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
         }.getOrDefault(false)
     }
 
-    override fun placeForMaterial(materialSpec: String, location: Location): Boolean {
+    override fun placeForMaterial(materialSpec: String, location: Location, allowFurniture: Boolean): Boolean {
         val iaId = PlacedLookup.itemsAdderItemId(materialSpec) ?: return false
         return runCatching {
             if (CustomBlock.isInRegistry(iaId)) {
                 CustomBlock.place(iaId, location) != null
             } else {
+                if (!allowFurniture) return@runCatching false
                 val stack = CustomStack.getInstance(iaId) ?: return@runCatching false
                 if (!isFurnitureStack(stack)) return@runCatching false
                 CustomFurniture.spawn(iaId, location.block) != null

@@ -152,6 +152,12 @@ class CustomFurnitureTest {
         assertNull(PlacedLookup.itemsAdderItemId("nexo:lucky_crate"))
         assertNull(PlacedLookup.itemsAdderItemId("chest"))
 
+        assertTrue(PlacedLookup.isCustomObjectSpec("nexo:lucky_crate"))
+        assertTrue(PlacedLookup.isCustomObjectSpec("itemsadder:my_ns:lucky_crate"))
+        assertTrue(PlacedLookup.isCustomObjectSpec("ia:my_ns:lucky_crate"))
+        assertFalse(PlacedLookup.isCustomObjectSpec("chest"))
+        assertFalse(PlacedLookup.isCustomObjectSpec("hdb:12345"))
+
         assertTrue(PlacedLookup.isHeadSpec("hdb:12345"))
         assertTrue(PlacedLookup.isHeadSpec("headdatabase:12345"))
         assertTrue(PlacedLookup.isHeadSpec("head:Notch"))
@@ -162,33 +168,74 @@ class CustomFurnitureTest {
     }
 
     @Test
+    fun blockDisplayReconciliationNeverOverwritesCustomObjectsOrFallsBackToChest() {
+        // Existing custom object (furniture or custom block) is always kept, even on vanilla-material crates.
+        assertEquals(
+            PlacedLookup.BlockDisplayAction.KEEP,
+            PlacedLookup.decideBlockDisplay("chest", hasCustomObject = true, hasBridge = true, isExistingHead = false),
+        )
+        assertEquals(
+            PlacedLookup.BlockDisplayAction.KEEP,
+            PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = true, hasBridge = true, isExistingHead = false),
+        )
+
+        // Custom material spec goes through the bridge when present, and never falls back to vanilla CHEST when absent.
+        assertEquals(
+            PlacedLookup.BlockDisplayAction.PLACE_CUSTOM,
+            PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = false, hasBridge = true, isExistingHead = false),
+        )
+        assertEquals(
+            PlacedLookup.BlockDisplayAction.PLACE_CUSTOM,
+            PlacedLookup.decideBlockDisplay("itemsadder:ns:crate", hasCustomObject = false, hasBridge = true, isExistingHead = false),
+        )
+        assertEquals(
+            PlacedLookup.BlockDisplayAction.KEEP,
+            PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = false, hasBridge = false, isExistingHead = false),
+        )
+
+        // Head specs keep existing player heads; plain materials restore vanilla blocks.
+        assertEquals(
+            PlacedLookup.BlockDisplayAction.KEEP,
+            PlacedLookup.decideBlockDisplay("hdb:12345", hasCustomObject = false, hasBridge = true, isExistingHead = true),
+        )
+        assertEquals(
+            PlacedLookup.BlockDisplayAction.PLACE_VANILLA,
+            PlacedLookup.decideBlockDisplay("chest", hasCustomObject = false, hasBridge = true, isExistingHead = false),
+        )
+    }
+
+    @Test
     fun compositeBridgeDelegatesAndShortCircuitsAcrossPackManagers() {
         val calls = mutableListOf<String>()
         val nexoStub = stubBridge(
             name = "nexo",
             calls = calls,
-            places = { spec -> PlacedLookup.nexoItemId(spec) != null },
+            places = { spec, allowFurniture -> allowFurniture && PlacedLookup.nexoItemId(spec) != null },
             removes = { false },
         )
         val iaStub = stubBridge(
             name = "ia",
             calls = calls,
-            places = { spec -> PlacedLookup.itemsAdderItemId(spec) != null },
+            places = { spec, allowFurniture -> allowFurniture && PlacedLookup.itemsAdderItemId(spec) != null },
             removes = { true },
         )
         val composite = CompositeWorldObjectBridge([nexoStub, iaStub])
         val loc = Location(null, 10.0, 64.0, 20.0)
 
         assertTrue(composite.placeForMaterial("nexo:lucky_crate", loc))
-        assertEquals(["nexo:place"], calls)
+        assertEquals(["nexo:place(furniture=true)"], calls)
+
+        calls.clear()
+        assertFalse(composite.placeForMaterial("nexo:lucky_crate", loc, allowFurniture = false))
+        assertEquals(["nexo:place(furniture=false)", "ia:place(furniture=false)"], calls)
 
         calls.clear()
         assertTrue(composite.placeForMaterial("itemsadder:my_ns:lucky_crate", loc))
-        assertEquals(["nexo:place", "ia:place"], calls)
+        assertEquals(["nexo:place(furniture=true)", "ia:place(furniture=true)"], calls)
 
         calls.clear()
         assertFalse(composite.placeForMaterial("chest", loc))
-        assertEquals(["nexo:place", "ia:place"], calls)
+        assertEquals(["nexo:place(furniture=true)", "ia:place(furniture=true)"], calls)
 
         calls.clear()
         assertTrue(composite.removeAt(loc))
@@ -198,7 +245,7 @@ class CustomFurnitureTest {
     private fun stubBridge(
         name: String,
         calls: MutableList<String>,
-        places: (String) -> Boolean,
+        places: (String, Boolean) -> Boolean,
         removes: () -> Boolean,
     ): WorldObjectBridge = object : WorldObjectBridge {
         override fun <T> findLinked(location: Location, lookup: (BlockPos) -> T?): T? = null
@@ -206,9 +253,9 @@ class CustomFurnitureTest {
         override fun targetFurnitureLocation(player: Player, maxDistance: Double): Location? = null
         override fun isPlaceableItem(item: ItemStack): Boolean = false
         override fun isCustomObjectAt(location: Location): Boolean = false
-        override fun placeForMaterial(materialSpec: String, location: Location): Boolean {
-            calls.add("$name:place")
-            return places(materialSpec)
+        override fun placeForMaterial(materialSpec: String, location: Location, allowFurniture: Boolean): Boolean {
+            calls.add("$name:place(furniture=$allowFurniture)")
+            return places(materialSpec, allowFurniture)
         }
 
         override fun removeAt(location: Location): Boolean {

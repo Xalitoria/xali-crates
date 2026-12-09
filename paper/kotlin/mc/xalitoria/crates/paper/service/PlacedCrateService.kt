@@ -205,7 +205,7 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         claimedSingleUse.remove(pos)
         indexRecord(provisional)
         if (setBlock || crate.display.kind == CrateDisplayKind.ENTITY) {
-            applyWorldDisplay(canonicalLoc, crate, pos)
+            applyWorldDisplay(canonicalLoc, crate, pos, allowCustomFurniturePlace = setBlock)
         } else {
             spawnHologram(canonicalLoc, crate, pos)
         }
@@ -459,14 +459,15 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         val crate = plugin.crates[rec.crateId] ?: return
         val loc = Location(world, rec.x.toDouble(), rec.y.toDouble(), rec.z.toDouble())
         loc.runTask(plugin) {
-            if (loc.isChunkLoaded) {
+            if (loc.isChunkLoaded && loc.chunk.isEntitiesLoaded) {
                 if (plugin.config.data.crates.keepBlockConsistent) {
-                    applyWorldDisplay(loc, crate, rec.blockKey)
+                    applyWorldDisplay(loc, crate, rec.blockKey, allowCustomFurniturePlace = false)
                 } else {
                     spawnHologram(loc, crate, rec.blockKey)
                 }
             } else if (!plugin.holograms.needsLoadedChunk) {
-                // A hologram that is no entity does not wait for its chunk; the block and entity display do, see onChunkLoad.
+                // A hologram that is no entity does not wait for its chunk/entities; block and entity displays do,
+                // see onChunkLoad and onEntitiesLoad.
                 spawnHologram(loc, crate, rec.blockKey)
             }
         }
@@ -480,24 +481,34 @@ class PlacedCrateService(private val plugin: XaliCrates) {
         }
     }
 
-    private fun applyWorldDisplay(loc: Location, crate: CrateConfig, pos: BlockPos) {
+    private fun applyWorldDisplay(
+        loc: Location,
+        crate: CrateConfig,
+        pos: BlockPos,
+        allowCustomFurniturePlace: Boolean = false,
+    ) {
         loc.runTask(plugin) {
             when (crate.display.kind) {
                 CrateDisplayKind.BLOCK -> {
                     val bridge = plugin.worldBridge
-                    if (bridge != null && (bridge.isCustomObjectAt(loc) || bridge.placeForMaterial(crate.crateItem.material, loc))) {
-                        spawnHologram(loc, crate, pos)
-                        return@runTask
+                    val hasCustom = bridge?.isCustomObjectAt(loc) == true
+                    val isExistingHead = loc.block.type == Material.PLAYER_HEAD || loc.block.type == Material.PLAYER_WALL_HEAD
+                    when (PlacedLookup.decideBlockDisplay(crate.crateItem.material, hasCustom, bridge != null, isExistingHead)) {
+                        PlacedLookup.BlockDisplayAction.KEEP -> {
+                            spawnHologram(loc, crate, pos)
+                            return@runTask
+                        }
+                        PlacedLookup.BlockDisplayAction.PLACE_CUSTOM -> {
+                            bridge?.placeForMaterial(crate.crateItem.material, loc, allowFurniture = allowCustomFurniturePlace)
+                            spawnHologram(loc, crate, pos)
+                            return@runTask
+                        }
+                        PlacedLookup.BlockDisplayAction.PLACE_VANILLA -> {
+                            val mat = Material.matchMaterial(crate.crateItem.material.substringBefore(';'))
+                                ?.takeIf { it.isBlock } ?: Material.CHEST
+                            if (loc.block.type != mat) loc.block.type = mat
+                        }
                     }
-                    if (PlacedLookup.isHeadSpec(crate.crateItem.material) &&
-                        (loc.block.type == Material.PLAYER_HEAD || loc.block.type == Material.PLAYER_WALL_HEAD)
-                    ) {
-                        spawnHologram(loc, crate, pos)
-                        return@runTask
-                    }
-                    val mat = Material.matchMaterial(crate.crateItem.material.substringBefore(';'))
-                        ?.takeIf { it.isBlock } ?: Material.CHEST
-                    if (loc.block.type != mat) loc.block.type = mat
                 }
                 CrateDisplayKind.ENTITY -> {
                     val existing = displayEntities[pos]?.let { Bukkit.getEntity(it) }

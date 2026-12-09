@@ -451,7 +451,15 @@ class CrateListeners(private val plugin: XaliCrates) : Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     fun onEntitiesLoad(event: EntitiesLoadEvent) {
-        plugin.itemProtection.onEntitiesLoaded(event.entities)
+        val entities = event.entities
+        plugin.itemProtection.onEntitiesLoaded(entities)
+        if (entities.isNotEmpty()) {
+            val array = entities.toTypedArray()
+            plugin.animations.sweepOrphanedRollItems(array)
+            plugin.placed.sweepOrphanedDisplayEntities(array)
+        }
+        val chunk = event.chunk
+        plugin.placed.onChunkLoad(chunk.world.name, chunk.x, chunk.z)
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
