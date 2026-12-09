@@ -3,6 +3,7 @@
 
 import { defaultForType, defaultObject, typeDef } from './schema.js'
 import { renderEnv } from './renderer.js'
+import { doc } from './shared/dom.js'
 import { renderMcTextCanvas } from './shared/textpreview.js'
 
 const MC_TEXT_KEYS = new Set(['name', 'display-name', 'inventory-title', 'entity-name', 'reward-line', 'value', 'lore', 'lines', 'prefixes'])
@@ -102,7 +103,7 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
       const summary = el('summary', {}, field.key, isNullable && !isPresent ? el('span', { class: 'muted' }, ' (not set)') : '')
       details.append(summary)
       const body = el('div', { class: 'nested-body' })
-      if (field.doc) body.append(el('div', { class: 'muted', style: 'font-size:12px' }, field.doc))
+      if (field.doc) body.append(el('div', { class: 'hint' }, doc(field.doc)))
       if (isNullable && !isPresent) {
         if (!readOnly) {
           body.append(el('button', {
@@ -131,31 +132,40 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
       continue
     }
 
+    const setField = (next) => onChange({ ...obj, [field.key]: next })
+
+    if (field.type.kind === 'boolean' && !field.nullable) {
+      const row = el('div', { class: 'field field-check' })
+      row.append(
+        el('label', { class: 'check-label' },
+          el('input', {
+            type: 'checkbox',
+            checked: Boolean(fieldVal ?? field.default ?? false),
+            disabled: readOnly,
+            onChange: (e) => setField(e.target.checked),
+          }),
+          el('span', {}, field.key),
+        ),
+      )
+      if (field.doc) row.append(el('div', { class: 'hint' }, doc(field.doc)))
+      container.append(row)
+      continue
+    }
+
     const row = el('div', { class: 'field' })
     row.append(el('label', {}, field.key))
     const ctrl = el('div', { class: 'control' })
 
-    const setField = (next) => onChange({ ...obj, [field.key]: next })
-
     if (field.type.kind === 'boolean') {
-      if (field.nullable) {
-        const sel = el('select', {
-          disabled: readOnly,
-          onChange: (e) => setField(e.target.value === '' ? null : e.target.value === 'true'),
-        },
-          el('option', { value: '', selected: fieldVal === null || fieldVal === undefined }, '(inherit / default)'),
-          el('option', { value: 'true', selected: fieldVal === true }, 'true'),
-          el('option', { value: 'false', selected: fieldVal === false }, 'false'),
-        )
-        ctrl.append(sel)
-      } else {
-        ctrl.append(el('input', {
-          type: 'checkbox',
-          checked: Boolean(fieldVal ?? field.default ?? false),
-          disabled: readOnly,
-          onChange: (e) => setField(e.target.checked),
-        }))
-      }
+      const sel = el('select', {
+        disabled: readOnly,
+        onChange: (e) => setField(e.target.value === '' ? null : e.target.value === 'true'),
+      },
+        el('option', { value: '', selected: fieldVal === null || fieldVal === undefined }, '(inherit / default)'),
+        el('option', { value: 'true', selected: fieldVal === true }, 'true'),
+        el('option', { value: 'false', selected: fieldVal === false }, 'false'),
+      )
+      ctrl.append(sel)
     } else if (field.type.kind === 'enum') {
       const sel = el('select', {
         disabled: readOnly,
@@ -243,7 +253,7 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
     }
 
     row.append(ctrl)
-    if (field.doc) row.append(el('div', { class: 'hint' }, field.doc))
+    if (field.doc) row.append(el('div', { class: 'hint' }, doc(field.doc)))
     container.append(row)
   }
 
