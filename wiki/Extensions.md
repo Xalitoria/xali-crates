@@ -1,15 +1,17 @@
 # Extensions
 
-XaliCrates loads standalone, hot-reloadable extension jars from `plugins/XaliCrates/extensions/*.jar`. Extensions require no `plugin.yml` or `paper-plugin.yml` and can register custom animations, opening/pre-open effects, ambient world effects, crate behaviors, and Bukkit listeners.
+XaliCrates can load standalone, hot-reloadable extension jars from `plugins/XaliCrates/extensions/*.jar`. Extensions do not need a `plugin.yml` or `paper-plugin.yml` and can register custom animations, opening effects, ambient world effects, crate behaviors, and Bukkit listeners.
 
 ## Project Setup
 
-Declare `net.xalitoria.crates:api:0.10.1` and Paper/Folia as `compileOnly`. Never shade `xali-crates-api`, Paper/Folia, or the Kotlin standard library.
+Depend on `net.xalitoria.crates:api:0.10.2` and Paper or Folia as `compileOnly` / `provided`. Never shade `xali-crates-api`, Paper/Folia, or the Kotlin standard library into your extension jar.
+
+### Gradle (Kotlin DSL)
 
 **File:** `build.gradle.kts`
 ```kotlin
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
 }
 
 repositories {
@@ -19,16 +21,47 @@ repositories {
 }
 
 dependencies {
-    compileOnly("net.xalitoria.crates:api:0.10.1")
-    compileOnly("dev.folia:folia-api:26.3.build.6-alpha") // or io.papermc.paper:paper-api
+    compileOnly("net.xalitoria.crates:api:0.10.2")
+    compileOnly("dev.folia:folia-api:26.3.build.31-stable") // or io.papermc.paper:paper-api
 }
 ```
 
----
+### Maven
+
+**File:** `pom.xml`
+```xml
+<repositories>
+    <repository>
+        <id>papermc</id>
+        <url>https://repo.papermc.io/repository/maven-public/</url>
+    </repository>
+    <repository>
+        <id>xalitoria</id>
+        <url>https://maven.xali.host/releases</url>
+    </repository>
+</repositories>
+
+<dependencies>
+    <dependency>
+        <groupId>net.xalitoria.crates</groupId>
+        <artifactId>api</artifactId>
+        <version>0.10.2</version>
+        <scope>provided</scope>
+    </dependency>
+    <dependency>
+        <groupId>dev.folia</groupId>
+        <artifactId>folia-api</artifactId>
+        <version>26.3.build.31-stable</version>
+        <scope>provided</scope>
+    </dependency>
+</dependencies>
+```
 
 ## Subclassing `CrateExtension`
 
-Extend `net.xalitoria.crates.CrateExtension` with a public no-arg constructor (or a Kotlin `object` exposing public static `INSTANCE`):
+Extend `net.xalitoria.crates.CrateExtension` with a public no-arg constructor (or a Kotlin `object`).
+
+### Kotlin
 
 ```kotlin
 package com.example.cinematic
@@ -57,73 +90,237 @@ class CinematicExtension : CrateExtension() {
     }
 
     override fun unregister() {
-        // Clean up tasks, caches, or temporary state
+        // Clean up tasks, caches, or spawned entities
     }
 }
 ```
 
-### Discovery and Lifecycle Rules
+### Java
 
-- **Discovery**: List the fully qualified class name(s) in `META-INF/services/net.xalitoria.crates.CrateExtension`, or omit the file to let XaliCrates scan top-level `.class` entries for concrete `CrateExtension` subclasses.
-- **Identifier regex**: Must match `[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*`. Duplicate identifiers across jars are rejected.
-- **Namespacing**: Hooks registered via `CrateExtensionContext` become `<identifier>:<name>` (`<name>` allows lowercase letters, digits, `_`, `-`, `.`, `/`).
+```java
+package com.example.cinematic;
+
+import net.xalitoria.crates.CrateExtension;
+import net.xalitoria.crates.CrateExtensionContext;
+
+import java.util.List;
+
+public final class CinematicExtension extends CrateExtension {
+    @Override
+    public String getIdentifier() {
+        return "cinematic";
+    }
+
+    @Override
+    public String getAuthor() {
+        return "YourName";
+    }
+
+    @Override
+    public String getVersion() {
+        return "1.0.0";
+    }
+
+    @Override
+    public List<String> getRequiredPlugins() {
+        return List.of("PlaceholderAPI");
+    }
+
+    @Override
+    public boolean canRegister() {
+        return true;
+    }
+
+    @Override
+    public void register(CrateExtensionContext context) {
+        context.registerAnimation("meteor", MeteorAnimation::new);
+        context.registerEffect("beam", this::playBeam);
+        context.registerAmbientEffect("halo", this::tickHalo);
+        context.registerBehavior("pity", new PityBehavior());
+        context.registerListener(new CinematicListener());
+    }
+
+    @Override
+    public void onReload() {
+        // Called during /xalicrates reload
+    }
+
+    @Override
+    public void unregister() {
+        // Clean up tasks, caches, or spawned entities
+    }
+}
+```
+
+### Service File and Discovery Rules
+
+You can list your extension class directly in a service file so XaliCrates finds it right away, or leave the file out to let XaliCrates scan your jar automatically:
+
+**File:** `src/main/resources/META-INF/services/net.xalitoria.crates.CrateExtension`
+```text
+com.example.cinematic.CinematicExtension
+```
+
+Key lifecycle rules:
+
+- **Identifier format**: Must match `[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*`. Duplicate identifiers across jars are rejected.
+- **Namespacing**: Hooks registered through `CrateExtensionContext` become `<identifier>:<name>` (`<name>` allows lowercase letters, digits, `_`, `-`, `.`, and `/`).
+- **Logger**: `context.logger` is named after your extension's identifier and forwards log records to XaliCrates' logger.
 - **Data directory**: `context.dataFolder` points to `plugins/XaliCrates/extensions/<identifier>/`.
-- **Plugin dependencies**: If a plugin in `requiredPlugins` is not enabled yet, the extension stays `Waiting` and registers automatically when that plugin enables. If the plugin later disables, the extension unregisters and returns to `Waiting`.
-- **Class isolation**: Keep third-party plugin types out of the `CrateExtension` subclass's own fields and method signatures (place them in helper classes created inside `register()`) to prevent `NoClassDefFoundError` during `requiredPlugins` checks.
-
----
+- **Plugin dependencies**: If a plugin listed in `requiredPlugins` is not enabled yet, the extension stays `waiting for <plugins>` and registers automatically once that plugin turns on. If the plugin later disables, the extension unregisters cleanly.
+- **Class isolation**: Keep third-party plugin types out of your `CrateExtension` subclass's fields and method signatures (put them in helper classes created inside `register()`) so missing optional plugins never cause `NoClassDefFoundError`.
 
 ## Hook Implementations
 
-### 1. Custom Animations (`CrateAnimationFactory` & `CrateAnimationSession`)
+### 1. Custom Animations (`CrateAnimationFactory` and `CrateAnimationSession`)
+
+**Kotlin:**
 
 ```kotlin
 import net.xalitoria.crates.AnimationContext
 import net.xalitoria.crates.CrateAnimationSession
+import org.bukkit.Bukkit
 import org.bukkit.Particle
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
+import java.util.concurrent.atomic.AtomicReference
 
 class MeteorAnimation(private val ctx: AnimationContext) : CrateAnimationSession() {
-    private var display: ItemDisplay? = null
+    private val display = AtomicReference<ItemDisplay?>(null)
 
     override fun start() {
         val rewards = ctx.rollOpening()
-        val primary = rewards.firstOrNull()
+        val rewardIds = rewards.map { it.id }
+        val primaryItem = rewards.firstOrNull()?.let { ctx.getRewardItem(it.id) }
         val loc = ctx.getLocation().add(0.5, 2.0, 0.5)
+        val world = loc.world ?: return ctx.complete(rewardIds)
 
-        display = loc.world?.spawn(loc, ItemDisplay::class.java) { d ->
-            d.setItemStack(primary?.let { ctx.getRewardItem(it.id) })
-            d.billboard = Display.Billboard.CENTER
-            ctx.tagTemporaryEntity(d)
+        val regions = Bukkit.getRegionScheduler()
+        // Spawn and animate on the crate location's owning Folia region thread
+        regions.run(ctx.plugin, loc) { _ ->
+            if (ctx.isFinished()) return@run
+            val spawned = world.spawn(loc, ItemDisplay::class.java) { d ->
+                primaryItem?.let { d.setItemStack(it) }
+                d.billboard = Display.Billboard.CENTER
+                ctx.tagTemporaryEntity(d)
+            }
+            display.set(spawned)
+            if (ctx.isFinished() && display.compareAndSet(spawned, null) && spawned.isValid) {
+                spawned.remove()
+            }
         }
 
-        ctx.player.scheduler.runDelayed(ctx.plugin, { _ ->
+        regions.runDelayed(ctx.plugin, loc, { _ ->
             if (!ctx.isFinished()) {
-                loc.world?.spawnParticle(Particle.EXPLOSION, loc, 1)
-                ctx.complete(rewards.map { it.id })
+                world.spawnParticle(Particle.EXPLOSION, loc, 1)
+                // Safe to call from any Folia region thread; delivery runs on the player's thread
+                ctx.complete(rewardIds)
             }
-        }, null, 40L)
+        }, 40L)
     }
 
     override fun keepsPlacedBlockUntilComplete(): Boolean = true
 
     override fun onFinish(immediate: Boolean, deferred: Boolean) {
-        display?.takeIf { it.isValid }?.remove()
-        display = null
+        val entity = display.getAndSet(null) ?: return
+        entity.scheduler.run(ctx.plugin, { _ ->
+            if (entity.isValid) entity.remove()
+        }, null)
     }
 }
 ```
 
-Key `AnimationContext` methods:
+**Java:**
+
+```java
+import net.xalitoria.crates.AnimationContext;
+import net.xalitoria.crates.CrateAnimationSession;
+import net.xalitoria.crates.RewardInfo;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Particle;
+import org.bukkit.World;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.ItemDisplay;
+import org.bukkit.inventory.ItemStack;
+
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+public final class MeteorAnimation extends CrateAnimationSession {
+    private final AnimationContext ctx;
+    private final AtomicReference<ItemDisplay> display = new AtomicReference<>();
+
+    public MeteorAnimation(AnimationContext ctx) {
+        this.ctx = ctx;
+    }
+
+    @Override
+    public void start() {
+        List<RewardInfo> rewards = ctx.rollOpening();
+        List<String> rewardIds = rewards.stream().map(RewardInfo::getId).toList();
+        ItemStack primaryItem = rewards.isEmpty() ? null : ctx.getRewardItem(rewards.getFirst().getId());
+        Location loc = ctx.getLocation().add(0.5, 2.0, 0.5);
+        World world = loc.getWorld();
+        if (world == null) {
+            ctx.complete(rewardIds);
+            return;
+        }
+
+        // Spawn and animate on the crate location's owning Folia region thread
+        Bukkit.getRegionScheduler().run(ctx.getPlugin(), loc, task -> {
+            if (ctx.isFinished()) return;
+            ItemDisplay spawned = world.spawn(loc, ItemDisplay.class, d -> {
+                if (primaryItem != null) d.setItemStack(primaryItem);
+                d.setBillboard(Display.Billboard.CENTER);
+                ctx.tagTemporaryEntity(d);
+            });
+            display.set(spawned);
+            if (ctx.isFinished() && display.compareAndSet(spawned, null) && spawned.isValid()) {
+                spawned.remove();
+            }
+        });
+
+        Bukkit.getRegionScheduler().runDelayed(ctx.getPlugin(), loc, task -> {
+            if (!ctx.isFinished()) {
+                world.spawnParticle(Particle.EXPLOSION, loc, 1);
+                // Safe to call from any Folia region thread; delivery runs on the player's thread
+                ctx.complete(rewardIds);
+            }
+        }, 40L);
+    }
+
+    @Override
+    public boolean keepsPlacedBlockUntilComplete() {
+        return true;
+    }
+
+    @Override
+    public void onFinish(boolean immediate, boolean deferred) {
+        ItemDisplay entity = display.getAndSet(null);
+        if (entity == null) return;
+        entity.getScheduler().run(ctx.getPlugin(), task -> {
+            if (entity.isValid()) entity.remove();
+        }, null);
+    }
+}
+```
+
+> [!NOTE]
+> `start()` runs on the player's region thread, which may differ from the placed crate's region on Folia (or the player may walk away or teleport during the animation). Always build player-specific display items (`getRewardItem`) on the player's thread, spawn or edit world blocks/particles through `Bukkit.getRegionScheduler()`, and remove spawned entities on their own `entity.getScheduler()`.
+
+Useful `AnimationContext` methods:
+
 - **Rolling**: `rollReward()`, `rollReward(excludeIds)`, `rollOpening()`, `getEligibleRewards()`, `getRewardItem(rewardId)`.
-- **Guarded GUIs**: `createGuardedInventory(size, title)`, `markGuiItem(item)`, `updateInventoryTitle(title)` (in-place update), plus session callbacks `onInventoryClick(slot)` and `onInventoryClose(player)` (return `true` to allow closing/skipping).
-- **Completion**: Call `complete(rewardIds)` or `completeWithRolled()` once done; guard delayed tasks with `isFinished()`; clean up entities and tasks in `onFinish(immediate, deferred)`.
-- **Crash cleanup**: Call `tagTemporaryEntity(entity)` on every temporary entity so orphans are removed after a crash or restart.
+- **Guarded GUIs**: `createGuardedInventory(size, title)`, `markGuiItem(item)`, `updateInventoryTitle(title)` (in-place update), plus session callbacks `onInventoryClick(slot)` and `onInventoryClose(player)` (return `true` to allow closing or skipping).
+- **Completion**: Call `complete(rewardIds)` or `completeWithRolled()` once done; guard delayed tasks with `isFinished()`; clean up entities and tasks in `onFinish(immediate, deferred)`. When you call `ctx.rollOpening()` and pass non-empty reward IDs to `ctx.complete(...)`, XaliCrates does **not** re-roll base/bonus chances or append guaranteed rewards a second time (avoiding double-granting). If you call `ctx.rollReward()` instead, complete with an empty list, or the animation is interrupted early, XaliCrates still tops up base, bonus, and guaranteed rewards.
+- **Crash cleanup**: Call `tagTemporaryEntity(entity)` on every temporary entity so leftover entities are swept automatically after a crash or restart.
 
 ### 2. Custom Effects (`CrateEffect`)
 
 Triggered from `effects.custom` or `tiers.<rarity>.custom` (`PRE_OPEN` or `OPEN`):
+
+**Kotlin:**
 
 ```kotlin
 context.registerEffect("beam") { ctx ->
@@ -134,9 +331,24 @@ context.registerEffect("beam") { ctx ->
 }
 ```
 
+**Java:**
+
+```java
+context.registerEffect("beam", ctx -> {
+    if (ctx.isSilent()) return;
+    org.bukkit.Location loc = ctx.getLocation().add(0.5, 1.0, 0.5);
+    int count = Integer.parseInt(ctx.getSettings().getOrDefault("count", "30"));
+    if (loc.getWorld() != null) {
+        loc.getWorld().spawnParticle(org.bukkit.Particle.FIREWORK, loc, count, 0.3, 1.0, 0.3, 0.08);
+    }
+});
+```
+
 ### 3. Ambient World Effects (`AmbientCrateEffect`)
 
-Ticked on the placed crate's owning region thread every `particles.tick-interval` ticks:
+Runs on the placed crate's owning region thread every `particles.tick-interval` ticks while players are nearby:
+
+**Kotlin:**
 
 ```kotlin
 context.registerAmbientEffect("halo") { ctx ->
@@ -147,7 +359,24 @@ context.registerAmbientEffect("halo") { ctx ->
 }
 ```
 
+**Java:**
+
+```java
+context.registerAmbientEffect("halo", ctx -> {
+    double radius = Double.parseDouble(ctx.getSettings().getOrDefault("radius", "1.1"));
+    double angle = (ctx.getStep() % 36) * (Math.PI / 18.0);
+    org.bukkit.Location loc = ctx.getLocation().add(
+        0.5 + Math.cos(angle) * radius, 1.3, 0.5 + Math.sin(angle) * radius
+    );
+    if (loc.getWorld() != null) {
+        loc.getWorld().spawnParticle(org.bukkit.Particle.END_ROD, loc, 1, 0.0, 0.0, 0.0, 0.0);
+    }
+});
+```
+
 ### 4. Custom Crate Behaviors (`CrateBehavior`)
+
+**Kotlin:**
 
 ```kotlin
 import net.xalitoria.crates.BehaviorCompleteContext
@@ -187,16 +416,68 @@ class PityBehavior : CrateBehavior() {
 }
 ```
 
-All `CrateBehavior` methods: `checkOpen`, `onInteract` (return `true` to consume click), `modifyWeight`, `onPreOpen`, `onRewardDeliver` (return `true` to replace default delivery), `onOpenComplete`, `onPlace`, `onRemove`.
+**Java:**
 
----
+```java
+import net.xalitoria.crates.BehaviorCompleteContext;
+import net.xalitoria.crates.BehaviorOpenContext;
+import net.xalitoria.crates.BehaviorResult;
+import net.xalitoria.crates.BehaviorRollContext;
+import net.xalitoria.crates.CrateBehavior;
+
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+public final class PityBehavior extends CrateBehavior {
+    private final ConcurrentHashMap<UUID, Integer> misses = new ConcurrentHashMap<>();
+
+    @Override
+    public BehaviorResult checkOpen(BehaviorOpenContext context) {
+        int minLevel = Integer.parseInt(context.getSettings().getOrDefault("min-level", "0"));
+        if (context.getPlayer().getLevel() < minLevel && !context.isForce()) {
+            return BehaviorResult.deny("&cLevel " + minLevel + " is required to open this crate.");
+        }
+        return BehaviorResult.allow();
+    }
+
+    @Override
+    public double modifyWeight(BehaviorRollContext context) {
+        String targetRarity = context.getSettings().get("target-rarity");
+        if (targetRarity == null || !context.getRarity().equalsIgnoreCase(targetRarity)) {
+            return context.getCurrentWeight();
+        }
+        UUID playerId = context.getPlayerId();
+        if (playerId == null) return context.getCurrentWeight();
+        int threshold = Integer.parseInt(context.getSettings().getOrDefault("threshold", "25"));
+        int count = misses.getOrDefault(playerId, 0);
+        return count >= threshold ? context.getCurrentWeight() * 5.0 : context.getCurrentWeight();
+    }
+
+    @Override
+    public void onOpenComplete(BehaviorCompleteContext context) {
+        String targetRarity = context.getSettings().get("target-rarity");
+        if (targetRarity == null) return;
+        boolean wonTarget = context.getRewards().stream()
+            .anyMatch(r -> r.getRarity().equalsIgnoreCase(targetRarity));
+        UUID id = context.getPlayer().getUniqueId();
+        if (wonTarget) {
+            misses.remove(id);
+        } else {
+            misses.merge(id, context.getOpenedCount(), Integer::sum);
+        }
+    }
+}
+```
+
+All `CrateBehavior` callbacks: `checkOpen`, `onInteract` (return `true` to handle the click yourself), `modifyWeight`, `onPreOpen`, `onRewardDeliver` (return `true` to replace default delivery), `onOpenComplete`, `onPlace`, and `onRemove`.
 
 ## Wiring Extensions in YAML
 
 **File:** `plugins/XaliCrates/crates/mythic.yml`
 ```yaml
 opening:
-  animation: "cinematic:meteor" # Or reference an animations/<preset>.yml (type: EXTENSION)
+  # Use directly or point to an animations/<preset>.yml (type: EXTENSION)
+  animation: "cinematic:meteor"
   animation-settings:
     height: "14"
 
@@ -221,16 +502,14 @@ behaviors:
       threshold: "25"
 ```
 
-See [Extension Animation Presets](Animations-and-Effects#extension-animation-presets) for reusable animation presets and [Public API](Public-API) for registering hooks from a standard Bukkit plugin.
-
----
+See [Extension Animation Presets](Animations-and-Effects#extension-animation-presets) for reusable presets, or [Public API](Public-API) to register hooks from a normal Bukkit plugin.
 
 ## Managing Extensions In-Game
 
 Requires `xalicrates.admin`:
 
-| Command | Action |
+| Command | What It Does |
 |---|---|
-| `/xalicrates extensions` or `/xalicrates extensions list` | Lists extension jars with state (`Registered`, `Waiting`, `Skipped`, `Failed`) and load errors. |
-| `/xalicrates extensions info <id>` | Displays version, author, state, and registered animations, effects, ambient effects, and behaviors. |
-| `/xalicrates extensions reload` | Unregisters all extensions, closes old classloaders, rescans `plugins/XaliCrates/extensions/*.jar`, and registers fresh without restarting. |
+| `/xalicrates extensions` or `/xalicrates extensions list` | Lists every extension jar with its state (`registered`, `waiting for ...`, `skipped`, `failed: ...`) and any load error. |
+| `/xalicrates extensions info <id>` | Shows version, author, state, and all animations, effects, ambient effects, and behaviors registered by that extension. |
+| `/xalicrates extensions reload` | Unloads all extensions, rescans `plugins/XaliCrates/extensions/*.jar`, and reloads them without restarting the server. |

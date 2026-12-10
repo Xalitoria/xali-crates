@@ -1,39 +1,37 @@
 # Animations and Effects
 
-Opening animations are configured in `plugins/XaliCrates/animations/<id>.yml`. Sounds, actions, particles, fireworks, and rarity tiers are configured under `effects`, `tiers`, and `ambient` in `plugins/XaliCrates/crates/<id>.yml`.
+Opening animations live in `plugins/XaliCrates/animations/<id>.yml`. Sounds, chat messages, particles, fireworks, and rarity tiers are configured under `effects`, `tiers`, and `ambient` in `plugins/XaliCrates/crates/<id>.yml`.
 
 ## Built-In Animations
 
 Set `opening.animation` in a crate file to any built-in ID, animation file ID, or extension animation ID (`namespace:name`):
 
-| Animation ID | Type | Behavior |
+| Animation ID | Type | How It Plays |
 |---|---|---|
-| `instant` | *(built-in, no file)* | Skips animation and immediately rolls and delivers (`reward-count` + `guaranteed` + `bonus-chances`). |
-| `open-chest` | `OPEN_CHEST` | Opens a `Lidded` chest/barrel (reference-counted), floats a non-pickupable reward item upward, optionally displays an early reward hologram, and awards after `open-duration-ticks`. Keeps dynamic/lucky blocks intact until complete. |
-| `roulette` | `ROULETTE` | 27-slot GUI cycling rewards in center slot 13 with random border panes, slowing every `steps-per-speed` steps until `final-tick-length`. |
-| `csgo` | `CSGO` | 27-slot GUI scrolling a 9-item reel across row 2 (slots 9–17) between indicators (slots 4 and 22), stopping on center slot 13. |
-| `slot-machine` | `SLOT_MACHINE` | 27-slot GUI with 3 vertical reels (columns 2, 4, 6) locking sequentially (`reel-steps + idx * reel-stagger`). Awards 3 rewards when `opening.reward-count >= 3`, or aligns 1 winner across all 3 reels. |
-| `match` | `MATCH` | Scratch-card grid filled with `match-count` winner copies and `match-count - 1` decoy copies; player reveals tiles until matching the winner `match-count` times. |
-| `choose` | `CHOOSE` | Pick-your-own GUI displaying all currently obtainable rollable rewards (auto-paginated at 45 per page when >54 rewards) for `opening.reward-count` picks. |
-| `menu` | `MENU` | Instant reveal chest (`rows * 9`) placing `min-rewards..max-rewards` rolled rewards in random slots, auto-closing after 60 ticks. |
-| `enclose` | `ENCLOSE` | Fills `rows * 9` slots with rolled rewards and replaces random slots with `fill-material` every `update-ticks` until `reward-amount` slots remain. |
-| `discover` | `DISCOVER` | Mystery-chest grid where the player picks `min-rewards..max-rewards` chests, then clicks each chosen chest to reveal and claim (unpicked covers stay visible). |
-| `discover-eula` | `DISCOVER_EULA` | Same flow as `discover`, except unpicked chests clear to air once selection completes. |
-| `starburst` | `STAGES` | Shipped 3-stage custom grid starter (27 slots, magenta/gray panes, repeats stage 1 twelve times, awards `R1` at slot `2,5`). |
+| `instant` | *(built-in, no file)* | Skips the animation and grants rewards right away. |
+| `open-chest` | `OPEN_CHEST` | Opens the crate lid (on chests, ender chests, barrels, and shulkers), floats the winning item upward, shows an optional reward hologram, and awards the prize after `open-duration-ticks`. |
+| `roulette` | `ROULETTE` | A 27-slot menu cycling rewards in the center slot with colorful glass borders, slowing down until the winner lands. |
+| `csgo` | `CSGO` | A 27-slot menu scrolling a 9-item reel across the middle row between two pointer markers, stopping on the center slot. |
+| `slot-machine` | `SLOT_MACHINE` | A 27-slot menu with 3 vertical spinning reels that lock in one by one. Grants 3 rewards when `opening.reward-count >= 3`, or aligns 1 winning reward across all 3 reels. |
+| `match` | `MATCH` | Scratch-card grid where players click tiles until they uncover `match-count` matching copies of the winning reward. |
+| `choose` | `CHOOSE` | Pick-your-own reward menu showing all obtainable rewards (automatically paged when there are more than 54) for `opening.reward-count` picks. |
+| `menu` | `MENU` | Instant reveal chest placing `min-rewards..max-rewards` rolled rewards in random slots, then closing automatically after 3 seconds. |
+| `enclose` | `ENCLOSE` | Fills the chest with rolled rewards and covers random slots until only `reward-amount` winning slots remain. |
+| `discover` | `DISCOVER` | Mystery-chest grid where the player picks `min-rewards..max-rewards` chests, then clicks each chosen chest to reveal and claim the prize. |
+| `discover-eula` | `DISCOVER_EULA` | Same flow as `discover`, except unpicked chests vanish once the player finishes choosing. |
+| `starburst` | `STAGES` | Default 3-stage custom grid starter (27 slots, magenta and gray glass panes, loops stage 1 twelve times, awards `R1` at row 2 column 5). |
 
 > [!TIP]
-> When `animations.write-defaults: true`, XaliCrates seeds missing shipped animation files into `plugins/XaliCrates/animations/` on startup without overwriting edits. Restore defaults with `/xalicrates animations reset [animation]` (previous files are saved as `<id>.yml.bak`).
+> When `animations.write-defaults: true`, XaliCrates creates missing default animation files in `plugins/XaliCrates/animations/` on startup without touching your edits. Restore defaults with `/xalicrates animations reset [animation]` — your old copy is kept as `<id>.yml.bak`.
 
----
+## Custom Animation Presets (`animations/<id>.yml`)
 
-## Procedural Presets (`animations/<id>.yml`)
-
-Create a custom variant (for example `vip-csgo.yml`) by specifying `type` and its matching config block. Omitted keys inherit defaults from `animations.*` in `config.yml`.
+Create custom variants (such as `vip-csgo.yml`) by setting `type` and its matching config block. If you leave out the **entire** engine block (for example, `csgo:`), XaliCrates uses `animations.<engine>` from `config.yml`. Once you include the engine block, any sub-key you leave out uses the plugin's built-in default instead of your `config.yml` value.
 
 **File:** `plugins/XaliCrates/animations/vip-csgo.yml`
 ```yaml
 type: CSGO
-inventory-title: "&8&l> &d%crate% &7(Spinning...)"
+inventory-title: "&8&l> &d%cratename% &7(Spinning...)"
 csgo:
   tick-sound:
     sound: block.chest.locked
@@ -50,34 +48,57 @@ csgo:
     - black_stained_glass_pane
 ```
 
-Reference it in a crate with `opening.animation: vip-csgo`.
+Use it in any crate by setting `opening.animation: vip-csgo`.
 
-### Procedural Engine Defaults
+### World and Reel Engine Defaults
 
-| Section | Exact Keys and Defaults |
-|---|---|
-| `open-chest` | `open-duration-ticks: 60`, `early-reward-hologram: true`, `reward-hologram-delay-ticks: 0`, `early-open-effects: false` |
-| `roulette` | `tick-sound: (block.iron_door.close, 0.5, 1.5)`, `tile-update-ticks: 2`, `steps-per-speed: 3`, `final-tick-length: 11`, `filler-blocks: [black_stained_glass_pane, white_stained_glass_pane, gray_stained_glass_pane]` |
-| `csgo` | `tick-sound: (block.chest.locked, 0.5, 1.5)`, `indicator-material: redstone_torch`, `tile-update-ticks: 2`, `steps-per-speed: 3`, `final-tick-length: 11`, `close-delay-ticks: 40`, `filler-blocks: [black_stained_glass_pane, white_stained_glass_pane, gray_stained_glass_pane]` |
-| `slot-machine` | `tick-sound: (block.note_block.hat, 0.5, 1.5)`, `stop-sound: (entity.experience_orb.pickup, 0.8, 1.2)`, `indicator-material: gold_nugget`, `spin-ticks: 2`, `reel-steps: 12`, `reel-stagger: 6`, `close-delay-ticks: 40`, `filler-blocks: [black_stained_glass_pane, gray_stained_glass_pane]` |
-| `match` | `rows: 3` (`1..6`, clamped `2..6`), `match-count: 3` (`2..9`, clamped `2..5`), `cover-material: ender_chest`, `cover-name: "&dMystery Tile #%number%"`, `cover-lore: "&7Click to reveal — match &f%needed% &7to win!"`, `click-sound: (block.tripwire.click_on, 0.6, 1.3)`, `win-sound: (entity.player.levelup, 1.0, 1.2)`, `close-delay-ticks: 40`, `filler-blocks: [black_stained_glass_pane, gray_stained_glass_pane]` |
-| `choose` | `pick-sound: (entity.player.levelup, 0.8, 1.3)`, `hint-lore: "&aClick to choose this reward!"`, `filler-material: gray_stained_glass_pane` |
-| `menu` | `rows: 3`, `min-rewards: 1`, `max-rewards: 5` |
-| `enclose` | `tick-sound: (entity.player.levelup, 0.5, 1.5)`, `fill-material: magenta_stained_glass_pane`, `reward-amount: 1`, `update-ticks: 2`, `rows: 3` |
-| `discover` | *(used for `DISCOVER` and `DISCOVER_EULA`)* `tick-sound: (entity.item.pickup, 0.5, 1.5)`, `click-sound: (block.tripwire.click_on, 0.5, 1.2)`, `uncover-sound: (entity.player.levelup, 0.5, 1.2)`, `rows: 3`, `min-rewards: 1`, `max-rewards: 4`, `show-slot-count: true`, `cover-material: chest`, `cover-name: "&aReward #%number%"`, `cover-lore: "&7You have &f%remaining% &7picks left."`, `picked-material: lime_stained_glass`, `picked-name: "&aPicked! Uncover all to unlock"`, `unlock-name: "&aClick to reveal your reward!"` |
+| Engine | Key | Default |
+|---|---|---|
+| `open-chest` | `open-duration-ticks` | `60` *(min `10`)* |
+| `open-chest` | `early-reward-hologram` | `true` |
+| `open-chest` | `reward-hologram-delay-ticks` | `0` *(currently unused)* |
+| `open-chest` | `early-open-effects` | `false` *(currently unused)* |
+| `roulette` | `tick-sound` | `block.iron_door.close` (`volume: 0.5`, `pitch: 1.5`) |
+| `roulette` | `tile-update-ticks` / `steps-per-speed` / `final-tick-length` | `2` / `3` / `11` |
+| `roulette` | `filler-blocks` | `[black_stained_glass_pane, white_stained_glass_pane, gray_stained_glass_pane]` |
+| `csgo` | `tick-sound` | `block.chest.locked` (`volume: 0.5`, `pitch: 1.5`) |
+| `csgo` | `indicator-material` | `redstone_torch` |
+| `csgo` | `tile-update-ticks` / `steps-per-speed` / `final-tick-length` / `close-delay-ticks` | `2` / `3` / `11` / `40` *(close delay min `20`)* |
+| `csgo` | `filler-blocks` | `[black_stained_glass_pane, white_stained_glass_pane, gray_stained_glass_pane]` |
+| `slot-machine` | `tick-sound` / `stop-sound` | `block.note_block.hat` (`0.5`, `1.5`) / `entity.experience_orb.pickup` (`0.8`, `1.2`) |
+| `slot-machine` | `indicator-material` | `gold_nugget` |
+| `slot-machine` | `spin-ticks` / `reel-steps` / `reel-stagger` / `close-delay-ticks` | `2` / `12` *(min `3`)* / `6` / `40` *(min `20`)* |
+| `slot-machine` | `filler-blocks` | `[black_stained_glass_pane, gray_stained_glass_pane]` |
 
----
+### Interactive and Grid Engine Defaults
+
+| Engine | Key | Default |
+|---|---|---|
+| `match` | `rows` / `match-count` | `3` (clamped `2..6`) / `3` (clamped `2..5`) |
+| `match` | `cover-material` | `ender_chest` |
+| `match` | `cover-name` / `cover-lore` | `"&dMystery Tile #%number%"` / `"&7Click to reveal — match &f%needed% &7to win!"` |
+| `match` | `click-sound` / `win-sound` | `block.tripwire.click_on` (`0.6`, `1.3`) / `entity.player.levelup` (`1.0`, `1.2`) |
+| `match` | `close-delay-ticks` / `filler-blocks` | `40` *(min `20`)* / `[black_stained_glass_pane, gray_stained_glass_pane]` |
+| `choose` | `pick-sound` | `entity.player.levelup` (`volume: 0.8`, `pitch: 1.3`) |
+| `choose` | `hint-lore` / `filler-material` | `"&aClick to choose this reward!"` / `gray_stained_glass_pane` |
+| `menu` | `rows` / `min-rewards` / `max-rewards` | `3` / `1` / `5` |
+| `enclose` | `tick-sound` | `entity.player.levelup` (`volume: 0.5`, `pitch: 1.5`) |
+| `enclose` | `fill-material` / `reward-amount` / `update-ticks` / `rows` | `magenta_stained_glass_pane` / `1` / `2` / `3` |
+| `discover` *(and `discover-eula`)* | `tick-sound` / `click-sound` / `uncover-sound` | `entity.item.pickup` (`0.5`, `1.5`) / `block.tripwire.click_on` (`0.5`, `1.2`) / `entity.player.levelup` (`0.5`, `1.2`) |
+| `discover` *(and `discover-eula`)* | `rows` / `min-rewards` / `max-rewards` / `show-slot-count` | `3` / `1` / `4` / `true` |
+| `discover` *(and `discover-eula`)* | `cover-material` / `cover-name` / `cover-lore` | `chest` / `"&aReward #%number%"` / `"&7You have &f%remaining% &7picks left."` |
+| `discover` *(and `discover-eula`)* | `picked-material` / `picked-name` / `unlock-name` | `lime_stained_glass` / `"&aPicked! Uncover all to unlock"` / `"&aClick to reveal your reward!"` |
 
 ## Stage-Based Grid Animations (`type: STAGES`)
 
-`STAGES` animations define frame-by-frame 9-column inventory grids with loops, interactive pick/reveal steps, per-stage titles, sounds, potion effects, and totem popups. They can be edited in YAML or visually in the [web editor](Web-Editor-and-Migration#live-web-editor).
+`STAGES` animations let you design custom 9-column inventory animations frame by frame, complete with loops, interactive pick-and-reveal screens, custom sounds, potion effects, and totem popups. You can write them in YAML or paint them visually in the [web editor](Web-Editor-and-Migration#live-web-editor).
 
-### `STAGES` Example
+### Looping `STAGES` Example
 
 **File:** `plugins/XaliCrates/animations/pulse.yml`
 ```yaml
 type: STAGES
-inventory-title: "&8&l> &d%crate% &7(%stage%/%stages%)"
+inventory-title: "&8&l> &d%cratename% &7(%stage%/%stages%)"
 inventory-size: 27
 default-frame-ticks: 4
 auto-close-ticks: 40
@@ -103,9 +124,11 @@ stages:
       - "M,M,M,M,M,M,M,M,M"
       - "M,F,F,F,R1,F,F,F,M"
       - "M,M,M,M,M,M,M,M,M"
+  # Loop stage 1 ten times to build suspense
   - repeat-stage: 1
     repeat-times: 10
-  - inventory-title: "&a&lWinner"
+  # Final reveal frame
+  - inventory-title: "&a&lWinner!"
     stay-ticks: 30
     reward-slots: ["2,5"]
     grid:
@@ -114,20 +137,55 @@ stages:
       - "F,F,F,M,M,M,F,F,F"
 ```
 
+### Interactive Pick-and-Reveal `STAGES` Example (`RS` / `OS`)
+
+Use `stay-ticks: -1` with `RS` (pickable mystery slots) and `OS` (revealable chosen slots) to build interactive pick-a-chest animations:
+
+**File:** `plugins/XaliCrates/animations/pick-three.yml`
+```yaml
+type: STAGES
+inventory-title: "&8&l> &d%cratename%"
+inventory-size: 27
+# Player must pick 3 mystery slots before moving to stage 2
+min-select: 3
+auto-close-ticks: 40
+
+fillers:
+  F:
+    material: black_stained_glass_pane
+    name: " "
+
+stages:
+  # Stage 1: wait for the player to click 3 RS slots
+  - inventory-title: "&ePick 3 Mystery Chests!"
+    stay-ticks: -1
+    grid:
+      - "F,F,F,F,F,F,F,F,F"
+      - "F,RS,F,RS,RS,RS,F,RS,F"
+      - "F,F,F,F,F,F,F,F,F"
+  # Stage 2: click each selected slot (OS) to reveal and claim
+  - inventory-title: "&aClick Your Picks to Open!"
+    stay-ticks: -1
+    grid:
+      - "F,F,F,F,F,F,F,F,F"
+      - "F,OS,F,OS,OS,OS,F,OS,F"
+      - "F,F,F,F,F,F,F,F,F"
+```
+
 ### Root `STAGES` Fields
 
 | Key | Default | Description |
 |---|---|---|
 | `type` | `STAGES` | Must be `STAGES`. |
-| `inventory-title` | `null` | Animation-wide title overriding `crate.opening.inventory-title`. |
-| `inventory-size` | `27` | Inventory size (`9..54`, multiple of 9). |
-| `default-frame-ticks` | `4` (`1..1200`) | Default stage duration when `stay-ticks: 0`. |
-| `auto-close-ticks` | `60` (`0..1200`) | Ticks before closing after the final stage. |
-| `min-select` | `4` (`1..54`) | Number of `RS` slots the player must select. |
-| `symbols` | *(see below)* | Symbol tokens used inside `grid` rows. |
-| `fillers` | `{"F": gray_stained_glass_pane}` | Custom symbol map to `AnimationItem` (`material`, `name`, `lore`, `glow`, `amount-from-slot`, `custom-model-data`, `item-model`). |
-| `closed-select-item` / `selected-item` / `opened-selected-item` / `unselected-item` / `reveal-item` / `next-stage-item` | *(built-in defaults)* | Items for interactive selection/reveal stages. `opened-selected-item` supports `reveal-instantly` and `by-rarity` overrides. |
-| `stages` | `[]` | Ordered list of `AnimationStage` frames. |
+| `inventory-title` | `null` | Animation title overriding `crate.opening.inventory-title`. |
+| `inventory-size` | `27` | Menu size (`9..54`, multiple of 9). |
+| `default-frame-ticks` | `4` (`1..1200`) | Default frame duration when `stay-ticks: 0`. |
+| `auto-close-ticks` | `60` (`0..1200`) | Ticks before the menu closes after the last stage. |
+| `min-select` | `4` (`1..54`) | How many `RS` slots the player must select. |
+| `symbols` | *(see below)* | Symbol letters used inside `grid` rows. |
+| `fillers` | `{"F": gray_stained_glass_pane}` | Custom symbols mapped to items (`material`, `name`, `lore`, `glow`, `amount-from-slot`, `custom-model-data`, `item-model`). |
+| `closed-select-item` / `selected-item` / `opened-selected-item` / `unselected-item` / `reveal-item` / `next-stage-item` | *(built-in defaults)* | Custom items for interactive selection and reveal stages. `opened-selected-item` supports `reveal-instantly` and `by-rarity` overrides. |
+| `stages` | `[]` | Ordered list of animation frames. |
 | `sounds` | `stage: ui.button.click`, `click: entity.bat.takeoff`, `end: null` | Default stage, click, and end sounds. |
 | `end-effects` | `particles: []` | Particles played when the animation ends. |
 
@@ -137,10 +195,10 @@ stages:
 |---|---|---|
 | `air` | `A` | Empty slot. |
 | `random-reward` | `R` | Random display reward item (re-rolled each frame). |
-| `reward-symbols` | `["R1"]` | Persistent rolled reward slots (`R1`, `R2`, ...) kept until cleared by `reset-rewards`. |
+| `reward-symbols` | `["R1"]` | Locked rolled reward slots (`R1`, `R2`, ...) kept until cleared by `reset-rewards`. |
 | `random-filler` | `RF` | Random filler from `fillers`. |
-| `select-reward` | `RS` | Mystery slot clicked by the player (`min-select`). |
-| `open-selected-reward` | `OS` | Selected slot ready to open. |
+| `select-reward` | `RS` | Mystery slot clicked by the player (up to `min-select`). |
+| `open-selected-reward` | `OS` | Previously selected slot ready to click and open. |
 | `reveal-reward` | `RR` | Click-to-reveal reward slot. |
 | `selected-reveal-reward` | `SR` | Reveals rewards inside previously selected slots. |
 | `next-stage` | `NS` | Clickable button advancing to the next stage. |
@@ -149,42 +207,36 @@ stages:
 
 | Key | Default | Description |
 |---|---|---|
-| `inventory-title` | `null` | Per-stage title updated **in place** without resetting the cursor. |
-| `grid` | `[]` | List of comma-separated rows with 9 symbols each (e.g., `"F,F,F,F,R1,F,F,F,F"`). |
-| `repeat-stage` | `0` | 1-based stage index to repeat instead of providing a new grid. |
-| `repeat-times` | `0` | Repetition count for `repeat-stage`. |
-| `stay-ticks` | `0` | Ticks to hold this stage (`0` uses `default-frame-ticks`; `-1` waits for player input). |
-| `reset-rewards` | `[]` | Reward symbols (e.g., `["R1"]`) to re-roll at stage start. |
-| `reward-slots` | `[]` | Winning slots in `"row,col"` 1-based format (e.g., `["2,5"]`). |
-| `sound` | `null` | Optional `SoundConfig` overriding `sounds.stage`. |
+| `inventory-title` | `null` | Per-stage title that updates smoothly without resetting the player's cursor. |
+| `grid` | `[]` | List of comma-separated rows with 9 symbols each (for example, `"F,F,F,F,R1,F,F,F,F"`). |
+| `repeat-stage` | `0` | 1-based stage number to repeat instead of writing a new grid. |
+| `repeat-times` | `0` | How many times to repeat `repeat-stage`. |
+| `stay-ticks` | `0` | Ticks to hold this frame (`0` uses `default-frame-ticks`; `-1` waits for player input). |
+| `reset-rewards` | `[]` | Reward symbols (for example, `["R1"]`) to re-roll when the stage starts. |
+| `reward-slots` | `[]` | Winning slots in `"row,col"` 1-based format (for example, `["2,5"]`). |
+| `sound` | `null` | Optional sound overriding `sounds.stage`. |
 | `potion-effects` | `[]` | Temporary potion effects applied during this stage. |
 | `inventory-change` | `NONE` | `NONE`, `CLOSE`, or `OPEN`. |
-| `totem-effect` | `false` | Plays a Totem of Undying visual effect. |
+| `totem-effect` | `false` | Plays a Totem of Undying animation on the player's screen. |
 
-### Dynamic In-Place Inventory Titles
+### Dynamic Inventory Titles
 
-Title precedence:
+Inventory titles pick the most specific value set: a repeated stage's title override takes priority over a stage's `inventory-title`, which overrides the animation's `inventory-title`, which overrides the crate's `opening.inventory-title`.
 
-```text
-repeatTitleOverride -> stage.inventory-title -> animation.inventory-title -> crate.opening.inventory-title
-```
-
-Updates occur in place (`ClientboundOpenScreenPacket` + `sendAllDataToRemote()`), keeping the cursor position intact. Titles support `&` / `&#rrggbb` / MiniMessage colors, Nexo and ItemsAdder glyphs (`<shift:N>`, font images), PlaceholderAPI, `{player_...}`, and `%crate%`, `%cratename%`, `%crate_id%`, `%player%`, `%name%`, `%stage%`, and `%stages%`.
-
----
+Title changes happen smoothly in place without resetting the player's mouse cursor. Titles support `&` / `&#rrggbb` / MiniMessage colors, Nexo and ItemsAdder glyphs (`<shift:N>`, font images), PlaceholderAPI, `{player_...}`, and `%crate%`, `%cratename%`, `%crate_id%`, `%player%`, `%name%`, `%stage%`, and `%stages%`.
 
 ## Opening Effects, Rarity Tiers, and Ambient Effects
 
-### `effects` and `tiers`
+### Crate `effects` and Rarity `tiers`
 
-Crates define default `effects:` plus optional rarity overrides under `tiers.<rarity>:` matched to each winning reward's `rarity:` field.
+Set default win effects under `effects:`, then add custom celebrations for rarer prizes under `tiers.<rarity>:` matching each reward's `rarity:` field.
 
 **File:** `plugins/XaliCrates/crates/mythic.yml`
 ```yaml
 effects:
   actions:
     - type: PRE_BROADCAST
-      value: "&d%player% &7is opening a &f%crate%&7..."
+      value: "&d%player% &7is opening a &f%cratename%&7..."
     - type: MESSAGE
       value: "&aYou won &f{reward} &7({rarity}&7, {chance}% chance)."
     - type: ACTIONBAR
@@ -213,17 +265,19 @@ effects:
       power: 1
   custom:
     - type: "cinematic:beam"
-      phase: PRE_OPEN # OPEN (default) or PRE_OPEN
+      # OPEN (default) or PRE_OPEN
+      phase: PRE_OPEN
       settings:
-        color: "#aa00ff"
+        count: "40"
 
 tiers:
   mythic:
     display-name: "&d&lMYTHIC"
-    override-defaults: true # true (default) replaces crate-level effects; false merges
+    # true (default) replaces crate-level effects; false combines both
+    override-defaults: true
     actions:
       - type: BROADCAST
-        value: "&d&lMYTHIC &f%player% &7won &d{reward} &7from &f%crate%&7."
+        value: "&d&lMYTHIC &f%player% &7won &d{reward} &7from &f{cratename}&7!"
       - type: TITLE
         value: "&d&lMYTHIC WIN"
       - type: SUBTITLE
@@ -233,26 +287,33 @@ tiers:
         volume: 1.0
         pitch: 1.0
     custom:
-      - type: "cinematic:lightning"
+      - type: "cinematic:beam"
         phase: OPEN
-        settings: {}
+        settings:
+          count: "60"
 ```
 
-### `CrateActionType` Values
+**What players see in chat on a Mythic win:**
 
-| Type | Phase | Behavior |
+```text
+MYTHIC Steve won Mythic Blade from Mythic Crate!
+```
+
+### Action Types
+
+| Type | When It Runs | What It Does |
 |---|---|---|
-| `PRE_BROADCAST` | Before animation (`PRE_OPEN`) | Broadcasts to all players (suppressed by `-s`/`-silent`). |
-| `MESSAGE` | On reward win (`OPEN`) | Sends chat message to the player. |
-| `BROADCAST` | On reward win (`OPEN`) | Broadcasts to all online players (suppressed by `-s`/`-silent`). |
-| `ACTIONBAR` | On reward win (`OPEN`) | Displays action bar text to the player. |
-| `TITLE` / `SUBTITLE` | On reward win (`OPEN`) | Displays title/subtitle using `crates.title-fade-in`, `title-stay`, `title-fade-out`. |
+| `PRE_BROADCAST` | Before animation (`PRE_OPEN`) | Sends a chat message to all online players (hidden when `-s` or `-silent` is used). |
+| `MESSAGE` | On reward win (`OPEN`) | Sends a chat message to the winning player. |
+| `BROADCAST` | On reward win (`OPEN`) | Sends a chat message to all online players (hidden when `-s` or `-silent` is used). |
+| `ACTIONBAR` | On reward win (`OPEN`) | Shows text above the player's hotbar. |
+| `TITLE` / `SUBTITLE` | On reward win (`OPEN`) | Shows a screen title using `crates.title-fade-in`, `title-stay`, and `title-fade-out`. |
 | `COMMAND` | On reward win (`OPEN`) | Runs a console command. |
-| `PLAYER_COMMAND` | On reward win (`OPEN`) | Runs a command as the player. |
+| `PLAYER_COMMAND` | On reward win (`OPEN`) | Runs a command as the winning player. |
 
 ### Ambient Effects (`ambient`)
 
-Placed crates tick continuous ambient particles or custom effects for players within `particles.view-distance` every `particles.tick-interval` ticks.
+Placed crates can play looping particles or custom effects whenever players stand within `particles.view-distance`:
 
 **File:** `plugins/XaliCrates/crates/mythic.yml`
 ```yaml
@@ -270,22 +331,20 @@ ambient:
         radius: "1.2"
 ```
 
-Supported `ParticleAnimation` shapes: `NONE`, `CIRCLE`, `SPIRAL`, `DOUBLE_SPIRAL`, `GROWING_SPIRAL`, `TILTED_RINGS`, `OFFSET_TILTED_RINGS`.
-
----
+Supported particle shapes: `NONE`, `CIRCLE`, `SPIRAL`, `DOUBLE_SPIRAL`, `GROWING_SPIRAL`, `TILTED_RINGS`, and `OFFSET_TILTED_RINGS`.
 
 ## Extension Animation Presets
 
-Animations registered by an extension (or `XaliCratesApi.registerAnimation`) can be referenced directly via `opening.animation: "namespace:name"` with `opening.animation-settings: {}`, or stored as a reusable preset:
+Animations added by an extension (or through `XaliCratesApi.registerAnimation`) can be used directly with `opening.animation: "namespace:name"` and `opening.animation-settings: {}`, or saved as a reusable preset file:
 
 **File:** `plugins/XaliCrates/animations/meteor.yml`
 ```yaml
 type: EXTENSION
 extension: "cinematic:meteor"
-inventory-title: "&8&l> &d%crate%"
+inventory-title: "&8&l> &d%cratename%"
 settings:
   height: "14"
   duration-ticks: "50"
 ```
 
-Keys in a crate's `opening.animation-settings` merge on top of the preset's `settings`. See [Extensions](Extensions).
+Any keys in a crate's `opening.animation-settings` override the preset's `settings`. See [Extensions](Extensions).

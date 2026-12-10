@@ -1,40 +1,40 @@
 # Placeholders
 
-XaliCrates provides four placeholder layers:
+XaliCrates supports placeholders across PlaceholderAPI, built-in player tags, crate and animation files, and language files.
 
-1. **PlaceholderAPI (`%xcrates_...%`)** — scoreboards, TAB, holograms, chat, and XaliMenu menus.
-2. **Built-in player placeholders (`{player_...}`)** — work without PlaceholderAPI.
-3. **Crate, reward, action, title, and key placeholders** — inside `crates/<id>.yml` and `animations/<id>.yml`.
-4. **Language file placeholders (`SafeFiller`)** — inside `plugins/XaliCrates/language/<lang>.yml`.
+Each of the four layers works in a different place:
 
----
+1. **PlaceholderAPI (`%xcrates_...%`)** — for scoreboards, TAB, holograms, chat, and XaliMenu menus.
+2. **Built-in player placeholders (`{player_...}`)** — work even without PlaceholderAPI installed.
+3. **Crate, reward, action, title, and key placeholders** — used inside `crates/<id>.yml` and `animations/<id>.yml`.
+4. **Language file placeholders** — used inside `plugins/XaliCrates/language/<lang>.yml`.
 
 ## PlaceholderAPI (`%xcrates_...%`)
 
-Requires **PlaceholderAPI**. Registers under `xcrates` (`persist = true`) and publishes static and loaded-crate placeholders via `getPlaceholders()` for `/papi parse` tab-completion and `/papi info xcrates`.
+Requires **PlaceholderAPI**. XaliCrates registers under the `xcrates` prefix and shows up in `/papi parse` tab-completion and `/papi info xcrates`.
 
 > [!NOTE]
-> `PlaceholderGuard` enforces cycle detection and recursion depth limits (`MAX_REQUEST_DEPTH = 4`, `MAX_PARSE_DEPTH = 2`), preventing `StackOverflowError` if a crate or reward display name references its own placeholder.
+> XaliCrates automatically stops infinite placeholder loops if a crate or reward display name accidentally references its own placeholder.
 
 ### Global and Player
 
 | Placeholder | Value |
 |---|---|
 | `%xcrates_placed%` *(alias: `%xcrates_placedcrates%`)* | Total placed crates across all worlds. |
-| `%xcrates_virtual_keys_total%` *(alias: `%xcrates_total_virtual_keys%`)* | Sum of all virtual keys held by the player. |
-| `%xcrates_lucky_enabled%` | Personal lucky-chest toggle (`true` / `false`). |
-| `%xcrates_last_crate_opened%` | Display name of the player's last opened crate (`None` if none). |
-| `%xcrates_last_crate_opened_rewards%` | Reward summary from the player's last opening (`None` if none). |
+| `%xcrates_virtual_keys_total%` *(alias: `%xcrates_total_virtual_keys%`)* | Total virtual keys owned by the player across all crates. |
+| `%xcrates_lucky_enabled%` | Player's mining lucky-chest toggle (`true` or `false`). |
+| `%xcrates_last_crate_opened%` | Raw crate ID of the player's last opened crate (`None` if none). |
+| `%xcrates_last_crate_opened_rewards%` | Comma-separated raw **reward IDs** from the player's last opening, not display names (`None` if none). |
 
 ### Per-Crate
 
-Replace `<crate>` with the crate ID (e.g., `mythic`).
+Replace `<crate>` with the crate ID (for example, `mythic`).
 
 | Placeholder | Value |
 |---|---|
 | `%xcrates_keys_<crate>%` *(alias: `%xcrates_virtual_keys_<crate>%`)* | Virtual key balance for `<crate>`. |
-| `%xcrates_physical_keys_<crate>%` | Valid physical keys for `<crate>` in inventory. |
-| `%xcrates_total_keys_<crate>%` | Combined virtual + physical keys for `<crate>`. |
+| `%xcrates_physical_keys_<crate>%` | Valid physical keys for `<crate>` in the player's inventory. |
+| `%xcrates_total_keys_<crate>%` | Combined virtual and physical keys for `<crate>`. |
 | `%xcrates_crates_<crate>%` *(alias: `%xcrates_virtual_crates_<crate>%`)* | Virtual crate balance for `<crate>`. |
 | `%xcrates_cooldown_<crate>%` | Remaining cooldown for `<crate>`, or `-` when ready. |
 | `%xcrates_crate_name_<crate>%` | Formatted display name of `<crate>`. |
@@ -44,30 +44,30 @@ Replace `<crate>` with the crate ID (e.g., `mythic`).
 
 ### Per-Reward
 
-Replace `<crate>` with the crate ID and `<reward>` with the reward ID. Player-dependent fields reflect active luck multipliers and win caps.
+Replace `<crate>` with the crate ID and `<reward>` with the reward ID. Player-specific values include active luck boosts and win limits.
 
 | Placeholder | Value |
 |---|---|
 | `%xcrates_reward_name_<crate>_<reward>%` | Formatted reward display name. |
-| `%xcrates_reward_chance_<crate>_<reward>%` | Player-adjusted win percentage (includes luck and win caps). |
-| `%xcrates_reward_base_chance_<crate>_<reward>%` | Unmodified base win percentage. |
+| `%xcrates_reward_chance_<crate>_<reward>%` | Player's current win percentage (includes luck boosts and win caps). |
+| `%xcrates_reward_base_chance_<crate>_<reward>%` | Base win percentage before luck boosts. |
 | `%xcrates_reward_weight_<crate>_<reward>%` | Configured base weight. |
-| `%xcrates_reward_rarity_<crate>_<reward>%` | Rarity tier ID (e.g., `mythic`). |
+| `%xcrates_reward_rarity_<crate>_<reward>%` | Rarity tier ID (for example, `mythic`). |
 | `%xcrates_reward_rarity_name_<crate>_<reward>%` | Formatted tier display name (`tiers.<rarity>.display-name`). |
-| `%xcrates_reward_amount_<crate>_<reward>%` | Stack amount of `display-item`. |
-| `%xcrates_reward_guaranteed_<crate>_<reward>%` | Whether `guaranteed` is set (`true` / `false`). |
-| `%xcrates_reward_fallback_only_<crate>_<reward>%` | Whether `fallback-only` is set (`true` / `false`). |
-| `%xcrates_reward_bonus_eligible_<crate>_<reward>%` | Whether `bonus-eligible` is set (`true` / `false`). |
-| `%xcrates_reward_wins_<crate>_<reward>%` | Player's recorded win count. |
+| `%xcrates_reward_amount_<crate>_<reward>%` | Stack size of `display-item`. |
+| `%xcrates_reward_guaranteed_<crate>_<reward>%` | Whether `guaranteed` is enabled (`true` or `false`). |
+| `%xcrates_reward_fallback_only_<crate>_<reward>%` | Whether `fallback-only` is enabled (`true` or `false`). |
+| `%xcrates_reward_bonus_eligible_<crate>_<reward>%` | Whether `bonus-eligible` is enabled (`true` or `false`). |
+| `%xcrates_reward_wins_<crate>_<reward>%` | How many times the player has won this reward. |
 | `%xcrates_reward_max_wins_<crate>_<reward>%` | Configured `max-wins` (`0` = unlimited). |
-| `%xcrates_reward_remaining_wins_<crate>_<reward>%` | Remaining wins before hitting `max-wins` / `global-max-wins`. |
-| `%xcrates_reward_global_wins_<crate>_<reward>%` | Server-wide recorded win count. |
+| `%xcrates_reward_remaining_wins_<crate>_<reward>%` | Remaining wins before hitting `max-wins` or `global-max-wins` (`unlimited` when both caps are `0`). |
+| `%xcrates_reward_global_wins_<crate>_<reward>%` | Server-wide win count for this reward. |
 | `%xcrates_reward_global_max_wins_<crate>_<reward>%` | Configured `global-max-wins` (`0` = unlimited). |
-| `%xcrates_reward_obtainable_<crate>_<reward>%` | Whether the player can still win this reward (`true` / `false`). |
+| `%xcrates_reward_obtainable_<crate>_<reward>%` | Whether the player can still win this reward (`true` or `false`). |
 
 ### Period Leaderboards
 
-Supported `<period>` values: `day`, `week`, `month`, `year`, `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year`, `all`. `<n>` is a 1-based rank (`1`, `2`, `3`, ...).
+Supported `<period>` values: `day`, `week`, `month`, `year`, `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year`, and `all`. `<n>` is a 1-based rank (`1`, `2`, `3`, ...).
 
 | Placeholder | Value |
 |---|---|
@@ -75,15 +75,14 @@ Supported `<period>` values: `day`, `week`, `month`, `year`, `rolling_day`, `rol
 | `%xcrates_opens_<crate>_<period>%` | Player's opens of `<crate>` during `<period>`. |
 | `%xcrates_top_<period>_<n>_player%` *(alias: `_name`)* | Name of rank `<n>` opener across all crates (`-` if empty). |
 | `%xcrates_top_<period>_<n>_opens%` *(alias: `_count`)* | Open count of rank `<n>` across all crates (`0` if empty). |
-| `%xcrates_top_<crate>_<period>_<n>_player%` *(alias: `_name`)* | Name of rank `<n>` for `<crate>` (`-` if empty). |
+| `%xcrates_top_<crate>_<period>_<n>_player%` *(alias: `_name`)* | Name of rank `<n>` opener for `<crate>` (`-` if empty). |
 | `%xcrates_top_<crate>_<period>_<n>_opens%` *(alias: `_count`)* | Open count of rank `<n>` for `<crate>` (`0` if empty). |
-
----
 
 ## Usage Examples
 
 ### Scoreboard / TAB Sidebar
 
+**File:** `plugins/TAB/config.yml` *(scoreboard snippet)*
 ```yaml
 lines:
   - "&d&lCRATES"
@@ -93,13 +92,14 @@ lines:
   - "&7Daily Cooldown: &f%xcrates_cooldown_daily%"
 ```
 
-Rendered output:
+**What you see in-game:**
+
 ```text
 CRATES
 Total Keys: 7
 Mythic Keys: 2
 Weekly Opens: 14
-Daily Cooldown: 3h 12m
+Daily Cooldown: 3 hours 12 minutes
 ```
 
 ### Placed Crate Hologram
@@ -114,7 +114,8 @@ hologram:
     - "&7Last Win: &f%xcrates_last_player_mythic% &8- %xcrates_last_reward_name_mythic%"
 ```
 
-Rendered output:
+**What you see in-game:**
+
 ```text
 Mythic Crate
 Your Keys: 2
@@ -126,6 +127,7 @@ Last Win: Alex - Mythic Blade
 
 ### XaliMenu Custom Item Lore
 
+**File:** `plugins/XaliMenu/menus/crates.conf` *(item snippet)*
 ```hocon
 lore = [
   "&7Your Keys: &f%xcrates_total_keys_mythic%"
@@ -134,15 +136,17 @@ lore = [
 ]
 ```
 
-Rendered output (with a 2x VIP luck multiplier):
+**What you see in-game (with a 2x VIP luck boost):**
+
 ```text
 Your Keys: 2
 Mythic Blade Chance: 16.67% (Base: 9.09%)
 Remaining Wins: 1
 ```
 
-### Chat or Leaderboard Hologram
+### Leaderboard Hologram
 
+**File:** `plugins/DecentHolograms/holograms/crates-top.yml` *(example)*
 ```yaml
 lines:
   - "&d&lTop Weekly Openers"
@@ -151,7 +155,8 @@ lines:
   - "&6#3 &f%xcrates_top_week_3_player% &7- &d%xcrates_top_week_3_opens%"
 ```
 
-Rendered output:
+**What you see in-game:**
+
 ```text
 Top Weekly Openers
 #1 Alex - 42
@@ -159,35 +164,43 @@ Top Weekly Openers
 #3 Jordan - 19
 ```
 
----
-
 ## Built-In Player Placeholders (`{player_...}`)
 
-Provided by `com.xalitoria.util` without PlaceholderAPI. Supported in open/tier actions, reward commands, key click commands, invalid-key commands, animation/inventory titles, item materials/names/lore (e.g., `material: "head:{player_name}"`), reward holograms, XaliMenu catalogs, and per-viewer packet holograms (`PACKETEVENTS`, `PROTOCOLLIB`).
+These work even if PlaceholderAPI is not installed. Use them in open/tier actions, reward commands, key click commands, invalid-key commands, animation titles, and item materials/names/lore (such as `material: "head:{player_name}"`). They also work in reward holograms, XaliMenu catalogs, and packet holograms (`PACKETEVENTS`, `PROTOCOLLIB`).
 
-Common tokens: `{player_name}`, `{player_uuid}`, `{player_level}`, `{player_health_rounded}`, `{player_world}`, `{player_ping}`, `{player_colored_ping}`, `{player_has_permission_<node>}`.
-
----
+Common tags: `{player_name}`, `{player_uuid}`, `{player_level}`, `{player_health_rounded}`, `{player_world}`, `{player_ping}`, `{player_colored_ping}`, and `{player_has_permission_<node>}`.
 
 ## Reward, Action, Title, and Key Placeholders
 
 ### Reward Configs (`display-item`, `items`, `commands`, `player-commands`)
 
-Expanded from `RewardPlaceholderValues` via `LocalizedPlaceholders` (supports modifiers such as `{rarity|upper}` and `{wins|plural:win,wins}`):
+Supports text modifiers like `{rarity|upper}` and `{wins|plural:win,wins}`:
 
-- `{chance}` *(legacy: `%chance%`)* — player-adjusted probability percentage (with luck and win caps)
-- `{base_chance}` *(legacy: `%base_chance%`)* — unmodified base percentage
-- `{weight}` *(legacy: `%weight%`, `%writtenchance%`)* — reward weight
+- `{chance}` *(legacy: `%chance%`)* — player's current win percentage (with luck boosts and win caps)
+- `{base_chance}` *(legacy: `%base_chance%`)* — base win percentage
+- `{weight}` *(legacy: `%weight%`, `%writtenchance%`)* — reward weight (`%weight%` trims `.0` like `50`, while `%writtenchance%` keeps the raw decimal like `50.0`)
 - `{rarity}` *(legacy: `%rarity%`)* — tier display name; `{rarity_id}` — tier ID
-- `{reward}` *(legacy: `%rewardname%`)* — reward display name; `{reward_id}` — reward ID
-- `{displayname}` *(legacy: `%displayname%`)* — reward display name (excluded inside its own `display-item.name`)
+- `{reward}` *(legacy: `%rewardname%`)* — reward ID (`rewardId`)
+- `{displayname}` *(legacy: `%displayname%`)* — reward display name (not expanded inside its own `display-item.name`)
 - `{crate}` *(legacy: `%crate%`)* — crate ID; `{cratename}` *(legacy: `%cratename%`)* — crate display name
 - `{amount}`, `{guaranteed}`, `{fallback_only}`, `{bonus_eligible}`, `{wins}`, `{max_wins}`, `{remaining_wins}`, `{global_wins}`, `{global_max_wins}`, `{obtainable}`
-- **Random integer ranges** (in `commands` and `player-commands`): `%amountX-Y%` expands to a random integer between `X` and `Y` inclusive (e.g., `give {player} diamond %amount2-5%`).
+- **Random number ranges** (in `commands` and `player-commands`): `%amountX-Y%` picks a random whole number from `X` to `Y` inclusive (for example, `give {player} diamond %amount2-5%`).
 
-### Open / Tier Actions (`effects.actions`, `tiers.<rarity>.actions`)
+### Open and Tier Actions (`effects.actions`, `tiers.<rarity>.actions`)
 
-Supports `{player}` / `%player%`, `{name}` / `%name%`, `%displayname%`, `{crate}` / `%crate%`, `{cratename}` / `%cratename%`, `{key}` / `%key%` / `%keyname%`, `{reward}` / `%reward%`, `{rewards}` / `%rewards%`, `{reward_id}`, `{rarity}` / `%rarity%` / `%tier%`, `{rarity_id}`, `{chance}` / `%chance%`, `{base_chance}` / `%base_chance%`, plus all reward tokens bare or `reward_`-prefixed (`{reward_chance}`, `{reward_wins}`, `{reward_remaining_wins}`).
+In open and rarity-tier actions, `{reward}` and `%reward%` expand to the **reward display name**, while `{reward_id}` gives the raw reward ID.
+
+| Tag | Value |
+|---|---|
+| `{player}` / `%player%`, `{name}` / `%name%`, `%displayname%` | Player's plain username (`player.name`, not formatted display name) |
+| `{crate}` / `%crate%` | Raw crate ID (for example, `mythic`) |
+| `{cratename}` / `%cratename%` | Formatted crate display name |
+| `{key}` / `%key%` / `%keyname%` | Key display name |
+| `{reward}` / `%reward%`, `{rewards}` / `%rewards%` | Reward display name (or comma-separated list) |
+| `{reward_id}` | Raw reward ID |
+| `{rarity}` / `%rarity%` / `%tier%`, `{rarity_id}` | Rarity display name and raw rarity ID |
+| `{chance}` / `%chance%`, `{base_chance}` / `%base_chance%` | Effective and base win chances |
+| `{reward_chance}`, `{reward_wins}`, `{reward_remaining_wins}` | Any reward token bare or prefixed with `reward_` |
 
 ### Animation Inventory Titles
 
@@ -195,19 +208,18 @@ Supports `%crate%`, `%cratename%`, `%crate_id%`, `%player%`, `%name%`, `%stage%`
 
 ### Physical Keys and Invalid-Key Commands
 
-- Key `name` / `lore`: `%serial%` outputs the first 8 characters of the key's UUID serial (or `--------` for display-only items).
-- `keys.on-invalid-commands`: `{player}`, `{uuid}`, `{crate}`, `{serial}`, `{type}` (`copied`, `forged`, or `revoked`).
+- **Key `name` / `lore`**: `%serial%` prints the first 8 characters of the key's unique ID (or `--------` on display-only items).
+- **`keys.on-invalid-commands`**: `{player}`, `{uuid}`, `{crate}`, `{serial}`, and `{type}` (`copied`, `forged`, or `revoked`).
 
----
+## Language File Placeholders
 
-## Language File Placeholders (SafeFiller)
+Messages in `plugins/XaliCrates/language/<lang>.yml` use named placeholders. The comment right above each key lists the exact names that message accepts.
 
-Messages in `plugins/XaliCrates/language/<lang>.yml` use named `SafeFiller` tokens. The `@YamlComment` above each key lists its exact placeholder names.
+Supported formatting modifiers:
 
-Formatters inside `{name|formatter}`:
-- `{amount|number}` — locale-formatted integer.
-- `{time|duration}` — duration formatted via the `words` section (`day`/`days`, `hour`/`hours`, `minute`/`minutes`, `second`/`seconds`, `separator`).
-- `{amount|plural:key,keys}` — singular or plural word based on the numeric value.
+- `{amount|number}` — formats large numbers using your language locale's grouping separator (for example, commas in `en-us`).
+- `{time|duration}` — formats a duration using the `words` section (`day`/`days`, `hour`/`hours`, `minute`/`minutes`, `second`/`seconds`, `separator`).
+- `{amount|plural:key,keys}` — picks the singular or plural word based on the number.
 
 > [!NOTE]
-> `SafeFiller` automatically passes player-supplied text through `verbatim()`, blocking chat/MiniMessage injection while keeping formatting on admin-configured crate, key, and reward names.
+> Player-supplied text (like usernames) is automatically treated as plain text so players cannot inject colors or clickable commands, while admin-configured crate, key, and reward names keep their colors.

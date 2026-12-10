@@ -1,10 +1,10 @@
 # Public API
 
-The `net.xalitoria.crates` package exposes a pure Java/Bukkit API through Bukkit's `ServicesManager`. It contains no Kotlin runtime types or interface `$DefaultImpls` bridges. Compile against it as `compileOnly` / `provided` and never shade it.
+The `net.xalitoria.crates` package gives plugins a pure Java/Bukkit API through Bukkit's `ServicesManager`. It has no Kotlin types in its public signatures, so Java and Kotlin plugins can both use it cleanly. Add it as `compileOnly` or `provided` and never shade it into your jar.
 
 ## Dependency Setup
 
-Add `https://maven.xali.host/releases` and declare `net.xalitoria.crates:api:0.10.1`.
+Add `https://maven.xali.host/releases` and depend on `net.xalitoria.crates:api:0.10.2`.
 
 ### Gradle (Kotlin DSL)
 
@@ -15,7 +15,7 @@ repositories {
 }
 
 dependencies {
-    compileOnly("net.xalitoria.crates:api:0.10.1")
+    compileOnly("net.xalitoria.crates:api:0.10.2")
 }
 ```
 
@@ -34,13 +34,15 @@ dependencies {
     <dependency>
         <groupId>net.xalitoria.crates</groupId>
         <artifactId>api</artifactId>
-        <version>0.10.1</version>
+        <version>0.10.2</version>
         <scope>provided</scope>
     </dependency>
 </dependencies>
 ```
 
-Declare the dependency in `paper-plugin.yml` (or `depend` / `softdepend` in `plugin.yml`):
+### Plugin Descriptor
+
+Declare XaliCrates in `paper-plugin.yml` (or use `depend` / `softdepend` in `plugin.yml`):
 
 **File:** `paper-plugin.yml`
 ```yaml
@@ -51,11 +53,9 @@ dependencies:
       required: false
 ```
 
----
-
 ## Obtaining `XaliCratesApi`
 
-`XaliCratesApi.find()` returns `null` if XaliCrates is not loaded; `XaliCratesApi.get()` throws `IllegalStateException`.
+`XaliCratesApi.find()` returns `null` when XaliCrates is not loaded. `XaliCratesApi.get()` throws an `IllegalStateException` instead.
 
 ```kotlin
 val api: XaliCratesApi = XaliCratesApi.find() ?: return
@@ -66,8 +66,6 @@ XaliCratesApi api = XaliCratesApi.find();
 if (api == null) return;
 ```
 
----
-
 ## `XaliCratesApi` Reference
 
 ### Crates and Placed Instances
@@ -77,70 +75,68 @@ if (api == null) return;
 | `getCrateIds()` | `Set<String>` | All loaded crate IDs. |
 | `getCrate(crateId)` | `CrateInfo?` | Immutable crate and reward snapshot, or `null`. |
 | `getPlacedCrates()` | `List<PlacedCrateInfo>` | All placed crates across loaded and unloaded worlds. |
-| `getPlacedCrateAt(location)` | `PlacedCrateInfo?` | Placed crate at a block/furniture location, or `null`. |
-| `isInAnimation(playerId)` | `Boolean` | Whether the player is inside an active crate animation. |
-| `reload()` | `Int` | Reloads XaliCrates and returns the loaded crate count. |
+| `getPlacedCrateAt(location)` | `PlacedCrateInfo?` | Placed crate at a block or furniture location, or `null`. |
+| `isInAnimation(playerId)` | `Boolean` | Whether the player is currently in a crate animation or reroll session. |
+| `reload()` | `Int` | Reloads XaliCrates and returns the number of loaded crates. |
 
 ### Virtual and Physical Keys / Crates
 
 | Method | Return Type | Description |
 |---|---|---|
 | `getVirtualKeys(playerUuid, crateId)` | `CompletableFuture<Int>` | Reads virtual key balance asynchronously. |
-| `giveVirtualKeys(playerUuid, crateId, amount)` | `CompletableFuture<Int>` | Adds virtual keys; completes with new balance. |
-| `takeVirtualKeys(playerUuid, crateId, amount)` | `CompletableFuture<Int>` | Removes virtual keys; completes with count removed. |
+| `giveVirtualKeys(playerUuid, crateId, amount)` | `CompletableFuture<Int>` | Adds virtual keys and completes with the new balance. |
+| `takeVirtualKeys(playerUuid, crateId, amount)` | `CompletableFuture<Int>` | Removes virtual keys and completes with the count removed. |
 | `getVirtualCrates(playerUuid, crateId)` | `CompletableFuture<Int>` | Reads virtual crate balance asynchronously. |
-| `giveVirtualCrates(playerUuid, crateId, amount)` | `CompletableFuture<Int>` | Adds virtual crates; completes with new balance. |
-| `takeVirtualCrates(playerUuid, crateId, amount)` | `CompletableFuture<Int>` | Removes virtual crates; completes with count removed. |
-| `createKeyItem(crateId, amount)` | `ItemStack?` | Builds a **display-only** key item (no serial; cannot open crates unless `keys.accept-untracked: true`). |
+| `giveVirtualCrates(playerUuid, crateId, amount)` | `CompletableFuture<Int>` | Adds virtual crates and completes with the new balance. |
+| `takeVirtualCrates(playerUuid, crateId, amount)` | `CompletableFuture<Int>` | Removes virtual crates and completes with the count removed. |
+| `createKeyItem(crateId, amount)` | `ItemStack?` | Builds a **display-only** key item (no tracked serial; cannot open crates unless `keys.accept-untracked: true`). |
 | `createCrateItem(crateId, amount)` | `ItemStack?` | Builds a physical crate item. |
-| `givePhysicalKeys(player, crateId, amount)` | `Boolean` | Issues serialized physical keys to an online player (overflow follows config). |
+| `givePhysicalKeys(player, crateId, amount)` | `Boolean` | Gives tracked physical keys to an online player asynchronously (overflow follows config). Returns `true` right away before the database insert and inventory add finish. |
 | `givePhysicalCrates(player, crateId, amount)` | `Boolean` | Gives physical crate items to an online player. |
 
 ### Opening and Previewing
 
 | Method | Return Type | Description |
 |---|---|---|
-| `openCrate(player, crateId, force, skipAnimation)` | `Boolean` | Opens a crate programmatically. `force = true` bypasses keys, cost, and cooldown. |
+| `openCrate(player, crateId, force, skipAnimation)` | `Boolean` | Opens a crate for a player. `force = true` skips keys, costs, cooldowns, permissions, creative check, inventory check, `behavior.checkOpen`, concurrent-opening cap, and confirmation. When `force = false`, XaliCrates opens virtually (`virtual = !force`), so `virtual.require-virtual-crate-and-key` also applies when enabled. |
 | `openPreview(player, crateId)` | `Boolean` | Opens the crate's XaliMenu reward preview. |
 
 ### Plugin-Owned Extension Hooks
 
-Hooks registered by another plugin are namespaced as `<pluginNameLower>:<name>` and unregistered automatically when that plugin disables (or manually via `unregisterAll(owner)`). For standalone jars without a plugin wrapper, see [Extensions](Extensions).
+Hooks registered by another plugin are namespaced as `<pluginNameLower>:<name>` (if `name` already contains a namespace like `namespace:name`, that namespace is kept as-is). They unregister automatically when your plugin disables, or when you call `unregisterAll(owner)`. For standalone extension jars that do not need a plugin wrapper, see [Extensions](Extensions).
 
 | Method | Description |
 |---|---|
 | `registerAnimation(owner, name, factory)` | Registers a `CrateAnimationFactory`. |
-| `registerEffect(owner, name, effect)` | Registers a `CrateEffect` for `effects.custom` / `tiers.<rarity>.custom`. |
+| `registerEffect(owner, name, effect)` | Registers a `CrateEffect` for `effects.custom` and `tiers.<rarity>.custom`. |
 | `registerAmbientEffect(owner, name, effect)` | Registers an `AmbientCrateEffect` for `ambient.custom`. |
 | `registerBehavior(owner, name, behavior)` | Registers a `CrateBehavior` for `behaviors:`. |
 | `unregisterAll(owner)` | Unregisters all hooks owned by `owner`. |
 | `getRegisteredAnimations()` / `getRegisteredEffects()` / `getRegisteredAmbientEffects()` / `getRegisteredBehaviors()` | Returns registered namespaced IDs (`Set<String>`). |
 
----
-
 ## Immutable Snapshot Models
 
 - **`CrateInfo`**: `id`, `displayName`, `enabled`, `multiCrate`, `requireKey`, `animation`, `cost`, `cooldownSeconds`, `rewards` (unmodifiable `List<RewardInfo>`).
-- **`RewardInfo`**: `id`, `displayName`, `weight`, `probabilityPercent`, `rarity`, `guaranteed`, `fallbackOnly`, `getDisplayItem()` (defensive clone).
-- **`PlacedCrateInfo`**: `id`, `crateId`, `worldName`, `x`, `y`, `z`, `placedAt`, `expiresAt`, `getLocation()` (defensive clone, `null` if world is unloaded).
+- **`RewardInfo`**: `id`, `displayName`, `weight`, `probabilityPercent`, `rarity`, `guaranteed`, `fallbackOnly`, `getDisplayItem()` (returns a fresh copy).
+- **`PlacedCrateInfo`**: `id`, `crateId`, `worldName`, `x`, `y`, `z`, `placedAt`, `expiresAt`, `getLocation()` (returns a fresh copy, or `null` if the world is unloaded).
 - **`CrateRemoveReason`** (Java enum): `ADMIN_BREAK`, `SINGLE_USE`, `EXPIRED`, `COMMAND`, `API`, `OTHER`.
 
----
+*(In Java, boolean properties use `get...()` getters — `getEnabled()`, `getMultiCrate()`, `getRequireKey()`, `getGuaranteed()`, and `getFallbackOnly()` — rather than `is...()`.)*
 
 ## Bukkit Events (15 Events)
 
-All events live in `net.xalitoria.crates` and provide standard Bukkit `getHandlers()` and `getHandlerList()`.
+All events live in `net.xalitoria.crates` and follow standard Bukkit listener rules.
 
-| Event | Cancellable | Properties and Mutators |
+| Event | Can Cancel? | Properties and Mutators |
 |---|---|---|
-| `CratePreOpenEvent` | **Yes** | `player`, `crateId`, `getLocation()`, `placedCrate`, `virtual`, `force`, `batch`. Mutable: `animation`, `skipAnimation`, `silent`, `cancelMessage`. Fires before key/cost spending. |
-| `KeyUseEvent` | **Yes** | `player`, `crateId`, `keyCrateId` (actual key ID for `accepted-keys`), `amount` (batch count), `virtual`. Fires immediately before spending keys. |
-| `CrateAnimationStartEvent` | No | `player`, `crateId`, `getLocation()`, `placedCrate`, `virtual`. Mutable: `animationId`, `skipAnimation`. Fires after payment, before animation starts. |
+| `CratePreOpenEvent` | **Yes** | `player`, `crateId`, `getLocation()`, `placedCrate`, `virtual`, `force`, `batch`. Mutable: `animation`, `skipAnimation`, `silent`, `cancelMessage`. Fires before key or money spending. |
+| `KeyUseEvent` | **Yes** | `player`, `crateId`, `keyCrateId` (actual key ID for `accepted-keys`), `amount` (batch count), `virtual`. Fires right before keys are spent. |
+| `CrateAnimationStartEvent` | No | `player`, `crateId`, `getLocation()`, `placedCrate`, `virtual`. Mutable: `animationId`, `skipAnimation`. Fires after payment, before the animation starts. |
 | `CrateRewardRollEvent` | No | `player`, `crateId`, `getLocation()`, `placedCrate`, `virtual`, `batch`, `reroll`, `initialRewards` (unmodifiable). Mutators: `getRewardIds()` (mutable list), `setRewardIds(List<String>)`. |
-| `CrateRerollEvent` | **Yes** | `player`, `crateId`, `attempt`, `maxRerolls`, `currency`, `currentRewards` (unmodifiable). Mutable: `cost`. Fires when clicking Reroll in Claim/Reroll GUI. |
+| `CrateRerollEvent` | **Yes** | `player`, `crateId`, `attempt`, `maxRerolls`, `currency`, `currentRewards` (unmodifiable). Mutable: `cost`. Fires when clicking Reroll in the Claim/Reroll GUI. |
 | `CrateRewardDeliverEvent` | **Yes** | `player`, `crateId`, `reward`, `wasFallback`, `linked`. Mutable: `suppressItems`, `suppressCommands`. Cancel to replace delivery completely. |
 | `CrateEffectsPlayEvent` | **Yes** | `player`, `crateId`, `getLocation()`, `placedCrate`, `rewards` (unmodifiable), `rarity`, `preOpen`. Mutable: `silent`. Fires before `PRE_OPEN` or `OPEN` effects run. |
-| `CrateOpenEvent` | No | `player`, `crateId`, `rewards` (unmodifiable), `openedCount`, `virtual`, `getLocation()`, `placedCrate`, `silent`, `deferred`. Fires after rewards are granted or queued pending. |
+| `CrateOpenEvent` | No | `player`, `crateId`, `rewards` (unmodifiable), `openedCount`, `virtual`, `getLocation()`, `placedCrate`, `silent`, `deferred`. Fires after rewards are given or queued. |
 | `KeyGiveEvent` | No | `playerUuid`, `crateId`, `amount`, `virtual`. Fires when physical or virtual keys are given. |
 | `KeyTakeEvent` | No | `playerUuid`, `crateId`, `amount`, `virtual`. Fires when physical or virtual keys are taken. |
 | `CratePlaceEvent` | **Yes** | `player` (`null` for non-player placement), `crateId`, `getLocation()`. Mutable: `expiresAt` (epoch millis; `0` = never). |
@@ -148,8 +144,6 @@ All events live in `net.xalitoria.crates` and provide standard Bukkit `getHandle
 | `CratePreviewOpenEvent` | **Yes** | `player`, `crateId`, `placedCrate`. Fires before opening a reward preview menu. |
 | `LuckyChestSpawnEvent` | **Yes** | `player`, `crateId`, `block`, `getLocation()`. Fires before spawning a mining lucky chest. |
 | `CrateReloadEvent` | No | `crateCount`, `animationCount`, `extensionCount`. Fires after `/xalicrates reload`. |
-
----
 
 ## Examples
 
@@ -218,12 +212,36 @@ public final class MyJavaAddon extends JavaPlugin implements Listener {
         getServer().getPluginManager().registerEvents(this, this);
     }
 
+    public void awardVoteKeys(Player player) {
+        XaliCratesApi api = XaliCratesApi.find();
+        if (api == null) return;
+
+        api.giveVirtualKeys(player.getUniqueId(), "vote", 2).thenAccept(newBalance ->
+            player.getScheduler().run(this, task ->
+                player.sendMessage("You now have " + newBalance + " vote keys."), null)
+        );
+    }
+
     public void openForPlayer(Player player) {
         XaliCratesApi api = XaliCratesApi.find();
-        if (api != null) {
-            api.givePhysicalKeys(player, "rare", 1);
-            api.openCrate(player, "rare", false, false);
-        }
+        if (api == null) return;
+
+        // Option 1: Open directly without requiring or spending a key (force = true)
+        api.openCrate(player, "rare", true, false);
+    }
+
+    public void giveVirtualKeyAndOpen(Player player) {
+        XaliCratesApi api = XaliCratesApi.find();
+        if (api == null) return;
+
+        // Option 2: Wait for a virtual key insert, then hop back to the player's Folia thread.
+        // Do NOT call givePhysicalKeys(...) right before openCrate(..., false, false):
+        // givePhysicalKeys runs asynchronously (the key won't exist yet), and force = false
+        // opens virtually (virtual = !force), which also enforces virtual.require-virtual-crate-and-key.
+        api.giveVirtualKeys(player.getUniqueId(), "rare", 1).thenAccept(newBalance ->
+            player.getScheduler().run(this, task ->
+                api.openCrate(player, "rare", false, false), null)
+        );
     }
 
     @EventHandler
@@ -235,10 +253,8 @@ public final class MyJavaAddon extends JavaPlugin implements Listener {
 }
 ```
 
----
-
 ## Folia Thread Safety
 
-- **Async database methods**: `getVirtualKeys`, `giveVirtualKeys`, `takeVirtualKeys`, `getVirtualCrates`, `giveVirtualCrates`, and `takeVirtualCrates` return `CompletableFuture<Int>` completing on async threads. Schedule onto `player.scheduler.run(...)` or `Bukkit.getRegionScheduler().run(...)` before accessing players, inventories, entities, or blocks.
+- **Async database methods**: `getVirtualKeys`, `giveVirtualKeys`, `takeVirtualKeys`, `getVirtualCrates`, `giveVirtualCrates`, and `takeVirtualCrates` return `CompletableFuture<Int>` that complete off the main thread. Hop back onto `player.getScheduler().run(...)` or `Bukkit.getRegionScheduler().run(...)` before touching players, inventories, entities, or blocks.
 - **Player methods**: Call `givePhysicalKeys`, `givePhysicalCrates`, `openCrate`, and `openPreview` on the player's owning region thread.
-- **Ambient effects**: `AmbientCrateEffect.tick` runs on the placed crate's owning region thread; do not access distant chunks without scheduling on their region.
+- **Ambient effects**: `AmbientCrateEffect.tick` runs on the placed crate's owning region thread. Schedule onto another region if you need to read distant chunks.

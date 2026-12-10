@@ -1,67 +1,74 @@
 # Installation
 
-This page covers server requirements, plugin installation, optional hooks, database setup, shipped XaliMenu files, and building from source.
+This page shows how to install XaliCrates, connect optional plugins, pick a database, customize default menus, and build from source.
 
 ## Requirements
 
 | Requirement | Details |
 |---|---|
-| **Server platform** | [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) `26.x` (`api-version: 26.2`, `folia-supported: true`, `load: POSTWORLD`) |
+| **Server platform** | [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) `26.2+` |
 | **Java runtime** | Java `25` |
-| **Required plugin** | **[XaliMenu](https://wiki.xalitoria.com/xali-menu/)** `0.8.0` or newer (`load: BEFORE`) |
+| **Required plugins** | **[XaliMenu](https://wiki.xalitoria.com/xali-menu/)** `0.8.0` or newer, plus **[PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI)** (required by XaliMenu) |
 
 > [!IMPORTANT]
-> XaliCrates requires **XaliMenu** (`0.8.0+`) to start. XaliMenu renders all player-facing menus (crates hub, multi-crates, reward previews, virtual keys, and history). Admin editor screens are Bukkit inventories built into XaliCrates.
+> XaliCrates needs **XaliMenu** (`0.8.0+`) to start, and XaliMenu itself requires **PlaceholderAPI**. XaliMenu renders all player menus (crates hub, multi-crates, reward previews, virtual keys, and history). Admin editor menus are built into XaliCrates.
 
 ## Plugin Installation
 
-1. Download the `XaliCrates` Paper jar from [GitHub Releases](https://github.com/Xalitoria/xali-crates/releases) and ensure `XaliMenu` (`0.8.0+`) is present.
-2. Copy both jars into `plugins/`.
-3. Start the server. Paper downloads runtime libraries (`com.xalitoria.util:paper`, `com.xalitoria:database`, `Exposed`) automatically, and XaliCrates creates:
-   - `plugins/XaliCrates/config.yml`
-   - `plugins/XaliCrates/language/en-us.yml`
-   - `plugins/XaliCrates/crates/` (starter crate configs when empty)
-   - `plugins/XaliCrates/animations/` (11 editable animation files when `animations.write-defaults: true`)
-   - `plugins/XaliCrates/menus/` (5 shipped XaliMenu `.conf` files when `menus.write-defaults: true`)
-   - `plugins/XaliCrates/extensions/` (directory for optional code extension jars)
-4. Run `/xalicrates errors` or check the console to verify startup.
+1. Download the `XaliCrates` Paper jar from [GitHub Releases](https://github.com/Xalitoria/xali-crates/releases), along with `XaliMenu` (`0.8.0+`) and `PlaceholderAPI`.
+2. Put all three jars into your server's `plugins/` folder.
+3. Start the server. Paper downloads required runtime libraries automatically, and XaliCrates creates these files and folders:
+   - `plugins/XaliCrates/config.yml` — global settings
+   - `plugins/XaliCrates/language/en-us.yml` — chat and menu messages
+   - `plugins/XaliCrates/crates/` — starter crate files (created when empty)
+   - `plugins/XaliCrates/animations/` — 11 editable animation files
+   - `plugins/XaliCrates/menus/` — 5 default XaliMenu `.conf` files
+   - `plugins/XaliCrates/extensions/` — folder for optional code extensions
+4. Run `/xalicrates errors` or check the console to make sure everything loaded cleanly.
 
 ## Optional Hooks
 
-XaliCrates detects optional plugins automatically (`load: BEFORE`, `required: false`):
+XaliCrates detects optional plugins automatically when installed:
 
-- **XaliRedeem**: Stores overflow items (`full-inventory: REDEEM`), delivers `redeem.mode: ALWAYS` rewards into `/redeem`, and grants static vouchers (`redeem.voucher`).
-- **Vault** / **VaultUnlocked**: Charges economy costs for openings (`cost.amount`, `cost.currency`) and rerolls (`reroll.cost`, `reroll.currency`). VaultUnlocked supports multi-currency economies (including XaliEco).
-- **PlaceholderAPI**: Registers `%xcrates_...%` and expands external placeholders in crate text, reward items, animation titles, and holograms.
-- **Nexo** and **ItemsAdder**: Adds `nexo:<id>` and `itemsadder:<namespace>:<id>` (or `ia:<namespace>:<id>`) items, title glyphs (`<shift:N>`, font images), custom blocks, and single/multi-block furniture crates. Both may run together.
-- **HeadDatabase**: Adds `hdb:<id>` / `headdatabase:<id>` player heads.
-- **Hologram Providers**: `DecentHolograms`, `CMI`, `HolographicDisplays` (API 3), `packetevents`, or `ProtocolLib`. Falls back to Paper's native `TextDisplay` (`NATIVE`).
+- **[XaliRedeem](https://wiki.xalitoria.com/xali-redeem/)**: Saves overflow items (`full-inventory: REDEEM`), sends redeem-only rewards (`redeem.mode: ALWAYS`) to `/redeem`, and grants static vouchers (`redeem.voucher`).
+- **Vault / VaultUnlocked**: Charges money to open crates (`cost.amount`, `cost.currency`) and reroll rewards (`reroll.cost`, `reroll.currency`). VaultUnlocked supports multiple currencies, including XaliEco.
+- **PlaceholderAPI**: Optional for XaliCrates itself, though already required by XaliMenu. Registers `%xcrates_...%` placeholders and expands other plugins' placeholders in crate names, reward items, animation titles, and holograms.
+- **Nexo and ItemsAdder**: Adds `nexo:<id>`, `itemsadder:<namespace>:<id>`, and `ia:<namespace>:<id>` items, custom title glyphs, custom blocks, and single- or multi-block furniture crates. Both plugins can run together.
+- **HeadDatabase**: Adds custom player heads using `hdb:<id>` or `headdatabase:<id>`.
+- **Hologram plugins**: Works with DecentHolograms, CMI, HolographicDisplays (API 3), PacketEvents, and ProtocolLib. If none are installed, XaliCrates uses Paper's built-in text displays (`NATIVE`).
 
 ## Database Setup
 
-XaliCrates stores placed crates, physical key serials, virtual key/crate balances, cooldowns, win caps, pending rewards, and opening history in a SQL database configured under `database` in `plugins/XaliCrates/config.yml`.
+XaliCrates saves placed crates, physical key IDs, virtual balances, cooldowns, win limits, pending rewards, and opening history in a database configured under `database` in `plugins/XaliCrates/config.yml`.
+
+> [!NOTE]
+> Restart the server after changing `database` settings so XaliCrates reconnects cleanly. `table-prefix` can only contain letters, numbers, and underscores.
 
 ### SQLite (Default)
 
-Requires no external server. Foreign keys are enabled automatically.
+Best for single servers. No external database is needed.
 
 **File:** `plugins/XaliCrates/config.yml`
 ```yaml
 database:
+  # Local file database (best for single servers)
   type: sqlite
+  # Prefix added to every table name
   table-prefix: xalicrates_
   sqlite:
+    # Stored inside plugins/XaliCrates/
     filename: xalicrates.db
 ```
 
 ### MariaDB / MySQL
 
-Use MariaDB or MySQL to share virtual keys, key serial ledgers, win caps, and leaderboards across multiple servers.
+Best for multi-server networks that share virtual keys, physical key tracking, win limits, and leaderboards.
 
 **File:** `plugins/XaliCrates/config.yml`
 ```yaml
 database:
-  type: mariadb # Use "mariadb" for MariaDB, "mysql" for MySQL
+  # Always use "mariadb" for MariaDB (especially MariaDB 11+), or "mysql" for MySQL
+  type: mariadb
   table-prefix: xalicrates_
   mysql:
     host: localhost
@@ -69,52 +76,54 @@ database:
     database: xalicrates
     username: xalicrates
     password: "strong-password"
+    # Enable TLS encryption if your database requires it
     use-ssl: false
+    # Max simultaneous database connections
     pool-size: 10
 ```
 
 > [!WARNING]
-> Set `database.type: mariadb` when connecting to MariaDB (especially MariaDB 11+). The MySQL JDBC driver does not read MariaDB 11 metadata reliably. `table-prefix` accepts letters, digits, and underscores only.
+> Always set `database.type: mariadb` when connecting to MariaDB (especially MariaDB 11+). Using `mysql` with MariaDB 11 can cause startup errors.
 
 ## Shipped XaliMenu Menus
 
-Default menus live in `plugins/XaliCrates/menus/` and register with XaliMenu under the `xalicrates:` namespace:
+XaliCrates writes its default menus into `plugins/XaliCrates/menus/` and registers them with XaliMenu under the `xalicrates:` namespace:
 
 | File | Menu ID | Purpose | Required Args |
 |---|---|---|---|
 | `crates.conf` | `xalicrates:crates` | Virtual crates hub (`/xalicrates`) | None |
-| `multi.conf` | `xalicrates:multi` | Multi-crate chooser | `["multi"]` |
-| `preview.conf` | `xalicrates:preview` | Reward odds & preview (`/xalicrates preview <crate>`) | `["crate"]` |
-| `keys.conf` | `xalicrates:keys` | Virtual key balance, claim, and deposit GUI (`/xkeys`) | None |
+| `multi.conf` | `xalicrates:multi` | Multi-crate picker | `["multi"]` |
+| `preview.conf` | `xalicrates:preview` | Reward odds and preview (`/xalicrates preview <crate>`) | `["crate"]` |
+| `keys.conf` | `xalicrates:keys` | Virtual key balance, claim, and deposit menu (`/xkeys`) | None |
 | `history.conf` | `xalicrates:history` | Personal opening history (`/xalicrates history`) | None |
 
 > [!TIP]
-> XaliCrates only writes missing menu files (`menus.write-defaults: true`) and never overwrites edits. Edit files directly (or via XaliMenu's web editor) and run `/xmenu reload`. Restore defaults with `/xalicrates menus reset [menu]` (existing files are backed up as `<name>.conf.bak`).
+> XaliCrates only creates missing menu files (`menus.write-defaults: true`) and never overwrites your edits. Edit them in place (or in XaliMenu's web editor) and run `/xmenu reload`. To restore defaults, run `/xalicrates menus reset [menu]` — your edited copy is saved as `<name>.conf.bak`.
 
-To point XaliCrates at a custom menu in `plugins/XaliMenu/menus/`, set the matching key under `menus:` in `config.yml` (e.g., `menus.crates: my-crates`).
+To use your own menu from `plugins/XaliMenu/menus/`, change the matching menu ID under `menus:` in `config.yml` (for example, `menus.crates: my-crates`).
 
 > [!NOTE]
-> Older versions wrote `crates.conf`, `crates-multi.conf`, `crates-preview.conf`, `crates-keys.conf`, and `crates-history.conf` into `plugins/XaliMenu/menus/`. Those files are ignored by default; see [Troubleshooting](Troubleshooting) if a startup notice mentions them.
+> Older versions placed `crates.conf`, `crates-multi.conf`, `crates-preview.conf`, `crates-keys.conf`, and `crates-history.conf` inside `plugins/XaliMenu/menus/`. XaliCrates ignores those old files now. See [Troubleshooting](Troubleshooting) if a startup message mentions them.
 
 ## Building from Source
 
-Requires Java `25`. The repository includes the Gradle `9.9.2` wrapper (Kotlin `2.4.21`).
+You need Java `25`. The repository includes the Gradle wrapper.
 
-```console
-user $ git clone https://github.com/Xalitoria/xali-crates.git
-user $ cd xali-crates
-user $ ./gradlew :paper:shadowJar
-user $ ./gradlew test
+```bash
+git clone https://github.com/Xalitoria/xali-crates.git
+cd xali-crates
+./gradlew :paper:shadowJar
+./gradlew test
 ```
 
-The shaded jar is written to `paper/build/libs/xali-crates-<version>-paper.jar`. To regenerate the web editor's `schema.json` after editing configuration models or KDoc comments:
+The built plugin jar is saved to `build/libs/xali-crates-<version>-paper.jar`. To rebuild the web editor's `schema.json` after changing config models:
 
-```console
-user $ ./gradlew :editor:schema
+```bash
+./gradlew :editor:schema
 ```
 
 ## See Also
 
-- [Configuration](Configuration) — `config.yml` examples, key reference, and validation.
-- [Crates and Rewards](Crates-and-Rewards) — Crate definitions, keys, rewards, and holograms.
-- [Animations and Effects](Animations-and-Effects) — Built-in animations, `STAGES`, and effects.
+- [Configuration](Configuration) — Starter configs, full setting reference, and validation.
+- [Crates and Rewards](Crates-and-Rewards) — Crate types, keys, rewards, rerolls, and holograms.
+- [Animations and Effects](Animations-and-Effects) — Built-in animations, `STAGES` grids, and effects.

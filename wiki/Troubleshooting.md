@@ -1,179 +1,213 @@
 # Troubleshooting
 
-Common XaliCrates issues and their fixes on Paper and Folia.
+Quick answers and fixes for common XaliCrates problems on Paper and Folia.
 
----
+> [!TIP]
+> For database, key, or Folia issues, run `/xalicrates debug on` briefly (or set `debug: true` in `plugins/XaliCrates/config.yml`) before checking `logs/latest.log` or opening a ticket on [GitHub Issues](https://github.com/Xalitoria/xali-crates/issues).
 
 ## XaliMenu
 
-### Plugin fails to start or menus do not open
-- **Cause**: XaliMenu is missing or older than `0.8.0`.
-- **Fix**: Install XaliMenu `0.8.0` or newer into `plugins/` and restart. See [Installation](Installation).
+### Plugin Fails to Start or Menus Do Not Open
 
-### `/xalicrates` prints a usage line instead of opening
-- **Cause**: The menu configured at `menus.crates` (default `xalicrates:crates`) declares `args = [...]`. `/xalicrates` passes no arguments, so XaliMenu rejects it.
-- **Fix**: Remove `args` from the crates hub `.conf` file, or restore the default menu:
-  ```text
-  /xalicrates menus reset crates
-  ```
+**Why this happens:** XaliMenu is missing or older than `0.8.0`.
 
-### Legacy menus warning on startup
-- **Cause**: An earlier version generated `crates.conf`, `crates-multi.conf`, `crates-preview.conf`, `crates-keys.conf`, and `crates-history.conf` in `plugins/XaliMenu/menus/` using the old `layout`/`legend` syntax.
-- **Fix**: Delete those files from `plugins/XaliMenu/menus/` (XaliCrates now uses `plugins/XaliCrates/menus/` under `xalicrates:*`), or convert any customized menu to XaliMenu's `matrix` syntax and point `config.yml` `menus.*` to it.
+**How to fix it:** Install [XaliMenu](https://wiki.xalitoria.com/xali-menu/) `0.8.0` or newer into `plugins/` and restart your server. See [Installation](Installation).
 
----
+### `/xalicrates` Prints a Usage Line Instead of Opening
+
+**Why this happens:** The menu configured at `menus.crates` (default `xalicrates:crates`) asks for `args = [...]`. Because `/xalicrates` passes no arguments, XaliMenu refuses to open it.
+
+**How to fix it:** Remove `args` from your crates hub `.conf` file, or restore the default menu:
+
+```text
+/xalicrates menus reset crates
+```
+
+### Legacy Menus Warning on Startup
+
+**Why this happens:** An older version of XaliCrates generated `crates.conf`, `crates-multi.conf`, `crates-preview.conf`, `crates-keys.conf`, and `crates-history.conf` in `plugins/XaliMenu/menus/` using an older layout format.
+
+**How to fix it:** Delete those old files from `plugins/XaliMenu/menus/` — XaliCrates now keeps its menus in `plugins/XaliCrates/menus/` under `xalicrates:*`. If you use a custom menu, update it to XaliMenu's `matrix` format and point `menus.*` in `config.yml` to it.
 
 ## Physical Keys, Anti-Dupe, and Overflow
 
-### Physical keys do not stack
-- **Cause**: Expected behavior. Each physical key stores a unique database serial (`max-stack-size = 1`) to block duplication and rollback reuse.
-- **Fix**: Issue virtual keys (`virtual`), or let players store and withdraw keys via:
-  ```text
-  /xalicrates deposit
-  /xalicrates claim mythic 1
+### Physical Keys Do Not Stack
+
+**Why this happens:** This is intentional. Each physical key stores its own unique tracked ID so players cannot dupe or reuse rolled-back keys.
+
+**How to fix it:** Give virtual keys (`virtual`) for bulk rewards, or let players convert between virtual and physical keys:
+
+```text
+/xalicrates deposit
+/xalicrates claim mythic 1
+```
+
+### "Copied / Forged / Revoked Key" Alerts or Keys Rejected
+
+**Why this happens:** The key's serial ID was already used, canceled with `/xalicrates revoke`, or middle-click cloned in Creative mode. It can also happen for display-only items or old keys created before serial tracking existed (`keys.accept-untracked: false`).
+
+**How to fix it:**
+
+1. Inspect the key in your hand or look up its 8-character ID prefix:
+
+   ```text
+   /xalicrates lookup
+   /xalicrates lookup key a1b2c3d4
+   ```
+
+2. Never give players items created by `XaliCratesApi.createKeyItem(...)` or XaliMenu's `xalicrates:key/<id>` item source — those are display-only. Always use `/xalicrates give` or `XaliCratesApi.givePhysicalKeys(...)`.
+3. If you upgraded from `0.8` or earlier with old tagged keys still in player chests, turn on `accept-untracked` briefly, then turn it back off once those keys are spent:
+
+   **File:** `plugins/XaliCrates/config.yml`
+   ```yaml
+   keys:
+     accept-untracked: true
+   ```
+
+### Inventory Full When Receiving Keys or Rewards
+
+**Why this happens:** The player does not have enough empty inventory slots for physical keys or reward items.
+
+**How to fix it:**
+
+- **For keys**: Keep `keys.virtual-on-full-inventory: true` (the default) so extra keys automatically become virtual keys.
+- **For rewards**: Install [XaliRedeem](https://wiki.xalitoria.com/xali-redeem/) and enable overflow storage in `config.yml` (or per crate under `opening.full-inventory`):
+
+  **File:** `plugins/XaliCrates/config.yml`
+  ```yaml
+  crates:
+    full-inventory: REDEEM # REDEEM, DROP, or DENY
+    required-slots: 1
+  redeem:
+    enabled: true
   ```
 
-### "Copied / Forged / Revoked Key" alerts or keys rejected
-- **Cause**: The serial was already spent, revoked via `/xalicrates revoke`, cloned in Creative mode, generated as a display-only item, or issued before serial tracking (`keys.accept-untracked: false`).
-- **Fix**:
-  1. Inspect the key in your hand or by its 8-character serial prefix:
-     ```text
-     /xalicrates lookup
-     /xalicrates lookup key a1b2c3d4
-     ```
-  2. Never use `XaliCratesApi.createKeyItem(...)` or XaliMenu's `xalicrates:key/<id>` item source for usable keys — both create display-only items without serials. Use `/xalicrates give` or `XaliCratesApi.givePhysicalKeys(...)`.
-  3. When upgrading from `0.8` or earlier with old PDC-tagged keys in circulation, temporarily enable untracked keys in `config.yml`, then disable again once spent:
+### Dropped Protected Keys Still Disappear
 
-     **File:** `plugins/XaliCrates/config.yml`
-     ```yaml
-     keys:
-       accept-untracked: true
-     ```
+**Why this happens:** Ground-clearing plugins (such as ClearLag) remove dropped items directly without firing damage or despawn events.
 
-### Inventory full when receiving keys or rewards
-- **Cause**: Insufficient free inventory slots for physical keys or reward items.
-- **Fix**:
-  - **Keys**: Keep `keys.virtual-on-full-inventory: true` (default) so overflow keys become virtual keys.
-  - **Rewards**: Install **XaliRedeem** and configure overflow handling in `config.yml` (or per crate under `opening.full-inventory`):
-
-    **File:** `plugins/XaliCrates/config.yml`
-    ```yaml
-    crates:
-      full-inventory: REDEEM # REDEEM, DROP, or DENY
-      required-slots: 1
-    redeem:
-      enabled: true
-    ```
-
-### Dropped protected keys still disappear
-- **Cause**: Third-party entity-clearing plugins (such as ClearLag) remove ground items directly without firing damage or despawn events.
-- **Fix**: Exclude crate key and crate item materials (or PDC/NBT items) in that plugin's configuration.
-
----
+**How to fix it:** Exclude crate key and crate item materials (or tagged items) inside that cleaner plugin's config.
 
 ## Holograms and Custom Furniture
 
-### Holograms are misaligned or do not update per player
-- **Cause**: Hologram plugins space lines differently from Paper's `TextDisplay`. Only packet-based providers (`PACKETEVENTS`, `PROTOCOLLIB`) render `{player_...}` and PlaceholderAPI values per viewer.
-- **Fix**: Adjust `holograms.offset` in `config.yml` or `hologram.offset` per crate. For per-viewer placeholders, select a packet provider:
+### Holograms Are Too High/Low or Do Not Update per Player
 
-  **File:** `plugins/XaliCrates/config.yml`
-  ```yaml
-  holograms:
-    provider: PACKETEVENTS # or PROTOCOLLIB
-    offset: 0.0
-    refresh-ticks: 20
-  ```
-  *(CMI persists holograms to disk; XaliCrates removes stale `xalicrates_*` holograms on startup and clean shutdown.)*
+**Why this happens:** Different hologram plugins space lines differently from Paper's built-in text displays. Also, only packet-based hologram providers (`PACKETEVENTS` and `PROTOCOLLIB`) show different `{player_...}` and PlaceholderAPI values for each viewer.
 
-### Nexo / ItemsAdder furniture crate does not respond or reverts to a vanilla chest
-- **Cause**: The furniture plugin was not enabled when XaliCrates loaded, or a vanilla chest was placed manually over custom furniture.
-- **Fix**:
-  1. Run `/xalicrates errors` and confirm there are no `plugin is off` warnings.
-  2. Look at any barrier or entity hitbox of the placed furniture and run `/xalicrates set <crate>`. XaliCrates anchors to the base entity so every hitbox opens or previews the crate.
-  3. Keep `crates.keep-block-consistent: true` — it restores vanilla crate blocks without overwriting custom furniture, custom blocks, or custom player heads.
+**How to fix it:** Adjust `holograms.offset` in `config.yml` or `hologram.offset` per crate. For per-player placeholders, switch to a packet provider:
 
----
+**File:** `plugins/XaliCrates/config.yml`
+```yaml
+holograms:
+  provider: PACKETEVENTS # or PROTOCOLLIB
+  offset: 0.0
+  refresh-ticks: 20
+```
+
+*(CMI saves holograms to disk; XaliCrates automatically cleans up old `xalicrates_*` holograms on startup and clean shutdown.)*
+
+### Nexo / ItemsAdder Furniture Crate Stops Responding or Turns Into a Vanilla Chest
+
+**Why this happens:** Nexo or ItemsAdder was not enabled when XaliCrates loaded, or a vanilla chest was placed manually on top of custom furniture.
+
+**How to fix it:**
+
+1. Run `/xalicrates errors` and make sure there are no `plugin is off` warnings.
+2. Look at any hitbox on the placed furniture and run `/xalicrates set <crate>`. XaliCrates links to the base furniture so every hitbox opens or previews the crate.
+3. Keep `crates.keep-block-consistent: true` — it restores vanilla crate blocks without overwriting custom furniture, custom blocks, or custom player heads.
 
 ## Web Editor and Relay
 
-### Web editor saves go to `/xalicrates edits` instead of applying directly
-- **Cause**: The session was created with `/xalicrates share` (which always holds edits), or the browser IP does not match `editor.verify-ip` (`admin` or `owner`) due to a VPN, CGNAT, or reverse proxy.
-- **Fix**:
-  - Inspect and apply held edits in-game:
-    ```text
-    /xalicrates edits
-    /xalicrates edits inspect <id>
-    /xalicrates edits apply <id>
-    ```
-  - For direct HTTP (`editor.enabled: true`) behind Nginx/Caddy or Cloudflare, enable IP forwarding:
+### Web Editor Saves Go to `/xalicrates edits` Instead of Applying Directly
 
-    **File:** `plugins/XaliCrates/config.yml`
-    ```yaml
-    editor:
-      enabled: true
-      trust-proxy: true # Or trust-cloudflare: true behind Cloudflare
-    ```
-  - For the encrypted relay, ensure `editor.relay.trust-ip: true` (default).
+**Why this happens:** The link came from `/xalicrates share` (which always holds edits for approval), or your browser IP did not match `editor.verify-ip` (`admin` or `owner`). A VPN, a reverse proxy, or an internet provider sharing one IP across many homes (CGNAT) can change your IP. Under `admin` or `owner`, saves are also held if any online non-admin shares that IP — and `owner` always holds sessions started from console.
 
-### Encrypted relay fails to connect
-- **Cause**: Outbound HTTPS from the Minecraft server to `https://crate.xali.to/relay` is blocked by a firewall or container network policy.
-- **Fix**: Allow outbound HTTPS to `crate.xali.to`, or enable direct HTTP mode (`editor.enabled: true` with `editor.public-url`) behind a reverse proxy. See [Web Editor and Migration](Web-Editor-and-Migration).
+**How to fix it:**
 
----
+- Review and apply held edits in-game:
 
-## Migration
+  ```text
+  /xalicrates edits
+  /xalicrates edits inspect <id>
+  /xalicrates edits apply <id>
+  ```
 
-### Old physical keys do not work after migrating
-- **Cause**: Keys from SpecializedCrates, CrazyCrates, or ExcellentCrates lack XaliCrates PDC tags and database serials.
-- **Fix**: Temporarily disable PDC checks in `config.yml` during transition (or exchange old keys via `/xalicrates give`), then set `require-pdc-tag: true` again to restore anti-dupe protection:
+- If you use direct HTTP mode (`editor.enabled: true`) behind Caddy or Nginx, enable `trust-proxy: true`. The proxy must connect from a loopback address such as `127.0.0.1` (a non-loopback Docker bridge will not match). If your proxy also sits behind Cloudflare, enable **both** `trust-proxy: true` and `trust-cloudflare: true`:
 
   **File:** `plugins/XaliCrates/config.yml`
   ```yaml
-  keys:
-    require-pdc-tag: false
-    require-lore: true
-    require-enchants: false
+  editor:
+    enabled: true
+    trust-proxy: true
+    # Requires trust-proxy: true as well when behind Cloudflare
+    trust-cloudflare: true
   ```
 
-### Migrated crate reports an `item.nbt` warning
-- **Cause**: Legacy NBT strings are preserved under `item.nbt` for reference only; XaliCrates does not apply raw legacy NBT directly.
-- **Fix**: Recreate the item in-game, assign it to the reward via `/xalicrates editor` (storing Paper `data` Base64 item bytes), and remove the `nbt:` line.
+- If you use the default encrypted relay, make sure `editor.relay.trust-ip: true` is still enabled.
 
----
+### Encrypted Relay Fails to Connect
+
+**Why this happens:** Your server's firewall or container network is blocking outbound HTTPS connections to `https://crate.xali.to/relay`.
+
+**How to fix it:** Allow outbound HTTPS to `crate.xali.to`, or switch to direct HTTP mode (`editor.enabled: true` with `editor.public-url`) behind Caddy or Nginx. See [Web Editor and Migration](Web-Editor-and-Migration).
+
+## Migration
+
+### Old Physical Keys Stop Working After Migrating
+
+**Why this happens:** Keys from SpecializedCrates, CrazyCrates, or ExcellentCrates do not carry XaliCrates' hidden item tag (PDC) or tracked serial IDs.
+
+**How to fix it:** Temporarily turn off hidden-tag checks in `config.yml` while players spend their old keys (or swap them with `/xalicrates give`). Once done, set `require-pdc-tag: true` again to restore anti-dupe protection:
+
+**File:** `plugins/XaliCrates/config.yml`
+```yaml
+keys:
+  require-pdc-tag: false
+  require-lore: true
+  require-enchants: false
+```
+
+### Migrated Crate Shows an `item.nbt` Warning
+
+**Why this happens:** Old raw item data (NBT) strings from your previous plugin are kept under `item.nbt` as a reminder only. XaliCrates does not apply old raw NBT directly.
+
+**How to fix it:** Rebuild the item in-game, assign it to the reward in `/xalicrates editor`, and delete the leftover `nbt:` line.
 
 ## Extensions
 
-### Extension stays `Waiting` in `/xalicrates extensions`
-- **Cause**: One or more plugins listed in `CrateExtension.requiredPlugins` are not enabled.
-- **Fix**: Install and enable the missing plugin; the extension registers automatically once enabled.
+### Extension Stays `waiting` in `/xalicrates extensions`
 
-### Extension fails with `NoClassDefFoundError` or `LinkageError`
-- **Cause**: The jar shaded `xali-crates-api`, Paper/Folia, or Kotlin stdlib, or the `CrateExtension` subclass references uninstalled third-party plugin types in its fields or method signatures.
-- **Fix**: Mark `net.xalitoria.crates:api`, Paper/Folia, and Kotlin as `compileOnly`, and isolate third-party plugin references inside helper classes instantiated only in `register()`. See [Extensions](Extensions).
+**Why this happens:** One or more plugins listed in the extension's required-plugins list (`CrateExtension.requiredPlugins`) are not enabled yet.
 
-### Extension jar reports "no class that extends CrateExtension"
-- **Cause**: The class is abstract, lacks a public no-arg constructor (or Kotlin `object`), or `META-INF/services/net.xalitoria.crates.CrateExtension` contains a misspelled class name.
-- **Fix**: Fix the class declaration or service file, rebuild the jar, and run:
-  ```text
-  /xalicrates extensions reload
-  ```
+**How to fix it:** Install and enable the missing plugin. The extension registers automatically once it loads.
 
----
+### Extension Fails with `NoClassDefFoundError` or `LinkageError`
+
+**Why this happens:** The extension jar bundled a duplicate copy of `xali-crates-api`, Paper/Folia, or the Kotlin standard library (causing a class conflict). It can also happen if the extension's main class uses classes from an uninstalled plugin directly.
+
+**How to fix it:** Mark `net.xalitoria.crates:api`, Paper/Folia, and Kotlin as `compileOnly` / `provided`, and keep optional plugin classes inside helper classes created only inside `register()`. See [Extensions](Extensions).
+
+### Extension Jar Says "No Class That Extends CrateExtension"
+
+**Why this happens:** The extension class is abstract, lacks a public no-arg constructor, or `META-INF/services/net.xalitoria.crates.CrateExtension` has a typo.
+
+**How to fix it:** Fix the class or service file, rebuild the jar, and run:
+
+```text
+/xalicrates extensions reload
+```
 
 ## Configuration Errors and Reload Safety
 
-On `/xalicrates reload`, XaliCrates keeps the previous valid version of any broken crate or animation active in memory so players are not disrupted. Inspect problems with:
+### A Broken Crate File Fails to Load on `/xalicrates reload`
+
+**Why this happens:** A YAML syntax error, invalid key name, or missing required value stopped the file from loading. To protect players, XaliCrates keeps the last working version of a broken **crate** active in memory until you fix it (broken **animations** are dropped until fixed).
+
+**How to fix it:** Inspect exact file and line errors with:
 
 ```text
 /xalicrates errors
 /xalicrates info <crate>
 ```
 
-For database or Folia threading issues, enable debug logging temporarily before reviewing `logs/latest.log` and filing a report at [GitHub Issues](https://github.com/Xalitoria/xali-crates/issues):
-
-```text
-/xalicrates debug on
-```
-
-See [Configuration](Configuration) for the full list of validation checks.
+See [Configuration](Configuration) for the full list of validation warnings.
