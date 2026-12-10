@@ -4,12 +4,12 @@ XaliCrates is a Folia-safe crate plugin for Paper and Folia servers. It provides
 
 ## Features
 
-- **Anti-dupe physical and virtual keys**: Each physical key carries a unique database serial spent atomically (`UPDATE ... WHERE state = 'ACTIVE'`). Copied, forged, and revoked keys are rejected and reported to staff. Supports virtual keys, shared keys (`accepted-keys`), and dropped-item protection (`invulnerable`, `no-despawn`, `void-rescue`).
-- **Crate types**: Static placed crates (blocks, entities, or Nexo/ItemsAdder single- and multi-block custom furniture), dynamic place-and-open crates, mining lucky chests, and multi-crates.
-- **Reward engine**: Weighted pools, rarity tiers, guaranteed rewards, fallback rewards, repeat rolls, linked rewards, pre-filled shulker rewards, per-player (`max-wins`) and global (`global-max-wins`) win caps, permission luck multipliers, multi-reward `bonus-chances` (`OVERALL`, `CHAINED`, `INDEPENDENT`), and post-roll Claim/Reroll GUIs with linear or exponential cost scaling.
-- **Animations and effects**: `instant` plus 11 editable animations (`open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`), 9-column `STAGES` grid animations, in-place inventory titles, `PRE_OPEN` and `OPEN` effects, ambient particles, and multi-provider holograms.
-- **Editors and migration**: In-game editor (`/xalicrates editor`), encrypted-relay web editor (`/xalicrates web`, `/xalicrates share`), and built-in migrators for SpecializedCrates, CrazyCrates, and ExcellentCrates.
-- **Extensibility**: Pure Java/Bukkit API (`net.xalitoria.crates`) with 15 Bukkit events, plus standalone extension jars in `plugins/XaliCrates/extensions/*.jar`.
+- **Anti-dupe keys** — Physical keys carry unique database serials spent atomically (`UPDATE ... WHERE state = 'ACTIVE'`), plus virtual keys, shared `accepted-keys`, and dropped-item protection.
+- **Crate types** — Static world crates (blocks, entities, or Nexo/ItemsAdder custom furniture), dynamic hand-opened crates, mining lucky chests, and multi-crates.
+- **Reward engine** — Weighted pools, rarity tiers, guaranteed/fallback/linked rewards, win caps, permission luck multipliers, multi-reward `bonus-chances`, and post-roll Claim/Reroll GUIs.
+- **Animations and effects** — `instant` plus 11 built-in animations (`csgo`, `roulette`, `slot-machine`, `starburst`, etc.), 9-column `STAGES` grids, ambient particles, and auto-detected holograms.
+- **Editors and migration** — In-game editor (`/xalicrates editor`), encrypted browser editor (`/xalicrates web`), and migrators for SpecializedCrates, CrazyCrates, and ExcellentCrates.
+- **Extensibility** — Pure Java/Bukkit API (`net.xalitoria.crates`) with 15 Bukkit events, plus standalone extension jars in `plugins/XaliCrates/extensions/*.jar`.
 
 ## Dependencies
 
@@ -26,27 +26,50 @@ XaliCrates is a Folia-safe crate plugin for Paper and Folia servers. It provides
 ## Quick Start
 
 1. Install **XaliMenu** (`0.8.0+`) and **XaliCrates** (`0.10.1`) on Paper or Folia `26.x` with Java `25`. See [Installation](Installation).
-2. Start the server once to generate `config.yml`, `language/en-us.yml`, starter crates and animations, and the menus in `plugins/XaliCrates/menus/`.
-3. Edit crates in-game with `/xalicrates editor` or in a browser with `/xalicrates web`.
-4. Look at a block or Nexo/ItemsAdder furniture and place a crate:
-   ```text
-   /xalicrates set <crate>
-   ```
-5. Issue a test key and open the crate:
-   ```text
-   /xalicrates give <player> <crate> 1 physical
-   ```
-   Use `virtual` instead of `physical` to test opening via `/xalicrates`.
+2. Start the server once to generate `config.yml`, starter crates, animations, and menus in `plugins/XaliCrates/menus/`.
+3. Define a crate in YAML (or use `/xalicrates editor` / `/xalicrates web`):
 
-## Contents
+**File:** `plugins/XaliCrates/crates/vote.yml`
+```yaml
+enabled: true
+display-name: "&a&lVote Crate"
+obtain: STATIC
+opening:
+  animation: csgo
+  full-inventory: REDEEM
+rewards:
+  diamonds:
+    weight: 70.0
+    rarity: common
+    display-item: { material: diamond, amount: 4, name: "&b4x Diamonds" }
+    give-item: { enabled: true }
+  emerald_block:
+    weight: 30.0
+    rarity: rare
+    display-item: { material: emerald_block, amount: 2, name: "&a2x Emerald Blocks" }
+    give-item: { enabled: true }
+```
 
-- **[Installation](Installation)** — Requirements, installation, optional hooks, SQLite/MariaDB/MySQL setup, shipped menus, and building from source.
-- **[Configuration](Configuration)** — Single-server and multi-server `config.yml` examples, full key reference, language files, and `/xalicrates errors`.
-- **[Crates and Rewards](Crates-and-Rewards)** — Crate types, keys, ground-item protection, items, weights, win caps, luck, bonus rolls, rerolls, menus, holograms, lucky chests, and behaviors.
-- **[Animations and Effects](Animations-and-Effects)** — Built-in animations, procedural presets, `STAGES` grids, in-place titles, `PRE_OPEN`/`OPEN`/tier effects, ambient particles, and extension presets.
-- **[Web Editor and Migration](Web-Editor-and-Migration)** — Live web editor ([crate.xali.to](https://crate.xali.to)), relay vs direct HTTP, `/xalicrates share` & `/xalicrates edits`, in-game editor, and plugin migrators.
-- **[Commands and Permissions](Commands-and-Permissions)** — Command reference, common examples, flags, permission nodes, and LuckPerms setup.
-- **[Placeholders](Placeholders)** — PlaceholderAPI `%xcrates_...%` reference, usage examples, built-in `{player_...}` tokens, reward tokens, and `SafeFiller`.
-- **[Public API](Public-API)** — Gradle/Maven setup, `XaliCratesApi` methods, snapshot models, 15 Bukkit events, Kotlin/Java examples, and Folia rules.
-- **[Extensions](Extensions)** — Standalone extension jars in `plugins/XaliCrates/extensions/*.jar` for custom animations, effects, behaviors, and listeners.
-- **[Troubleshooting](Troubleshooting)** — Cause and fix entries for menus, keys, holograms, furniture, web editor, migration, and extensions.
+4. Reload, look at a block to bind the crate, and test with a physical or virtual key:
+
+```text
+/xalicrates reload
+/xalicrates set vote
+/xalicrates give Steve vote 1 physical
+/xalicrates give Steve vote 1 virtual
+```
+
+## Documentation
+
+| Page | Covers |
+|---|---|
+| [Installation](Installation) | Requirements, optional hooks, SQLite/MariaDB/MySQL setup, shipped menus, and building from source. |
+| [Configuration](Configuration) | Single-server and multi-server `config.yml` examples, full key reference, language files, and `/xalicrates errors`. |
+| [Crates and Rewards](Crates-and-Rewards) | Crate types, serialized keys, win caps, luck multipliers, bonus rolls, rerolls, holograms, and lucky chests. |
+| [Animations and Effects](Animations-and-Effects) | Built-in animations, procedural presets, `STAGES` grids, `PRE_OPEN`/`OPEN` effects, and ambient particles. |
+| [Web Editor and Migration](Web-Editor-and-Migration) | Browser editor ([crate.xali.to](https://crate.xali.to)), relay vs. direct HTTP, `/xalicrates share`, and plugin migrators. |
+| [Commands and Permissions](Commands-and-Permissions) | Command reference, common examples, flags, permission nodes, and LuckPerms setup. |
+| [Placeholders](Placeholders) | PlaceholderAPI `%xcrates_...%` reference, scoreboard/hologram examples, reward tokens, and `SafeFiller`. |
+| [Public API](Public-API) | Gradle/Maven setup, `XaliCratesApi`, snapshot models, 15 Bukkit events, Kotlin/Java examples, and Folia rules. |
+| [Extensions](Extensions) | Standalone jars in `plugins/XaliCrates/extensions/*.jar` for custom animations, effects, and behaviors. |
+| [Troubleshooting](Troubleshooting) | Cause-and-fix recipes for menus, keys, holograms, furniture, web editor, migration, and extensions. |

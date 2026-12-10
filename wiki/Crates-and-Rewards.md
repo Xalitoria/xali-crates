@@ -298,16 +298,20 @@ cost(n) = cost * (cost-scale ^ n) + (cost-step * n)
 
 ### XaliMenu
 
-XaliCrates registers four catalogs, five actions, three conditions, and one item source:
+XaliCrates registers catalogs, actions, conditions, and an item source for custom XaliMenu layouts:
 
-- **Catalogs**:
-  - `xalicrates:crates` (`multi-crate`, `enabled-only`, `owned-only`) — `id`, `name`, `material`, `keys`, `physical_keys`, `total_keys`, `crates`, `cost`, `cooldown`, `can_open`, `reward_count`.
-  - `xalicrates:rewards` (`crate`, `include-fallback`) — `id`, `crate`, `name`, `material`, `chance`, `base_chance`, `weight`, `rarity`, `rarity_name`, `guaranteed`, `wins`, `max_wins`, `remaining_wins`, `global_wins`, `global_max_wins`, `obtainable`.
-  - `xalicrates:keys` (`only-owned`) — `id`, `name`, `material`, `keys`, `physical_keys`, `crates`.
-  - `xalicrates:history` (`limit`) — `crate`, `rewards`, `time`, `virtual`, `material`.
-- **Actions**: `xalicrates:open` (`crate`, `skip-animation`, `virtual`), `xalicrates:preview` (`crate`), `xalicrates:claim-key` (`crate`, `amount`), `xalicrates:deposit-key` (`crate`, `amount`), `xalicrates:toggle-lucky`.
-- **Conditions**: `xalicrates:has-key` (`crate`, `amount`, `virtual-only`, `physical-only`), `xalicrates:can-open` (`crate`), `xalicrates:on-cooldown` (`crate`).
-- **ItemSource**: `xalicrates:crate/<id>`, `xalicrates:key/<id>`, `xalicrates:reward/<crate>/<reward>` (display-only; no live serial or PDC tags).
+| Extension Kind | IDs and Parameters |
+|---|---|
+| **Catalogs** | `xalicrates:crates` (`multi-crate`, `enabled-only`, `owned-only`), `xalicrates:rewards` (`crate`, `include-fallback`), `xalicrates:keys` (`only-owned`), `xalicrates:history` (`limit`) |
+| **Actions** | `xalicrates:open` (`crate`, `skip-animation`, `virtual`), `xalicrates:preview` (`crate`), `xalicrates:claim-key` (`crate`, `amount`), `xalicrates:deposit-key` (`crate`, `amount`), `xalicrates:toggle-lucky` |
+| **Conditions** | `xalicrates:has-key` (`crate`, `amount`, `virtual-only`, `physical-only`), `xalicrates:can-open` (`crate`), `xalicrates:on-cooldown` (`crate`) |
+| **Item source** | `xalicrates:crate/<id>`, `xalicrates:key/<id>`, `xalicrates:reward/<crate>/<reward>` (display-only; no live serial or PDC tags) |
+
+**Catalog fields**:
+- `xalicrates:crates`: `id`, `name`, `material`, `keys`, `physical_keys`, `total_keys`, `crates`, `cost`, `cooldown`, `can_open`, `reward_count`
+- `xalicrates:rewards`: `id`, `crate`, `name`, `material`, `chance`, `base_chance`, `weight`, `rarity`, `rarity_name`, `guaranteed`, `wins`, `max_wins`, `remaining_wins`, `global_wins`, `global_max_wins`, `obtainable`
+- `xalicrates:keys`: `id`, `name`, `material`, `keys`, `physical_keys`, `crates`
+- `xalicrates:history`: `crate`, `rewards`, `time`, `virtual`, `material`
 
 Per-crate `menus:` overrides:
 - `menus.preview`: Custom preview menu ID.
