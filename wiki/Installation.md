@@ -102,19 +102,13 @@ XaliCrates uses Gradle `9.9.2` (via wrapper), Kotlin `2.4.21`, and Java `25`.
 user $ git clone https://github.com/Xalitoria/xali-crates.git
 user $ cd xali-crates
 user $ ./gradlew :paper:shadowJar
+user $ ./gradlew test
 ```
 
-If you are building inside the multi-repo Xali workspace, run from the workspace root:
+The shaded plugin jar is written to `paper/build/libs/xali-crates-<version>-paper.jar`. To regenerate the web editor's `schema.json` after modifying configuration models or KDoc comments:
 
 ```console
-user $ ./gradlew :crates:paper:shadowJar
-user $ ./gradlew :crates:test
-```
-
-The shaded plugin jar is written to `build/libs/` (or `build/libs/crates/` in the workspace). To regenerate the web editor's `schema.json` after modifying configuration models or KDoc comments:
-
-```console
-user $ ./gradlew :crates:editor:schema
+user $ ./gradlew :editor:schema
 ```
 
 ## Next Steps
