@@ -1,11 +1,12 @@
 # Extensions
 
-XaliCrates supports standalone hot-reloadable code extensions placed in `plugins/XaliCrates/extensions/*.jar` — using the same architecture as XaliMenu extensions. Extensions require **no `plugin.yml` or `paper-plugin.yml`**, can depend on other plugins cleanly, and register custom animations, opening/pre-open effects, ambient world effects, crate behaviors, and Bukkit event listeners.
+XaliCrates loads standalone, hot-reloadable extension jars from `plugins/XaliCrates/extensions/*.jar`. Extensions require no `plugin.yml` or `paper-plugin.yml` and can register custom animations, opening/pre-open effects, ambient world effects, crate behaviors, and Bukkit listeners.
 
 ## Project Setup
 
-Compile against `net.xalitoria.crates:api:0.10.1` and Paper/Folia as `compileOnly`. **Never shade** `xali-crates-api`, Paper/Folia, or the Kotlin runtime (Paper/XaliCrates provides them on the parent classloader).
+Declare `net.xalitoria.crates:api:0.10.1` and Paper/Folia as `compileOnly`. Never shade `xali-crates-api`, Paper/Folia, or the Kotlin standard library.
 
+**File:** `build.gradle.kts`
 ```kotlin
 plugins {
     kotlin("jvm") version "2.4.21"
@@ -27,7 +28,7 @@ dependencies {
 
 ## Subclassing `CrateExtension`
 
-Create a subclass of `net.xalitoria.crates.CrateExtension` (with a public no-arg constructor, or a Kotlin `object` with public static `INSTANCE`):
+Extend `net.xalitoria.crates.CrateExtension` with a public no-arg constructor (or a Kotlin `object` exposing public static `INSTANCE`):
 
 ```kotlin
 package com.example.cinematic
@@ -40,17 +41,14 @@ class CinematicExtension : CrateExtension() {
     override val author = "YourName"
     override val version = "1.0.0"
 
-    // Optional: wait until these Bukkit plugins are enabled before calling register()
     override val requiredPlugins = listOf("PlaceholderAPI")
-
-    // Optional: extra runtime gate checked before register()
     override fun canRegister(): Boolean = true
 
     override fun register(context: CrateExtensionContext) {
         context.registerAnimation("meteor") { ctx -> MeteorAnimation(ctx) }
         context.registerEffect("beam") { ctx -> playBeam(ctx) }
         context.registerAmbientEffect("halo") { ctx -> tickHalo(ctx) }
-        context.registerBehavior("pity", PityBehavior(context))
+        context.registerBehavior("pity", PityBehavior())
         context.registerListener(CinematicListener())
     }
 
@@ -59,27 +57,25 @@ class CinematicExtension : CrateExtension() {
     }
 
     override fun unregister() {
-        // Clean up tasks, caches, or temporary resources when unloaded/reloaded
+        // Clean up tasks, caches, or temporary state
     }
 }
 ```
 
-### Discovery and Naming Rules
+### Discovery and Lifecycle Rules
 
-- **Discovery**: Place the fully qualified class name(s) in `META-INF/services/net.xalitoria.crates.CrateExtension`, or omit the service file and XaliCrates automatically scans top-level `.class` entries in the jar for concrete `CrateExtension` subclasses.
-- **Identifier regex**: Must match `[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*` (lowercase letters, digits, `_`, `-`, `.`). Duplicate identifiers across jars are rejected.
-- **Registration namespacing**: Every hook registered on `CrateExtensionContext` is automatically namespaced as `<identifier>:<name>` (where `<name>` uses lowercase letters, digits, `_`, `-`, `.`, `/`).
-- **Data folder**: `context.dataFolder` points to `plugins/XaliCrates/extensions/<identifier>/`.
-- **Plugin dependency lifecycle**: If a plugin listed in `requiredPlugins` is not yet enabled, the extension stays in `Waiting` state and registers automatically when that plugin enables. If a required plugin disables later, the extension cleanly unregisters and returns to `Waiting`.
-- **Third-party plugin classes**: Keep classes from an optional or required third-party plugin **out** of your `CrateExtension` subclass's own fields and method signatures (put them in helper classes created inside `register()`) so `NoClassDefFoundError` never occurs while checking `requiredPlugins`.
+- **Discovery**: List the fully qualified class name(s) in `META-INF/services/net.xalitoria.crates.CrateExtension`, or omit the file to let XaliCrates scan top-level `.class` entries for concrete `CrateExtension` subclasses.
+- **Identifier regex**: Must match `[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*`. Duplicate identifiers across jars are rejected.
+- **Namespacing**: Hooks registered via `CrateExtensionContext` become `<identifier>:<name>` (`<name>` allows lowercase letters, digits, `_`, `-`, `.`, `/`).
+- **Data directory**: `context.dataFolder` points to `plugins/XaliCrates/extensions/<identifier>/`.
+- **Plugin dependencies**: If a plugin in `requiredPlugins` is not enabled yet, the extension stays `Waiting` and registers automatically when that plugin enables. If the plugin later disables, the extension unregisters and returns to `Waiting`.
+- **Class isolation**: Keep third-party plugin types out of the `CrateExtension` subclass's own fields and method signatures (place them in helper classes created inside `register()`) to prevent `NoClassDefFoundError` during `requiredPlugins` checks.
 
 ---
 
-## Building Each Hook Type
+## Hook Implementations
 
 ### 1. Custom Animations (`CrateAnimationFactory` & `CrateAnimationSession`)
-
-Go beyond chest inventories with 3D `Display` entities, particle beams, bossbars, sound sequences, or guarded custom GUIs:
 
 ```kotlin
 import net.xalitoria.crates.AnimationContext
@@ -87,22 +83,20 @@ import net.xalitoria.crates.CrateAnimationSession
 import org.bukkit.Particle
 import org.bukkit.entity.Display
 import org.bukkit.entity.ItemDisplay
-import org.bukkit.entity.Player
 
 class MeteorAnimation(private val ctx: AnimationContext) : CrateAnimationSession() {
     private var display: ItemDisplay? = null
 
     override fun start() {
-        val rewards = ctx.rollOpening() // Respects reward-count, guaranteed, bonus-chances, luck & win caps
+        val rewards = ctx.rollOpening()
         val primary = rewards.firstOrNull()
         val loc = ctx.getLocation().add(0.5, 2.0, 0.5)
 
-        val entity = loc.world?.spawn(loc, ItemDisplay::class.java) { d ->
+        display = loc.world?.spawn(loc, ItemDisplay::class.java) { d ->
             d.setItemStack(primary?.let { ctx.getRewardItem(it.id) })
             d.billboard = Display.Billboard.CENTER
-            ctx.tagTemporaryEntity(d) // Automatically cleaned up on crash/chunk-reload/restart
+            ctx.tagTemporaryEntity(d)
         }
-        display = entity
 
         ctx.player.scheduler.runDelayed(ctx.plugin, { _ ->
             if (!ctx.isFinished()) {
@@ -112,7 +106,6 @@ class MeteorAnimation(private val ctx: AnimationContext) : CrateAnimationSession
         }, null, 40L)
     }
 
-    // Keep dynamic/lucky chest blocks in the world until the animation finishes
     override fun keepsPlacedBlockUntilComplete(): Boolean = true
 
     override fun onFinish(immediate: Boolean, deferred: Boolean) {
@@ -122,15 +115,15 @@ class MeteorAnimation(private val ctx: AnimationContext) : CrateAnimationSession
 }
 ```
 
-Key `AnimationContext` helpers:
-- Rolling: `rollReward()`, `rollReward(excludeIds)`, `rollOpening()`, `getEligibleRewards()`, `getRewardItem(rewardId)`.
-- Guarded GUIs: `createGuardedInventory(size, title)`, `markGuiItem(item)`, `updateInventoryTitle(title)` (in-place update without cursor reset), plus session callbacks `onInventoryClick(slot)` and `onInventoryClose(player)` (return `true` to allow closing/skipping).
-- Completion: call `complete(rewardIds)` or `completeWithRolled()` once done; check `isFinished()` in scheduled tasks. Always clean up spawned entities and tasks inside `onFinish(immediate, deferred)` so disconnects, deaths, and reloads leave nothing behind.
-- Safety: call `tagTemporaryEntity(entity)` on every temporary entity so XaliCrates removes any orphans if the server crashes.
+Key `AnimationContext` methods:
+- **Rolling**: `rollReward()`, `rollReward(excludeIds)`, `rollOpening()`, `getEligibleRewards()`, `getRewardItem(rewardId)`.
+- **Guarded GUIs**: `createGuardedInventory(size, title)`, `markGuiItem(item)`, `updateInventoryTitle(title)` (in-place update), plus session callbacks `onInventoryClick(slot)` and `onInventoryClose(player)` (return `true` to allow closing/skipping).
+- **Completion**: Call `complete(rewardIds)` or `completeWithRolled()` once done; guard delayed tasks with `isFinished()`; clean up entities and tasks in `onFinish(immediate, deferred)`.
+- **Crash cleanup**: Call `tagTemporaryEntity(entity)` on every temporary entity so orphans are removed after a crash or restart.
 
 ### 2. Custom Effects (`CrateEffect`)
 
-Triggered from `effects.custom` or `tiers.<rarity>.custom` during either `PRE_OPEN` or `OPEN`:
+Triggered from `effects.custom` or `tiers.<rarity>.custom` (`PRE_OPEN` or `OPEN`):
 
 ```kotlin
 context.registerEffect("beam") { ctx ->
@@ -143,7 +136,7 @@ context.registerEffect("beam") { ctx ->
 
 ### 3. Ambient World Effects (`AmbientCrateEffect`)
 
-Ticked on each placed crate's owning region thread every `particles.tick-interval` ticks:
+Ticked on the placed crate's owning region thread every `particles.tick-interval` ticks:
 
 ```kotlin
 context.registerAmbientEffect("halo") { ctx ->
@@ -155,8 +148,6 @@ context.registerAmbientEffect("halo") { ctx ->
 ```
 
 ### 4. Custom Crate Behaviors (`CrateBehavior`)
-
-Attach reusable gameplay logic (such as pity counters, streak milestones, custom eligibility gates, or custom reward delivery) to any crate:
 
 ```kotlin
 import net.xalitoria.crates.BehaviorCompleteContext
@@ -173,7 +164,7 @@ class PityBehavior : CrateBehavior() {
     override fun checkOpen(context: BehaviorOpenContext): BehaviorResult {
         val minLevel = context.settings["min-level"]?.toIntOrNull() ?: 0
         if (context.player.level < minLevel && !context.isForce) {
-            return BehaviorResult.deny("&cYou need level $minLevel to open this crate.")
+            return BehaviorResult.deny("&cLevel $minLevel is required to open this crate.")
         }
         return BehaviorResult.allow()
     }
@@ -196,18 +187,16 @@ class PityBehavior : CrateBehavior() {
 }
 ```
 
-All `CrateBehavior` hooks: `checkOpen`, `onInteract` (return `true` to consume click), `modifyWeight`, `onPreOpen`, `onRewardDeliver` (return `true` to replace default delivery), `onOpenComplete`, `onPlace`, and `onRemove`.
+All `CrateBehavior` methods: `checkOpen`, `onInteract` (return `true` to consume click), `modifyWeight`, `onPreOpen`, `onRewardDeliver` (return `true` to replace default delivery), `onOpenComplete`, `onPlace`, `onRemove`.
 
 ---
 
 ## Wiring Extensions in YAML
 
-Reference registered hooks directly in `crates/<id>.yml` or `animations/<id>.yml`:
-
+**File:** `plugins/XaliCrates/crates/mythic.yml`
 ```yaml
-# crates/mythic.yml
 opening:
-  animation: "cinematic:meteor" # Or reference an animations/<preset>.yml with type: EXTENSION
+  animation: "cinematic:meteor" # Or reference an animations/<preset>.yml (type: EXTENSION)
   animation-settings:
     height: "14"
 
@@ -232,14 +221,16 @@ behaviors:
       threshold: "25"
 ```
 
+See [Extension Animation Presets](Animations-and-Effects#extension-animation-presets) for reusable animation presets and [Public API](Public-API) for registering hooks from a standard Bukkit plugin.
+
 ---
 
 ## Managing Extensions In-Game
 
-All extension management commands require `xalicrates.admin`:
+Requires `xalicrates.admin`:
 
 | Command | Action |
 |---|---|
-| `/xalicrates extensions` or `/xalicrates extensions list` | Lists every discovered extension jar with its state (`Registered`, `Waiting`, `Skipped`, or `Failed`) and any broken-jar problems. |
-| `/xalicrates extensions info <id>` | Displays version, author, state, and every animation, effect, ambient effect, and behavior registered by `<id>`. |
-| `/xalicrates extensions reload` | Unregisters all loaded extensions, closes old classloaders, rescans `plugins/XaliCrates/extensions/*.jar`, and registers all extensions fresh without restarting the server. |
+| `/xalicrates extensions` or `/xalicrates extensions list` | Lists extension jars with state (`Registered`, `Waiting`, `Skipped`, `Failed`) and load errors. |
+| `/xalicrates extensions info <id>` | Displays version, author, state, and registered animations, effects, ambient effects, and behaviors. |
+| `/xalicrates extensions reload` | Unregisters all extensions, closes old classloaders, rescans `plugins/XaliCrates/extensions/*.jar`, and registers fresh without restarting. |
