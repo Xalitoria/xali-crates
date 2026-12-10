@@ -6,9 +6,9 @@ This page covers server requirements, plugin installation, optional hooks, datab
 
 | Requirement | Details |
 |---|---|
-| **Server platform** | Paper or Folia `26.x` (`api-version: 26.2`, `folia-supported: true`, `load: POSTWORLD`) |
+| **Server platform** | [Paper](https://papermc.io/downloads/paper) or [Folia](https://papermc.io/software/folia) `26.x` (`api-version: 26.2`, `folia-supported: true`, `load: POSTWORLD`) |
 | **Java runtime** | Java `25` |
-| **Required plugin** | **XaliMenu** `0.8.0` or newer (`load: BEFORE`) |
+| **Required plugin** | **[XaliMenu](https://wiki.xalitoria.com/xali-menu/)** `0.8.0` or newer (`load: BEFORE`) |
 
 > [!IMPORTANT]
 > XaliCrates requires **XaliMenu** (`0.8.0+`) to start. XaliMenu renders all player-facing menus (crates hub, multi-crates, reward previews, virtual keys, and history). Admin editor screens are Bukkit inventories built into XaliCrates.

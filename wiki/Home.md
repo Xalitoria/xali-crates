@@ -15,13 +15,13 @@ XaliCrates is a Folia-safe crate plugin for Paper and Folia servers. It provides
 
 | Plugin | Requirement | Purpose |
 |---|---|---|
-| **XaliMenu** (`0.8.0+`) | **Required** | Renders all player menus (`xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys`, `xalicrates:history`). |
-| **XaliRedeem** | Optional | Stores overflow items (`full-inventory: REDEEM`), `redeem.mode: ALWAYS` rewards, and static vouchers. |
-| **Vault** / **VaultUnlocked** | Optional | Economy costs for openings and rerolls (VaultUnlocked adds multi-currency support). |
-| **PlaceholderAPI** | Optional | Registers `%xcrates_...%` and expands external placeholders in crate text, titles, items, and holograms. |
-| **Nexo** / **ItemsAdder** | Optional | Custom items (`nexo:`, `itemsadder:`, `ia:`), title glyphs, custom blocks, and single/multi-block furniture crates. |
-| **HeadDatabase** | Optional | Custom player heads via `hdb:<id>` or `headdatabase:<id>`. |
-| **DecentHolograms** / **CMI** / **HolographicDisplays** / **PacketEvents** / **ProtocolLib** | Optional | Crate holograms (`holograms.provider: AUTO` selects the first installed provider, or falls back to Paper's native `TextDisplay`). |
+| **[XaliMenu](https://wiki.xalitoria.com/xali-menu/)** (`0.8.0+`) | **Required** | Renders all player menus (`xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys`, `xalicrates:history`). |
+| **[XaliRedeem](https://wiki.xalitoria.com/xali-redeem/)** | Optional | Stores overflow items (`full-inventory: REDEEM`), `redeem.mode: ALWAYS` rewards, and static vouchers. |
+| **[Vault](https://www.spigotmc.org/resources/vault.34315/)** / **[VaultUnlocked](https://modrinth.com/plugin/vaultunlocked)** | Optional | Economy costs for openings and rerolls (VaultUnlocked adds multi-currency support). |
+| **[PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI)** | Optional | Registers `%xcrates_...%` and expands external placeholders in crate text, titles, items, and holograms. |
+| **[Nexo](https://polymart.org/product/6901/nexo)** / **[ItemsAdder](https://www.spigotmc.org/resources/itemsadder.73355/)** | Optional | Custom items (`nexo:`, `itemsadder:`, `ia:`), title glyphs, custom blocks, and single/multi-block furniture crates. |
+| **[HeadDatabase](https://www.spigotmc.org/resources/head-database.14280/)** | Optional | Custom player heads via `hdb:<id>` or `headdatabase:<id>`. |
+| **[DecentHolograms](https://modrinth.com/plugin/decentholograms)** / **[CMI](https://www.spigotmc.org/resources/cmi-298-commands-insane-kits-portals-essentials-economy-mysql-sqlite-much-more.3742/)** / **[HolographicDisplays](https://github.com/filoghost/HolographicDisplays)** / **[PacketEvents](https://modrinth.com/plugin/packetevents)** / **[ProtocolLib](https://github.com/dmulloy2/ProtocolLib/releases)** | Optional | Crate holograms (`holograms.provider: AUTO` selects the first installed provider, or falls back to Paper's native `TextDisplay`). |
 
 ## Quick Start
 
@@ -73,3 +73,10 @@ rewards:
 | [Public API](Public-API) | Gradle/Maven setup, `XaliCratesApi`, snapshot models, 15 Bukkit events, Kotlin/Java examples, and Folia rules. |
 | [Extensions](Extensions) | Standalone jars in `plugins/XaliCrates/extensions/*.jar` for custom animations, effects, and behaviors. |
 | [Troubleshooting](Troubleshooting) | Cause-and-fix recipes for menus, keys, holograms, furniture, web editor, migration, and extensions. |
+
+## External Resources
+
+- **Web Editor**: [crate.xali.to](https://crate.xali.to) (hosted live crate and animation editor)
+- **GitHub**: [Xalitoria/xali-crates](https://github.com/Xalitoria/xali-crates) ([Releases](https://github.com/Xalitoria/xali-crates/releases), [Issues](https://github.com/Xalitoria/xali-crates/issues), [License](https://github.com/Xalitoria/xali-crates/blob/main/LICENSE))
+- **Maven Repository**: [maven.xali.host/releases](https://maven.xali.host/releases) (`net.xalitoria.crates:api`)
+- **Documentation**: [PaperMC Docs](https://docs.papermc.io/paper/), [Adventure MiniMessage](https://docs.advntr.dev/minimessage/format.html), [PlaceholderAPI Wiki](https://wiki.placeholderapi.com/), [Nexo Docs](https://docs.nexomc.com/), [ItemsAdder Docs](https://itemsadder.devs.beer/), [DecentHolograms](https://modrinth.com/plugin/decentholograms)
