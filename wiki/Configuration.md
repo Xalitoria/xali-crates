@@ -1,6 +1,14 @@
 # Configuration
 
-All configuration files live inside `plugins/XaliCrates/`. Missing files are generated on startup, and existing files are never overwritten unless you save changes through an editor or toggle command.
+All XaliCrates config files live in `plugins/XaliCrates/`. Missing files are created when the server starts, and existing files stay untouched unless you save through an editor or toggle command.
+
+> [!TIP]
+> **Most servers only change these settings:**
+> - `database` — Switch from SQLite to MariaDB/MySQL only if you run a multi-server network.
+> - `keys.source` and `keys.protection` — Pick physical vs virtual keys and protect dropped keys from lava or despawning.
+> - `crates.full-inventory` — Send overflow prizes to XaliRedeem (`REDEEM`), drop them (`DROP`), or block opening (`DENY`).
+> - `history.max-per-player` — Set to `0` if you want full lifetime leaderboard counts.
+> - `luck` — Give donor ranks better odds on rare tiers.
 
 ## File Layout
 
@@ -9,7 +17,7 @@ All configuration files live inside `plugins/XaliCrates/`. Missing files are gen
 | `plugins/XaliCrates/config.yml` | Global settings for databases, keys, crates, menus, holograms, particles, leaderboards, luck, and the web editor. |
 | `plugins/XaliCrates/language/<lang>.yml` | Customizable player and staff messages (default: `en-us.yml`). |
 | `plugins/XaliCrates/crates/<id>.yml` | One YAML file per crate or multi-crate. The lowercase filename without `.yml` is the crate ID. |
-| `plugins/XaliCrates/animations/<id>.yml` | Editable animation files (`STAGES`, procedural engines, or `EXTENSION`). |
+| `plugins/XaliCrates/animations/<id>.yml` | Editable animation files (`STAGES`, built-in engines, or `EXTENSION`). |
 | `plugins/XaliCrates/menus/*.conf` | Default XaliMenu layouts (`xalicrates:*` namespace). |
 | `plugins/XaliCrates/extensions/*.jar` | Optional drop-in code extensions. See [Extensions](Extensions). |
 
@@ -20,7 +28,7 @@ All configuration files live inside `plugins/XaliCrates/`. Missing files are gen
 
 ### Single Server (SQLite)
 
-A ready-to-use setup for a single server using SQLite, physical-first keys, dropped-key protection, XaliRedeem overflow, luck boosts, and the encrypted web editor relay.
+A ready-to-use setup for one server with SQLite, physical-first keys, dropped-key protection, XaliRedeem overflow, luck boosts, and the encrypted web editor relay.
 
 **File:** `plugins/XaliCrates/config.yml`
 ```yaml
@@ -45,7 +53,7 @@ keys:
   # Ask for a second shift-right-click before bulk opening
   shift-click-confirm: true
   max-shift-click-opening: 64
-  # Convert overflow physical keys into virtual keys when inventory is full
+  # Turn extra physical keys into virtual keys when inventory is full
   virtual-on-full-inventory: true
   # Alert online staff if someone tries a copied or forged key
   alert-staff: true
@@ -87,6 +95,7 @@ particles:
 
 history:
   enabled: true
+  # Set to 0 to keep full lifetime totals for heavy crate openers
   max-per-player: 500
   time-zone: "UTC"
   week-starts-on: "MONDAY"
@@ -99,11 +108,11 @@ luck:
     multiplier: 1.5
     priority: 10
     rarities: ["rare", "epic", "mythic"]
-  # MVPs override VIPs (higher priority) with 2x weight on all rewards
+  # MVPs override VIPs (higher priority) with 2x weight on rare, epic, and mythic rewards
   - permission: "crates.luck.mvp"
     multiplier: 2.0
     priority: 20
-    rarities: []
+    rarities: ["rare", "epic", "mythic"]
 
 editor:
   # Keep false to use the encrypted relay with no open ports
@@ -114,7 +123,7 @@ editor:
 
 ### Multi-Server Network (MariaDB)
 
-A shared MariaDB setup that syncs virtual keys, physical key IDs, win limits, and leaderboards across multiple servers.
+A shared MariaDB setup that syncs virtual keys, physical key IDs, win limits, and leaderboards across servers.
 
 **File:** `plugins/XaliCrates/config.yml`
 ```yaml
@@ -144,7 +153,7 @@ keys:
   max-shift-click-opening: 100
   virtual-on-full-inventory: true
   alert-staff: true
-  # Optional console commands run when a copied, forged, or revoked key is rejected
+  # Optional console commands run when a copied, forged, or revoked key is blocked
   on-invalid-commands:
     - "kick {player} Invalid crate key ({type}: {serial})"
   allow-key-sending: true
@@ -154,7 +163,7 @@ virtual:
   allow-key-deposit: true
 
 holograms:
-  # PacketEvents renders per-player placeholders on crate holograms
+  # PacketEvents shows per-player placeholders on crate holograms
   provider: PACKETEVENTS
   offset: 0.0
   view-range: 32.0
@@ -162,7 +171,7 @@ holograms:
 
 history:
   enabled: true
-  max-per-player: 500
+  max-per-player: 0
   time-zone: "America/New_York"
   week-starts-on: "SUNDAY"
   top-refresh: "60s"
@@ -172,7 +181,7 @@ editor:
   enabled: false
   session-minutes: 60
   verify-ip: admin
-  # Optional resource pack URL so the web editor renders custom textures
+  # Optional resource pack URL so the web editor shows custom textures
   pack-url: "https://cdn.example.com/server-pack.zip"
   relay:
     url: "https://crate.xali.to/relay"
@@ -185,7 +194,7 @@ editor:
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `debug` | Boolean | `false` | Turns on extra debug messages in console. Also toggled with `/xalicrates debug [on\|off]`. |
+| `debug` | Boolean | `false` | Prints extra troubleshooting logs to console. Also toggled with `/xalicrates debug [on\|off]`. |
 | `language` | Text | `"en-us"` | Language file loaded from `plugins/XaliCrates/language/<language>.yml`. |
 
 ### Database (`database`)
@@ -193,15 +202,15 @@ editor:
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `database.type` | Text | `"sqlite"` | Storage backend: `sqlite`, `mariadb`, or `mysql`. |
-| `database.table-prefix` | Text | `"xalicrates_"` | Prefix for table names (letters, digits, and underscores only). |
+| `database.table-prefix` | Text | `"xalicrates_"` | Prefix added to table names (letters, digits, and underscores only). |
 | `database.sqlite.filename` | Text | `"xalicrates.db"` | SQLite file path inside `plugins/XaliCrates/`. |
 | `database.mysql.host` | Text | `"localhost"` | MariaDB or MySQL server address. |
-| `database.mysql.port` | Number | `3306` | MariaDB or MySQL port. |
+| `database.mysql.port` | Number | `3306` | MariaDB or MySQL port (`1..65535`). |
 | `database.mysql.database` | Text | `"xalicrates"` | Database name. |
 | `database.mysql.username` | Text | `"root"` | Database username. |
 | `database.mysql.password` | Text | `""` | Database password. |
 | `database.mysql.use-ssl` | Boolean | `false` | Encrypts the database connection with TLS/SSL. |
-| `database.mysql.pool-size` | Number | `10` | Maximum number of pooled database connections. |
+| `database.mysql.pool-size` | Number | `10` | Maximum pooled database connections open at once. |
 
 ## Key Settings (`keys`)
 
@@ -209,26 +218,15 @@ editor:
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `keys.source` | Mode | `PHYSICAL_FIRST` | Which key types work and which spend first: `PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, or `VIRTUAL_ONLY`. Can be overridden per crate (`key.source`). |
+| `keys.source` | Mode | `PHYSICAL_FIRST` | Which key types work and spend first: `PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, or `VIRTUAL_ONLY`. Can be overridden per crate (`key.source`). |
 | `keys.physical-location` | Mode | `INVENTORY` | Where a physical key must be held: `INVENTORY`, `EITHER_HAND`, or `MAIN_HAND`. Can be overridden per crate (`key.physical-location`). |
-| `keys.shift-click-open-all` | Boolean | `true` | Allows shift-right-clicking a static crate to open multiple keys at once. |
-| `keys.shift-click-confirm` | Boolean | `true` | Requires a second shift-right-click within `crates.confirm-timeout` before bulk opening. |
+| `keys.shift-click-open-all` | Boolean | `true` | Lets players shift-right-click a static crate to open multiple keys at once. |
+| `keys.shift-click-confirm` | Boolean | `true` | Asks for a second shift-right-click within `crates.confirm-timeout` before bulk opening. |
 | `keys.max-shift-click-opening` | Number (`>= 1`) | `100` | Maximum keys spent in one shift-right-click bulk open. |
-| `keys.virtual-on-full-inventory` | Boolean | `true` | Physical keys do not stack. When `true`, extra physical keys become virtual keys; when `false`, they follow `crates.full-inventory`. |
+| `keys.virtual-on-full-inventory` | Boolean | `true` | Physical keys never stack. When `true`, extra physical keys become virtual keys; when `false`, they follow `crates.full-inventory`. |
 | `keys.use-in-creative` | Boolean | `false` | Lets Creative-mode players spend physical keys (`xalicrates.admin` always bypasses this). |
-| `keys.allow-left-click-interaction` | Boolean | `false` | Leaves left-clicking a **non-crate block** while holding a physical key uncanceled (for example, so players can break blocks). Left-clicking a placed crate always previews rewards and never opens it. |
+| `keys.allow-left-click-interaction` | Boolean | `false` | Lets players break normal blocks while holding a physical key. Left-clicking a placed crate always previews rewards instead. |
 | `keys.allow-key-sending` | Boolean | `true` | Lets players send virtual keys using `/xalicrates keys send`. |
-
-### Key Verification and Anti-Dupe
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `keys.require-pdc-tag` | Boolean | `true` | Requires XaliCrates' hidden item tag (`xalicrates:key`) on physical keys. Disable temporarily only for keys migrated from another plugin (disables anti-dupe checks while off). |
-| `keys.require-lore` | Boolean | `true` | Requires matching item lore when `keys.require-pdc-tag` is `false`. |
-| `keys.require-enchants` | Boolean | `false` | Requires matching enchantments when `keys.require-pdc-tag` is `false`. |
-| `keys.accept-untracked` | Boolean | `false` | Accepts old tagged keys without a tracked serial ID. Disable once old keys are used up. |
-| `keys.alert-staff` | Boolean | `true` | Notifies online staff with `xalicrates.alerts` when a copied, forged, or revoked key is used. |
-| `keys.on-invalid-commands` | List of text | `[]` | Console commands run when an invalid key is blocked. Placeholders: `{player}`, `{uuid}`, `{crate}`, `{serial}`, `{type}` (`copied`, `forged`, or `revoked`). |
 
 ### Key Ground-Item Protection
 
@@ -237,7 +235,7 @@ All three options can be overridden per crate under `key.protection`.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `keys.protection.invulnerable` | Boolean | `false` | Protects dropped physical keys (including inside shulkers and bundles) from lava, fire, explosions, cactus, lightning, and mob pickup. |
-| `keys.protection.no-despawn` | Boolean | `false` | Stops dropped physical keys from despawning over time. |
+| `keys.protection.no-despawn` | Boolean | `false` | Stops dropped physical keys from despawning after 5 minutes. |
 | `keys.protection.void-rescue` | Boolean | `false` | Teleports dropped keys out of the void to safe ground, or turns tracked keys into virtual keys when no floor exists. |
 
 ## Crate Settings (`crates`)
@@ -248,23 +246,23 @@ All three options can be overridden per crate under `key.protection`.
 |---|---|---|---|
 | `crates.open-in-hand` | Boolean | `true` | Lets players open physical crate items by right-clicking air. |
 | `crates.sneak-for-open-in-hand` | Boolean | `true` | Requires sneaking to open a physical crate item in hand. |
-| `crates.required-slots` | Number (`0..36`) | `1` | Free inventory slots needed when `full-inventory` is `DENY`. |
-| `crates.full-inventory` | Mode | `REDEEM` | What happens when inventory is full: `DENY` (block open), `DROP` (drop at feet), or `REDEEM` (store in XaliRedeem when installed). |
+| `crates.required-slots` | Number (`0..36`) | `1` | Empty inventory slots needed when `full-inventory` is `DENY`. |
+| `crates.full-inventory` | Mode | `REDEEM` | What happens when inventory is full: `DENY` (block open), `DROP` (drop at feet), or `REDEEM` (save to XaliRedeem if installed). |
 | `crates.confirm-open` | Boolean | `false` | Requires clicking a crate twice within `crates.confirm-timeout` to open it. |
 | `crates.confirm-timeout` | Duration | `"3s"` | Time window for `confirm-open` and `keys.shift-click-confirm`. |
-| `crates.max-concurrent-openings` | Number (`>= 1`) | `1000` | Maximum number of active crate openings across the server at once (including instant and batch opens, not only animations). |
+| `crates.max-concurrent-openings` | Number (`>= 1`) | `1000` | Maximum active crate openings across the server at once (including instant and batch opens). |
 
 ### World Behavior and Titles
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `crates.explosions-destroy-dynamic` | Boolean | `true` | Lets explosions break placed dynamic crates. |
-| `crates.push-back` | Boolean | `true` | Gently pushes players away from a crate if they lack a key, permission, or cooldown. |
+| `crates.push-back` | Boolean | `true` | Gently pushes players away from a crate if they need a key, lack permission, or are still on cooldown. |
 | `crates.push-back-sound` | Sound | `entity.villager.no` (`volume: 1.0`, `pitch: 1.0`) | Sound played on push-back. |
-| `crates.place-creative` | Boolean | `true` | Allows placing physical crate items in Creative mode. |
-| `crates.open-creative` | Boolean | `true` | Allows opening crates in Creative mode. |
+| `crates.place-creative` | Boolean | `true` | Lets Creative-mode players place physical crate items. |
+| `crates.open-creative` | Boolean | `true` | Lets Creative-mode players open crates. |
 | `crates.place-effect` | Boolean | `true` | Plays placement effects when placing a crate. |
-| `crates.keep-block-consistent` | Boolean | `true` | Restores vanilla crate blocks on chunk load without overwriting Nexo/ItemsAdder furniture, custom blocks, or custom heads. |
+| `crates.keep-block-consistent` | Boolean | `true` | Restores vanilla crate blocks on chunk load without replacing Nexo/ItemsAdder furniture, custom blocks, or custom heads. |
 | `crates.title-fade-in` | Duration | `"0s"` | Fade-in time for `TITLE` and `SUBTITLE` win effects. |
 | `crates.title-stay` | Duration | `"4s"` | Stay time for `TITLE` and `SUBTITLE` win effects. |
 | `crates.title-fade-out` | Duration | `"1s"` | Fade-out time for `TITLE` and `SUBTITLE` win effects. |
@@ -295,11 +293,11 @@ All three options can be overridden per crate under `crate-protection`.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `virtual.require-virtual-crate-and-key` | Boolean | `false` | Requires both a virtual crate and a key to open virtually. |
-| `virtual.allow-key-deposit` | Boolean | `true` | Allows converting physical keys to virtual keys with `/xalicrates deposit`. |
+| `virtual.allow-key-deposit` | Boolean | `true` | Lets players turn physical keys into virtual keys with `/xalicrates deposit`. |
 | `menus.write-defaults` | Boolean | `true` | Creates missing default `.conf` files in `plugins/XaliCrates/menus/` on startup. |
 | `menus.crates` | Text | `"xalicrates:crates"` | Menu opened by `/xalicrates`. Must not require arguments. |
-| `menus.multi` | Text | `"xalicrates:multi"` | Menu opened for placed multi-crates. |
-| `menus.preview` | Text | `"xalicrates:preview"` | Default reward preview menu. |
+| `menus.multi` | Text | `"xalicrates:multi"` | Global default menu opened for placed multi-crates. |
+| `menus.preview` | Text | `"xalicrates:preview"` | Global default reward preview menu. |
 | `menus.keys` | Text | `"xalicrates:keys"` | Menu opened by `/xkeys`. |
 | `menus.history` | Text | `"xalicrates:history"` | Menu opened by `/xalicrates history`. |
 
@@ -321,7 +319,7 @@ All three options can be overridden per crate under `crate-protection`.
 | `holograms.provider` | Mode | `AUTO` | Hologram backend: `AUTO`, `DECENTHOLOGRAMS`, `CMI`, `HOLOGRAPHICDISPLAYS`, `PACKETEVENTS`, `PROTOCOLLIB`, or `NATIVE`. `AUTO` checks in that exact order. |
 | `holograms.offset` | Decimal | `0.0` | Extra vertical height added to every crate hologram. |
 | `holograms.view-range` | Decimal (`> 0`) | `32.0` | View distance in blocks for `PACKETEVENTS`, `PROTOCOLLIB`, and `NATIVE` holograms. |
-| `holograms.refresh-ticks` | Number (`1..1200`) | `20` | How often placeholders and viewers refresh (in ticks). Applies to `PACKETEVENTS` and `PROTOCOLLIB` only. |
+| `holograms.refresh-ticks` | Number (`1..1200`) | `20` | Ticks between placeholder and viewer refreshes (20 ticks = 1 second). Applies to `PACKETEVENTS` and `PROTOCOLLIB` only. |
 | `particles.enabled` | Boolean | `true` | Turns ambient crate particles on or off (`/xalicrates particles [on\|off]`). |
 | `particles.view-distance` | Decimal (`>= 0`) | `25.0` | Maximum distance in blocks where ambient particles appear. |
 | `particles.tick-interval` | Number (`>= 1`) | `2` | Ticks between ambient particle updates. |
@@ -331,14 +329,12 @@ All three options can be overridden per crate under `crate-protection`.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `history.enabled` | Boolean | `true` | Saves crate openings for history menus and leaderboards. |
-| `history.max-per-player` | Number (`>= 0`) | `500` | Maximum history entries kept per player (`0` = unlimited). |
+| `history.max-per-player` | Number (`>= 0`) | `500` | Maximum history rows kept per player (`0` = unlimited). Leaderboards count saved history rows, so heavy openers can hit `500` and lose older lifetime opens — set `0` if you want full lifetime records. |
 | `history.time-zone` | Text | `"UTC"` | Time zone used for daily, weekly, monthly, and yearly leaderboard resets. |
 | `history.week-starts-on` | Text | `"MONDAY"` | First day of the week for `week` leaderboards (`MONDAY` through `SUNDAY`). |
 | `history.top-refresh` | Duration | `"60s"` | How often leaderboard rankings refresh. |
-| `history.top-size` | Number | `50` | Number of top players kept per leaderboard snapshot. |
-| `luck` | List of rules | `[]` | Permission luck boosts (`permission`, `multiplier: 1.0`, `priority: 0`, `rarities: []`). Highest matching `priority` wins; an empty `rarities` list boosts all rewards. |
-
-## Animations and Web Editor
+| `history.top-size` | Number (`1..200`) | `50` | Number of top players stored per leaderboard snapshot. |
+| `luck` | List of rules | `[]` | Permission luck boosts (`permission`, `multiplier: 1.0`, `priority: 0`, `rarities: []`). Highest matching `priority` wins per rarity. Always list specific rarer tiers in `rarities` — leaving `rarities: []` multiplies every reward by the same number, so relative win chances stay unchanged. |
 
 ### Animations (`animations`)
 
@@ -347,30 +343,52 @@ All three options can be overridden per crate under `crate-protection`.
 | `animations.write-defaults` | Boolean | `true` | Creates missing default animation files in `plugins/XaliCrates/animations/` on startup. |
 | `animations.<engine>` | Object | *(see [Animations and Effects](Animations-and-Effects))* | Fallback settings for `open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, and `discover`. |
 
-### Web Editor (`editor`)
+## Advanced: Anti-Dupe Verification and Web Editor
+
+Most servers can leave these at their defaults. Only adjust them if you are migrating old keys from another plugin or self-hosting the web editor behind a reverse proxy.
+
+### Key Verification and Anti-Dupe (`keys`)
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `editor.enabled` | Boolean | `false` | Turns on direct HTTP mode alongside the encrypted relay. |
+| `keys.require-pdc-tag` | Boolean | `true` | Requires XaliCrates' hidden item data tag (`xalicrates:key`) on physical keys. Only turn this off temporarily while migrating keys from another plugin (anti-dupe checks stay off while disabled). |
+| `keys.require-lore` | Boolean | `true` | Requires matching item lore when `keys.require-pdc-tag` is `false`. |
+| `keys.require-enchants` | Boolean | `false` | Requires matching enchantments when `keys.require-pdc-tag` is `false`. |
+| `keys.accept-untracked` | Boolean | `false` | Accepts old tagged keys without a tracked serial ID. Turn off again once old keys are spent. |
+| `keys.alert-staff` | Boolean | `true` | Alerts online staff with `xalicrates.alerts` when a copied, forged, or revoked key is blocked. |
+| `keys.on-invalid-commands` | List of text | `[]` | Console commands run when an invalid key is blocked. Placeholders: `{player}`, `{uuid}`, `{crate}`, `{serial}`, `{type}` (`copied`, `forged`, or `revoked`). |
+
+### Web Editor, Proxy, and Relay (`editor`)
+
+When `editor.enabled: true` and the local HTTP server is running, new `/xalicrates web` sessions use direct HTTP. Otherwise, XaliCrates falls back to the encrypted relay at `editor.relay.url`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `editor.enabled` | Boolean | `false` | Starts the local HTTP server for direct mode. New sessions use direct HTTP while enabled and running, and fall back to the encrypted relay otherwise. |
 | `editor.host` | Text | `"127.0.0.1"` | Local address for direct HTTP mode. |
 | `editor.port` | Number (`1..65535`) | `8124` | Local port for direct HTTP mode. |
-| `editor.public-url` | Text | `""` | Public HTTPS URL shown by `/xalicrates web` when `editor.enabled: true`. |
+| `editor.public-url` | Text | `""` | Public HTTPS URL shown by `/xalicrates web` in direct HTTP mode. |
 | `editor.site` | Text | `"https://crate.xali.to"` | Web editor website URL. |
-| `editor.session-minutes` | Number (`>= 1`) | `60` | How many minutes `/xalicrates web` and `/xalicrates share` links stay active. |
-| `editor.verify-ip` | Mode | `admin` | Save IP check: `admin` (session creator or any online `xalicrates.admin.edit`), `owner` (creator IP only; sessions started from console always hold saves), or `off`. Whenever this is not `off`, saves are held if any online non-admin shares the same IP. |
-| `editor.trust-proxy` | Boolean | `false` | Reads the real browser IP from `X-Forwarded-For` behind a reverse proxy. Only applies when the direct connection comes from a loopback address (such as `127.0.0.1` or `::1`; non-loopback Docker bridges will not match). |
-| `editor.trust-cloudflare` | Boolean | `false` | Reads the real browser IP from `CF-Connecting-IP` behind Cloudflare. Requires both `editor.trust-proxy: true` and a loopback proxy connection. |
+| `editor.session-minutes` | Number (`>= 1`) | `60` | Minutes `/xalicrates web` and `/xalicrates share` links stay active. |
+| `editor.verify-ip` | Mode | `admin` | Save IP check: `admin` (session creator or any online `xalicrates.admin.edit`), `owner` (creator IP only; console sessions always hold saves), or `off`. Whenever this is not `off`, saves are held if any online non-admin shares the same IP. |
+| `editor.trust-proxy` | Boolean | `false` | Reads the visitor's real IP from `X-Forwarded-For` (the web header a proxy adds to pass along the browser's IP). Only applies to **loopback** connections — traffic coming from the same computer (`127.0.0.1` or `::1`). |
+| `editor.trust-cloudflare` | Boolean | `false` | Reads the real browser IP from Cloudflare's `CF-Connecting-IP` header. Requires both `editor.trust-proxy: true` and a loopback proxy connection. |
 | `editor.pack` | Text | `""` | Local `.zip` resource pack path sent to the web editor for textures. Auto-detects Nexo, Oraxen, or ItemsAdder when left blank. |
 | `editor.pack-url` | Text | `""` | Public resource pack URL passed to the web editor. |
-| `editor.relay.url` | Text | `"https://crate.xali.to/relay"` | Encrypted relay endpoint used when `editor.enabled: false`. |
+| `editor.relay.url` | Text | `"https://crate.xali.to/relay"` | Encrypted relay server used when direct HTTP is off or unavailable. |
 | `editor.relay.token` | Text | `""` | Optional Bearer token for a self-hosted relay server. |
-| `editor.relay.trust-ip` | Boolean | `true` | Uses the client IP forwarded by the relay for `editor.verify-ip`. Only trusts `https://` or loopback relay URLs. |
+| `editor.relay.trust-ip` | Boolean | `true` | Uses the browser IP forwarded by the relay for `editor.verify-ip`. Only trusts `https://` or loopback relay URLs. |
+
+> [!NOTE]
+> **Local reverse proxy vs. Docker containers:**
+> - **Same machine (Caddy/Nginx on the host):** Your proxy connects over `127.0.0.1` (loopback), so `editor.trust-proxy: true` works right away.
+> - **Docker or Pterodactyl bridge network:** Container bridge IPs (like `172.18.0.1`) are not loopback addresses, so `trust-proxy` will ignore their headers. Either keep `editor.enabled: false` to use the encrypted relay, or run the proxy on the same network namespace (`127.0.0.1`).
 
 ## Customizing Language Files
 
-Messages live in `plugins/XaliCrates/language/<language>.yml` (default `en-us.yml`). The file is split into 10 sections: `commands`, `crate`, `keys`, `lucky`, `admin`, `editor`, `tools`, `migrate`, `extensions`, and `words` (localized time units for cooldowns).
+Messages live in `plugins/XaliCrates/language/<language>.yml` (default `en-us.yml`). The file has 10 sections: `commands`, `crate`, `keys`, `lucky`, `admin`, `editor`, `tools`, `migrate`, `extensions`, and `words` (localized time words for cooldowns).
 
-Comments above each message list the exact placeholder names it supports. Here is a short example customizing a few messages:
+Comments above each line list the exact placeholder names it supports:
 
 **File:** `plugins/XaliCrates/language/en-us.yml`
 ```yaml
@@ -396,7 +414,7 @@ words:
 See [Placeholders](Placeholders#language-file-placeholders) for all formatting modifiers (`|number`, `|duration`, `|plural:one,many`).
 
 > [!IMPORTANT]
-> Version `0.7` and older used numbered tokens (`{0}`, `{1}`). If you are upgrading from `0.7` or older, rename your old language file and run `/xalicrates reload` to generate an updated one.
+> Version `0.7` and older used numbered tokens (`{0}`, `{1}`). If you are upgrading from `0.7` or older, rename your old language file and run `/xalicrates reload` to generate a new one.
 
 ## Crate and Animation Files
 
@@ -407,13 +425,14 @@ See [Placeholders](Placeholders#language-file-placeholders) for all formatting m
 
 XaliCrates checks every file on startup and `/xalicrates reload`:
 
-- **Errors** stop a broken crate or animation from loading. During `/xalicrates reload`, broken **crates** keep their last working version active so players are not interrupted, while broken **animations** are dropped until you fix them.
-- **Warnings** let the file load while alerting you to problems:
+- **Invalid `config.yml` values (rejected):** Out-of-range settings checked by `validate()` — `keys.max-shift-click-opening`, `crates.required-slots`, `opening.max-concurrent-openings`, `opening.tick-interval`, `editor.port`, and `editor.session-minutes` — or broken YAML syntax cause `config.yml` to be rejected instead of loading bad values. *(Note: `history.top-size` is clamped to `1..200`, and `database.mysql.port` is checked when connecting to the database.)*
+- **Broken crate or animation files (errors):** Errors stop that crate or animation from loading. During `/xalicrates reload`, broken **crates** keep their last working version active so players are not interrupted, while broken **animations** stay unloaded until fixed.
+- **Warnings (file still loads):** Alerts you to non-fatal issues:
   - Unknown or misspelled keys (only the **first** unknown key per file is reported).
   - Invalid materials, enchantments, item flags, sounds, particles, entities, or custom items from disabled plugins.
   - Missing `tiers` entries for a reward `rarity`, leftover legacy `item.nbt` fields from migration, rewards placed inside a multi-crate, or empty hologram animation `prefixes`.
   - A `STATIC` crate with no key, cost, cooldown, or permission.
-  - Invalid numbers or durations in `config.yml`, or security notices when `keys.accept-untracked: true` or `keys.require-pdc-tag: false`.
+  - Security reminders when `keys.accept-untracked: true` or `keys.require-pdc-tag: false`.
 
 Run `/xalicrates errors` to see every problem, or `/xalicrates info <crate>` to inspect one crate.
 

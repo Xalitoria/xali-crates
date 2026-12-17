@@ -9,7 +9,7 @@ Every crate lives in its own YAML file at `plugins/XaliCrates/crates/<id>.yml`. 
 | **Static crate** | `obtain: STATIC` *(default)* | Placed permanently in your world with `/xalicrates set <crate>`, or opened virtually from `/xalicrates`. |
 | **Dynamic crate** | `obtain: DYNAMIC` | Given as a physical item (`/xalicrates give <player> <crate> 1 crate physical`). Players place it in the world or sneak and right-click it in hand (`crates.open-in-hand: true`, `crates.sneak-for-open-in-hand: true` by default) to open and consume it. |
 | **Lucky chest** | `obtain: LUCKY_CHEST` | Spawns randomly while players mine blocks that match `lucky-chest:` rules. |
-| **Multi-crate** | `multi-crate.enabled: true` | Opens a XaliMenu chooser (`menus.multi-crate` or `menus.multi`) listing child crates from `multi-crate.crates`. Do not add `rewards` to a multi-crate. |
+| **Multi-crate** | `multi-crate.enabled: true` | Opens a XaliMenu chooser (per-crate `menus.multi-crate`, or global `menus.multi` in `config.yml`) listing child crates from `multi-crate.crates`. Do not add `rewards` to a multi-crate. |
 
 ### Static Crate Example
 
@@ -37,9 +37,9 @@ key:
   # Optional per-crate overrides for config.yml keys.* settings
   source: PHYSICAL_FIRST
   physical-location: INVENTORY
-  # Extra crate IDs whose keys also open this crate
-  accepted-keys:
-    - universal
+  # Optional: extra crate IDs whose keys also open this crate (only add IDs that exist, e.g. universal.yml)
+  # accepted-keys:
+  #   - universal
   item:
     material: tripwire_hook
     # %serial% shows the first 8 characters of this key's unique ID
@@ -72,6 +72,13 @@ opening:
   bonus-chances: [25.0, 10.0]
   # OVERALL, CHAINED, or INDEPENDENT
   bonus-mode: INDEPENDENT
+
+# Define any custom rarity tiers referenced by your rewards so startup does not warn
+tiers:
+  common:
+    display-name: "&7Common"
+  mythic:
+    display-name: "&d&lMYTHIC"
 
 rewards:
   diamonds:
@@ -135,6 +142,12 @@ opening:
   animation: open-chest
   full-inventory: REDEEM
 
+tiers:
+  common:
+    display-name: "&7Common"
+  rare:
+    display-name: "&9Rare"
+
 rewards:
   starter_coins:
     weight: 60.0
@@ -189,22 +202,32 @@ multi-crate:
 
 ### Tracked Physical Keys (Anti-Dupe)
 
-Every physical key gets a unique serial ID saved in the database before the item is handed to a player. When a player uses, deposits, or loses a physical key:
+Every physical key gets a unique serial ID saved in the database before the item enters a player's inventory. When a player opens a crate or deposits a physical key:
 
 1. XaliCrates removes the item from the player's inventory first.
-2. It marks that key's serial ID as used in the database in a single atomic (all-or-nothing) check.
+2. It marks that serial ID as used in the database in one atomic (all-or-nothing) check.
 3. The crate only opens (or the deposit only completes) if that serial ID was still active.
 
 This stops common exploits automatically:
 
 - **Duplicated keys**: Only the first copy works. Every extra copy with the same ID is blocked and removed.
 - **Forged or edited keys**: Keys with unknown or mismatched IDs are removed.
-- **Multi-server races**: Using copies on two servers sharing MariaDB or MySQL only succeeds once.
-- **Rollbacks**: Restoring an already-used key from a backup will not let it work again.
+- **Multi-server races**: Using copies on two servers sharing MariaDB or MySQL only works once.
+- **Rollbacks**: Restoring an already-used key from a backup will not make it work again.
 
-When an invalid key is blocked, XaliCrates logs who originally received it and who spent it. It also alerts online staff with `xalicrates.alerts` (`keys.alert-staff: true`) and runs `keys.on-invalid-commands` (`{player}`, `{uuid}`, `{crate}`, `{serial}`, and `{type}`: `copied`, `forged`, or `revoked`).
+When an invalid key is blocked, XaliCrates logs who originally received it and who tried to spend it. It also alerts online staff with `xalicrates.alerts` (`keys.alert-staff: true`) and runs `keys.on-invalid-commands` (`{player}`, `{uuid}`, `{crate}`, `{serial}`, and `{type}`: `copied`, `forged`, or `revoked`).
 
-Because every physical key has its own unique ID, **physical keys never stack**. `/xalicrates claim` stops at the player's empty inventory slots. For `/xalicrates give`, extra keys become virtual when `keys.virtual-on-full-inventory: true` (the default), or follow `crates.full-inventory` when `false`. Even when `false`, keys beyond your empty slots plus 54 overflow items still become virtual. Physical crate items cap at 2,304 per command, and any extras become virtual. Add `%serial%` to `key.item.name` or `key.item.lore` to show the first 8 characters of the ID, which staff can inspect with `/xalicrates lookup key <serial>` or cancel with `/xalicrates revoke <serial>`.
+### Physical Key Stacking and Overflow Rules
+
+Because every physical key has its own unique ID, **physical keys never stack**. Here is how each command handles full inventories and large amounts (`2,304` = `36 inventory slots x 64 items`):
+
+| Action | Overflow and Limit Rules |
+|---|---|
+| **`/xalicrates claim`** | Stops at the player's empty inventory slots. Leftover keys stay virtual. |
+| **`/xalicrates give ... key physical`** | Rejects amounts over `2,304` per player per command. Overflow keys become virtual when `keys.virtual-on-full-inventory: true` (the default), or follow `crates.full-inventory` when `false`. Even when `false`, anything past empty slots + `54` overflow items becomes virtual. |
+| **`/xalicrates give ... crate physical`** | Rejects amounts over `2,304` per player per command. |
+| **API (`givePhysicalKeys` / `givePhysicalCrates`)** | Does not reject at `2,304` — extra physical crate items beyond `2,304` (and overflowing keys) convert to virtual storage automatically. |
+| **Inspecting and revoking keys** | Add `%serial%` to `key.item.name` or `key.item.lore` to show the first 8 characters of the ID. Staff can inspect keys with `/xalicrates lookup key <serial>` or cancel unused ones with `/xalicrates revoke <serial>`. |
 
 ### Key Options and Click Commands
 
@@ -214,8 +237,8 @@ Because every physical key has its own unique ID, **physical keys never stack**.
 | `key.source` | `null` *(inherits `keys.source`)* | `PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, or `VIRTUAL_ONLY`. |
 | `key.physical-location` | `null` *(inherits `keys.physical-location`)* | Where the key must be held: `INVENTORY`, `EITHER_HAND`, or `MAIN_HAND`. |
 | `key.accepted-keys` | `[]` | Other crate IDs whose physical or virtual keys can also open this crate. |
-| `key.left-click-preview` | `true` | Left-clicking **air or a non-crate block** while holding this key opens the reward preview (placed crates always preview on left-click regardless of this setting or held item). |
-| `key.commands` | empty lists | Commands run when clicking with a valid, active physical key (`left-click`, `right-click`, `shift-left-click`, `shift-right-click`), with a 500ms per-player cooldown. Runs as console by default; prefix with `player:` to run as the player. Expands `{player}`, `%player%`, `{player_...}`, and PlaceholderAPI (not `{crate}` or `{reward}`). |
+| `key.left-click-preview` | `true` | Left-clicking **air or a non-crate block** while holding this key opens the reward preview (placed crates always preview on left-click). |
+| `key.commands` | empty lists | Commands run when clicking with a valid, active physical key (`left-click`, `right-click`, `shift-left-click`, `shift-right-click`), with a 500ms cooldown per player. Runs as console by default; prefix with `player:` to run as the player. Expands `{player}`, `%player%`, `{player_...}`, and PlaceholderAPI (not `{crate}` or `{reward}`). |
 
 Example `key.commands` block:
 
@@ -231,7 +254,7 @@ key:
       - "player:warp crates"
 ```
 
-Players can switch between virtual and physical keys with `/xalicrates claim [crate [amount|all]]` and `/xalicrates deposit [crate [amount|all]]` (`virtual.allow-key-deposit: true`), and trade virtual keys with `/xalicrates keys send <player> <crate> [amount]`.
+Players can switch between virtual and physical keys with `/xalicrates claim [crate [amount|all]]` and `/xalicrates deposit [crate [amount|all]]` (`virtual.allow-key-deposit: true`). They can also trade virtual keys with `/xalicrates keys send <player> <crate> [amount]`.
 
 ### Ground-Item Protection
 
@@ -244,7 +267,7 @@ Protect dropped physical keys and crate items (including ones inside shulker box
 | `void-rescue` | `false` | Falling into the void. Teleports the item up to safe ground (skipping lava and the Nether roof), or turns tracked keys into virtual keys if no safe floor exists (such as the End void). |
 
 > [!NOTE]
-> Ground-clearing plugins (such as ClearLag) delete dropped items directly without triggering damage or despawn events. Exclude crate keys and crate items in those plugins' configs.
+> Ground-clearing plugins (such as ClearLag) delete dropped items directly without firing damage or despawn events. Exclude crate keys and crate items in those plugins' configs.
 
 ## Items and Custom Plugin Prefixes
 
@@ -259,11 +282,11 @@ Protect dropped physical keys and crate items (including ones inside shulker box
 - **Extra item fields**:
   - **Basics and style**: `amount` (`1..99`), `name`, `lore`, `glow`, `damage`, `custom-model-data`, `item-model`, `unbreakable`, `enchantments`, and `flags`.
   - **Special items**: `color` (`#RRGGBB` for leather armor and potions), `potion-effects` (`effect`, `duration`, `amplifier`), `base-color`, `patterns` (`pattern`, `color`), `firework`, and `attributes` (`attribute`, `amount`, `operation`, `slot`).
-  - **Saved full-item data (`data`)**: Created by the in-game editor (up to 64 KiB). It keeps custom components, shulkers, and skins while still applying `amount`, `name`, and `lore`. YAML `lore` is left empty on import so the original lore stays inside `data` unless you set `lore:` yourself.
+  - **Saved full-item data (`data`)**: Created by the in-game editor (up to 64 KB of data). It keeps custom components, shulkers, and skins while still applying `amount`, `name`, and `lore`. YAML `lore` stays empty on import so the original lore stays inside `data` unless you set `lore:` yourself.
 
 ### Custom Item, Command, Shulker, and Linked Reward Examples
 
-**File:** `plugins/XaliCrates/crates/mythic.yml`
+**File:** `plugins/XaliCrates/crates/mythic.yml` *(reward examples)*
 ```yaml
 rewards:
   # Command reward using random integer ranges (%amountX-Y%)
@@ -275,6 +298,24 @@ rewards:
       name: "&6Coin Pouch &7(100–500)"
     commands:
       - "eco give {player} %amount100-500%"
+
+  diamonds:
+    weight: 30.0
+    rarity: common
+    display-item:
+      material: diamond
+      amount: 8
+    give-item:
+      enabled: true
+
+  golden_apples:
+    weight: 20.0
+    rarity: rare
+    display-item:
+      material: golden_apple
+      amount: 4
+    give-item:
+      enabled: true
 
   # Nexo custom weapon + linked bonus reward
   dragon_katana:
@@ -297,7 +338,7 @@ rewards:
     commands:
       - "lp user {player} permission set xalitags.tag.dragon true"
 
-  # Shulker box pre-filled with other rewards from this same crate
+  # Shulker box pre-filled with other item rewards defined in this same crate
   raid_bundle:
     weight: 10.0
     rarity: rare
@@ -329,7 +370,7 @@ rewards:
 | `linked-rewards` | `[]` | Other reward IDs in the same crate awarded together with this reward. |
 | `shulker-contents` | `[]` | Other reward IDs in the same crate packed inside `display-item` when it is a shulker box. |
 | `fallback` | `null` | `permission`, `reward`, `bypass-permission` (`"xalicrates.admin"`). Gives `fallback.reward` if the player already has `fallback.permission` and lacks `bypass-permission`. |
-| `repeat` | `chance: 0.0`, `max: 1` | Chance (`0..100`) to win this reward again in the same multi-reward opening, up to `max` **total** wins (not extra times). `max: 1` never repeats; set `max: 2` or higher to allow repeats. If `repeat` blocks every reward, XaliCrates falls back to the full eligible pool. |
+| `repeat` | `chance: 0.0`, `max: 1` | Chance (`0..100`) to win this reward again in one multi-reward opening, up to `max` **total** wins (not extra wins). `max: 1` never repeats; set `max: 2` or higher to allow repeats. If `repeat` blocks every reward, XaliCrates falls back to the full eligible pool. |
 | `redeem` | `mode: AUTO`, `voucher: null`, `voucher-amount: 1` | `AUTO` (overflow only when `full-inventory: REDEEM`), `ALWAYS` (always deliver to `/redeem`), or `NEVER`. `voucher` grants a XaliRedeem voucher ID. |
 | `max-wins` | `0` | Per-player lifetime win limit (`0` = unlimited). Reset with `/xalicrates reset wins <player> [crate] [reward]`. |
 | `global-max-wins` | `0` | Server-wide win limit (`0` = unlimited). Reset with `/xalicrates reset wins all [crate] [reward]`. |
@@ -337,33 +378,39 @@ rewards:
 
 ### Permission Luck Multipliers
 
+Give specific ranks higher weights on rarer rewards in `config.yml`:
+
 **File:** `plugins/XaliCrates/config.yml`
 ```yaml
 luck:
+  # VIPs get 1.5x weight on rare, epic, and mythic rewards
   - permission: "crates.luck.vip"
     multiplier: 1.5
     priority: 10
     rarities: ["rare", "epic", "mythic"]
+  # MVPs override VIPs (higher priority) with 2x weight on rare, epic, and mythic rewards
   - permission: "crates.luck.mvp"
     multiplier: 2.0
     priority: 20
-    # Empty list applies to every rarity
-    rarities: []
+    rarities: ["rare", "epic", "mythic"]
 ```
 
-For each reward's rarity, XaliCrates applies the highest-priority luck rule the player has. Updated win odds automatically show in previews, animations, `{chance}`, and `%xcrates_reward_chance_...%`.
+For each reward's rarity, XaliCrates picks the highest-priority rule the player has. Updated win odds automatically appear in previews, animations, `{chance}`, and `%xcrates_reward_chance_...%`.
+
+> [!NOTE]
+> **Why you should list specific `rarities`:** Leaving `rarities: []` multiplies **every** reward by the same number, which keeps every reward's relative percentage the same! Boost only rarer tiers (like `["rare", "epic", "mythic"]`) so their weight grows compared to common rewards. For example, in `mythic.yml` (`50` common + `5` mythic = `9.09%` base), VIP (`1.5x` mythic) raises Mythic Blade to `13.04%`, and MVP (`2.0x` mythic) raises it to `16.67%`.
 
 ### Multi-Reward Bonus Chances (`bonus-chances`)
 
-Each open rolls `opening.reward-count` (`1..54`) base rewards, adds any `guaranteed` rewards, then rolls extra rewards from `opening.bonus-chances` using `opening.bonus-mode`:
+Each open rolls `opening.reward-count` (`1..54`) base rewards, adds any `guaranteed` rewards, and then rolls extra rewards from `opening.bonus-chances` using `opening.bonus-mode`:
 
-- **`INDEPENDENT`** *(default)*: Each percentage rolls on its own (`[50.0, 25.0]` can award 0, 1, or 2 extra rewards).
-- **`CHAINED`**: Rolls entries in order and stops at the first miss (`[50.0, 25.0]` only rolls 25% if 50% wins).
+- **`INDEPENDENT`** *(default)*: Each percentage rolls on its own (`[50.0, 25.0]` can grant 0, 1, or 2 extra rewards).
+- **`CHAINED`**: Rolls entries in order and stops on the first miss (`[50.0, 25.0]` only rolls 25% if 50% wins).
 - **`OVERALL`**: Rolls one random number from `0` to `100` and grants one bonus reward for each entry higher than that roll.
 
 ### Bulk Opening and Win Caps
 
-Shift-right-clicking a static crate opens up to `keys.max-shift-click-opening` keys at once (with confirmation when `keys.shift-click-confirm: true`). If every reward in a crate has a `max-wins` or `global-max-wins` limit, XaliCrates automatically limits the batch size so players never waste extra keys after all capped rewards run out.
+Shift-right-clicking a static crate opens up to `keys.max-shift-click-opening` keys at once (with a confirmation click when `keys.shift-click-confirm: true`). Bulk opening requires a key-based crate with no active cooldown. If every reward in a crate has a `max-wins` or `global-max-wins` limit, XaliCrates automatically caps the batch size so players never waste extra keys after all limited rewards run out.
 
 ## Economy Costs, Cooldowns, and Rerolls
 
@@ -381,7 +428,7 @@ Shift-right-clicking a static crate opens up to `keys.max-shift-click-opening` k
 
 ### Post-Roll Claim / Reroll (`reroll`)
 
-When `reroll.enabled: true`, single openings end with a Claim/Reroll menu where players can keep their reward or pay currency to roll again.
+When `reroll.enabled: true`, single openings end with a Claim/Reroll menu. Players can either keep their reward or pay money to roll again.
 
 **File:** `plugins/XaliCrates/crates/mythic.yml`
 ```yaml
@@ -430,6 +477,9 @@ XaliCrates registers catalogs, actions, conditions, and a display-only item sour
 | **Conditions** | `xalicrates:has-key` (`crate`, `amount`, `virtual-only`, `physical-only`), `xalicrates:can-open` (`crate`), `xalicrates:on-cooldown` (`crate`) |
 | **Item source** | `xalicrates:crate/<id>`, `xalicrates:key/<id>`, `xalicrates:reward/<crate>/<reward>` (display-only; no real key ID or hidden tags) |
 
+> [!NOTE]
+> Watch the slight spelling difference in catalog filters: `xalicrates:crates` uses `owned-only`, while `xalicrates:keys` uses `only-owned`.
+
 **Catalog fields**:
 
 - `xalicrates:crates`: `id`, `name`, `material`, `keys`, `physical_keys`, `total_keys`, `crates`, `cost`, `cooldown`, `can_open`, `reward_count`
@@ -438,12 +488,12 @@ XaliCrates registers catalogs, actions, conditions, and a display-only item sour
 - `xalicrates:history`: `crate`, `rewards`, `time`, `virtual`, `material`
 
 > [!WARNING]
-> XaliMenu always displays catalog fields (like `{name}`) as plain text, stripping all color codes. To keep colored crate names, leave `name` out when using `material = "{material}"` (`xalicrates:crate/<id>` carries its own colored name), or use `%xcrates_crate_name_{id}%`.
+> XaliMenu always shows catalog fields (like `{name}`) as plain text without color codes. To keep colored crate names, leave `name` out when using `material = "{material}"` (`xalicrates:crate/<id>` keeps its own colored name), or use `%xcrates_crate_name_{id}%`.
 
 Per-crate `menus:` overrides:
 
 - `menus.preview`: Custom preview menu ID.
-- `menus.multi-crate`: Custom multi-crate menu ID.
+- `menus.multi-crate`: Custom multi-crate menu ID (overrides global `menus.multi` in `config.yml`).
 - `menus.hide-unobtainable` (`false`): Hides rewards that reached `max-wins` or `global-max-wins` from preview menus.
 
 Here is an example custom XaliMenu hub showing crates and key counts:
@@ -497,12 +547,12 @@ When [XaliRedeem](https://wiki.xalitoria.com/xali-redeem/) is installed and `red
 
 ### Placing Crates and Nexo / ItemsAdder Furniture
 
-Look at any block, entity, or Nexo/ItemsAdder custom block or furniture hitbox and run `/xalicrates set <crate>` (or pass `<world> <x> <y> <z>`). Remove a placed crate with `/xalicrates unset` (or sneak-break it with `xalicrates.admin`), or remove every instance with `/xalicrates unset all <crate>`.
+Look at a block or supported Nexo/ItemsAdder furniture within 6 blocks and run `/xalicrates set <crate>` (or pass `<world> <x> <y> <z>`). Remove a placed crate with `/xalicrates unset` (or sneak-break it with `xalicrates.admin`), or remove every copy with `/xalicrates unset all <crate>`.
 
 With **Nexo** or **ItemsAdder**:
 
-- Single- and multi-block furniture anchors to the main furniture piece so holograms stay centered and clicking any hitbox opens or previews the crate.
-- Setting `crate-item.material` to `nexo:<id>`, `itemsadder:<namespace>:<id>`, or `ia:<namespace>:<id>` places custom furniture or custom blocks when physical crate items or lucky chests spawn.
+- Single- and multi-block furniture anchors to the main furniture piece. Holograms stay centered and clicking any hitbox opens or previews the crate.
+- Setting `crate-item.material` to `nexo:<id>`, `itemsadder:<namespace>:<id>`, or `ia:<namespace>:<id>` places custom furniture or blocks when physical crate items or lucky chests spawn.
 - `crates.keep-block-consistent: true` restores vanilla crate blocks after chunk loads without replacing custom furniture, custom blocks, or custom player heads.
 
 ### Hide Radius (`display.hide-radius`)
@@ -539,15 +589,21 @@ hologram:
   reward-offset: 0.3
 ```
 
-`holograms.provider: AUTO` picks the first installed provider in order: `DECENTHOLOGRAMS`, `CMI`, `HOLOGRAPHICDISPLAYS`, `PACKETEVENTS`, `PROTOCOLLIB`, and finally `NATIVE` (Paper text displays). Packet providers (`PACKETEVENTS` and `PROTOCOLLIB`) show personal `{player_...}` and PlaceholderAPI values for each viewer within `holograms.view-range`, with a 4-block buffer distance so holograms do not flicker at the edge.
+`holograms.provider: AUTO` picks the first installed provider in order: `DECENTHOLOGRAMS`, `CMI`, `HOLOGRAPHICDISPLAYS`, `PACKETEVENTS`, `PROTOCOLLIB`, and finally `NATIVE` (Paper text displays). Packet providers (`PACKETEVENTS` and `PROTOCOLLIB`) show personal `{player_...}` and PlaceholderAPI values for each viewer within `holograms.view-range`, with a 4-block buffer so holograms do not flicker at the edge.
 
 ## Lucky Chests
 
-Set `obtain: LUCKY_CHEST` and add a `lucky-chest:` block to spawn surprise crates while mining:
+Set `obtain: LUCKY_CHEST`, disable keys (`key.required: false`), and add a `lucky-chest:` block plus rewards so surprise chests spawn while mining:
 
 **File:** `plugins/XaliCrates/crates/lucky.yml`
 ```yaml
+enabled: true
+display-name: "&e&lLucky Chest"
 obtain: LUCKY_CHEST
+
+key:
+  required: false
+
 lucky-chest:
   # Percent chance per mined block (0.0..100.0)
   chance: 1.5
@@ -565,6 +621,24 @@ lucky-chest:
   despawn-after: 5m
   # Overrides config.yml lucky-chest.give-item-instead
   give-item-instead: false
+
+rewards:
+  lucky_diamonds:
+    weight: 60.0
+    display-item:
+      material: diamond
+      amount: 2
+      name: "&b2x Diamonds"
+    give-item:
+      enabled: true
+  lucky_xp:
+    weight: 40.0
+    display-item:
+      material: experience_bottle
+      amount: 8
+      name: "&a8x XP Bottles"
+    give-item:
+      enabled: true
 ```
 
 Players with `xalicrates.luckychest.toggle` can turn personal lucky chests on or off with `/xalicrates luckychest [on|off]`.

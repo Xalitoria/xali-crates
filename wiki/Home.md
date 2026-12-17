@@ -1,32 +1,32 @@
 # XaliCrates
 
-XaliCrates is a Folia-safe crate plugin for Paper and Folia servers. It lets you create world-placed crates, hand-opened crates, mining lucky chests, anti-dupe physical keys, virtual keys, and custom opening animations. You can edit crates in-game or in your browser at [crate.xali.to](https://crate.xali.to).
+XaliCrates is a crate plugin for Paper and Folia servers. Players open crates with **physical keys** (special items in their inventory) or **virtual keys** (a saved key count in the database) to win items, commands, and animations. You can build and edit crates in-game or in your browser at [crate.xali.to](https://crate.xali.to).
 
 ## Features
 
-- **Anti-dupe physical and virtual keys** — Every physical key has a unique tracked ID so copied, forged, or rolled-back keys stop working automatically. You can also use virtual keys, shared keys, and dropped-item protection.
-- **Four crate types** — Place permanent static crates in your world (blocks, entities, or Nexo/ItemsAdder furniture) or group them into multi-crates. You can also give players hand-opened dynamic crates or spawn lucky chests while mining.
-- **Flexible reward pools** — Set weights, rarity tiers, guaranteed rewards, fallback rewards, win limits, permission luck boosts, bonus rolls, and Claim/Reroll menus.
+- **Anti-dupe keys** — Every physical key has a unique tracked ID. Copied, forged, or rolled-back keys stop working right away. You can also use virtual keys, shared keys, and dropped-item protection.
+- **Four crate types** — Place permanent static crates in your world (blocks or Nexo/ItemsAdder furniture) or group them into multi-crates. You can also give players hand-opened dynamic crates or spawn lucky chests while they mine.
+- **Flexible reward pools** — Control reward weights, rarity tiers, guaranteed prizes, fallback rewards, win limits, permission luck boosts, bonus rolls, and Claim/Reroll menus.
 - **Animations and effects** — Use instant opens, 11 built-in animations (`csgo`, `roulette`, `slot-machine`, `starburst`, and more), custom frame-by-frame grid animations, ambient particles, and auto-detected holograms.
-- **In-game and web editors** — Edit crates in-game with `/xalicrates editor`, use the encrypted browser editor with `/xalicrates web`, or migrate from SpecializedCrates, CrazyCrates, and ExcellentCrates.
-- **Developer friendly** — Build addons with the Java/Bukkit API (`net.xalitoria.crates`), 15 Bukkit events, or drop-in extension jars in `plugins/XaliCrates/extensions/`.
+- **In-game and web editors** — Edit crates in-game with `/xalicrates editor` or in your browser with `/xalicrates web`. You can also import crates from SpecializedCrates, CrazyCrates, and ExcellentCrates.
+- **Developer friendly** — Build addons with the pure Java/Bukkit API (`net.xalitoria.crates:api`, licensed under **MPL-2.0**), 15 Bukkit events, or drop-in extension jars in `plugins/XaliCrates/extensions/`.
 
 ## Requirements
 
 | Plugin | Requirement | What It Adds |
 |---|---|---|
-| **[XaliMenu](https://wiki.xalitoria.com/xali-menu/)** (`0.8.0+`) | **Required** | Powers all player menus (`xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys`, `xalicrates:history`). XaliMenu itself requires **PlaceholderAPI**. |
-| **[XaliRedeem](https://wiki.xalitoria.com/xali-redeem/)** | Optional | Saves overflow items when a player's inventory is full (`full-inventory: REDEEM`), delivers redeem-only rewards, and grants vouchers. |
-| **[Vault](https://www.spigotmc.org/resources/vault.34315/)** / **[VaultUnlocked](https://modrinth.com/plugin/vaultunlocked)** | Optional | Charges money for crate opens and rerolls. VaultUnlocked adds multi-currency support. |
-| **[PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI)** | Required by XaliMenu *(optional for XaliCrates itself)* | Adds `%xcrates_...%` placeholders and lets you use other plugins' placeholders inside crate text, items, titles, and holograms. |
-| **[Nexo](https://polymart.org/product/6901/nexo)** / **[ItemsAdder](https://www.spigotmc.org/resources/itemsadder.73355/)** | Optional | Adds custom items (`nexo:`, `itemsadder:`, `ia:`), title glyphs, custom blocks, and custom furniture crates. |
+| **[XaliMenu](https://wiki.xalitoria.com/xali-menu/)** (`0.8.0+`) | **Required** | Powers all player menus (`xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys`, `xalicrates:history`). XaliMenu also needs **PlaceholderAPI**. |
+| **[XaliRedeem](https://wiki.xalitoria.com/xali-redeem/)** | Optional | Saves extra items when a player's inventory is full (`full-inventory: REDEEM`), sends redeem-only rewards, and grants vouchers. |
+| **[Vault](https://www.spigotmc.org/resources/vault.34315/)** / **[VaultUnlocked](https://modrinth.com/plugin/vaultunlocked)** | Optional | Charges money to open crates and reroll prizes. VaultUnlocked adds multi-currency support. |
+| **[PlaceholderAPI](https://hangar.papermc.io/HelpChat/PlaceholderAPI)** | Required by XaliMenu *(optional for XaliCrates itself)* | Adds `%xcrates_...%` placeholders and expands other plugins' placeholders in crate text, items, titles, and holograms. |
+| **[Nexo](https://polymart.org/product/6901/nexo)** / **[ItemsAdder](https://www.spigotmc.io/resources/itemsadder.73355/)** | Optional | Adds custom items (`nexo:`, `itemsadder:`, `ia:`), title glyphs, custom blocks, and custom furniture crates. |
 | **[HeadDatabase](https://www.spigotmc.org/resources/head-database.14280/)** | Optional | Adds custom player heads using `hdb:<id>` or `headdatabase:<id>`. |
-| **[DecentHolograms](https://modrinth.com/plugin/decentholograms)** / **[CMI](https://www.spigotmc.org/resources/cmi-298-commands-insane-kits-portals-essentials-economy-mysql-sqlite-much-more.3742/)** / **[HolographicDisplays](https://github.com/filoghost/HolographicDisplays)** / **[PacketEvents](https://modrinth.com/plugin/packetevents)** / **[ProtocolLib](https://github.com/dmulloy2/ProtocolLib/releases)** | Optional | Displays holograms above placed crates. With `holograms.provider: AUTO`, XaliCrates picks the first installed plugin or falls back to Paper's built-in text displays. |
+| **[DecentHolograms](https://modrinth.com/plugin/decentholograms)** / **[CMI](https://www.spigotmc.org/resources/cmi-298-commands-insane-kits-portals-essentials-economy-mysql-sqlite-much-more.3742/)** / **[HolographicDisplays](https://github.com/filoghost/HolographicDisplays)** / **[PacketEvents](https://modrinth.com/plugin/packetevents)** / **[ProtocolLib](https://github.com/dmulloy2/ProtocolLib/releases)** | Optional | Displays floating text above placed crates. With `holograms.provider: AUTO`, XaliCrates picks the first installed plugin or falls back to Paper's built-in text displays. |
 
 ## Quick Start
 
 1. Install **XaliMenu** (`0.8.0+`), **PlaceholderAPI** (required by XaliMenu), and **XaliCrates** (`0.10.2`) on Paper or Folia `26.2+` with Java `25`. See [Installation](Installation).
-2. Start your server once so XaliCrates generates `config.yml`, starter crates, animations, and menus.
+2. Start your server once so XaliCrates creates `config.yml`, starter crates, animations, and menus.
 3. Create a crate file in `plugins/XaliCrates/crates/` (or build one with `/xalicrates editor` or `/xalicrates web`):
 
    **File:** `plugins/XaliCrates/crates/vote.yml`
@@ -56,7 +56,7 @@ XaliCrates is a Folia-safe crate plugin for Paper and Folia servers. It lets you
        give-item: { enabled: true }
    ```
 
-4. Reload the plugin, look at a chest or block to bind the crate, and give a player a physical or virtual key:
+4. Reload the plugin, look at a chest or block to link the crate, and give a player a physical or virtual key:
 
    ```text
    /xalicrates reload
@@ -95,5 +95,6 @@ XaliCrates is a Folia-safe crate plugin for Paper and Folia servers. It lets you
 
 - **Web Editor**: [crate.xali.to](https://crate.xali.to) (hosted crate and animation editor)
 - **GitHub**: [Xalitoria/xali-crates](https://github.com/Xalitoria/xali-crates) ([Releases](https://github.com/Xalitoria/xali-crates/releases), [Issues](https://github.com/Xalitoria/xali-crates/issues), [License](https://github.com/Xalitoria/xali-crates/blob/main/LICENSE))
+- **Licensing**: The XaliCrates plugin is licensed under **GPL-3.0-or-later**. The public API (`net.xalitoria.crates:api`) is licensed under **MPL-2.0**.
 - **Maven Repository**: [maven.xali.host/releases](https://maven.xali.host/releases) (`net.xalitoria.crates:api`)
 - **Documentation**: [PaperMC Docs](https://docs.papermc.io/paper/), [Adventure MiniMessage](https://docs.advntr.dev/minimessage/format.html), [PlaceholderAPI Wiki](https://wiki.placeholderapi.com/), [Nexo Docs](https://docs.nexomc.com/), [ItemsAdder Docs](https://itemsadder.devs.beer/), [DecentHolograms](https://modrinth.com/plugin/decentholograms)

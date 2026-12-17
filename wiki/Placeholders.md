@@ -1,8 +1,8 @@
 # Placeholders
 
-XaliCrates supports placeholders across PlaceholderAPI, built-in player tags, crate and animation files, and language files.
+XaliCrates supports placeholders in scoreboards, holograms, menus, crate configs, animations, and language files.
 
-Each of the four layers works in a different place:
+Each of the four layers works in a different spot:
 
 1. **PlaceholderAPI (`%xcrates_...%`)** — for scoreboards, TAB, holograms, chat, and XaliMenu menus.
 2. **Built-in player placeholders (`{player_...}`)** — work even without PlaceholderAPI installed.
@@ -11,10 +11,10 @@ Each of the four layers works in a different place:
 
 ## PlaceholderAPI (`%xcrates_...%`)
 
-Requires **PlaceholderAPI**. XaliCrates registers under the `xcrates` prefix and shows up in `/papi parse` tab-completion and `/papi info xcrates`.
+Requires **PlaceholderAPI**. XaliCrates registers under `xcrates` and shows up in `/papi parse` tab-completion and `/papi info xcrates`.
 
 > [!NOTE]
-> XaliCrates automatically stops infinite placeholder loops if a crate or reward display name accidentally references its own placeholder.
+> XaliCrates stops infinite loops automatically if a crate or reward name accidentally references its own placeholder.
 
 ### Global and Player
 
@@ -33,8 +33,8 @@ Replace `<crate>` with the crate ID (for example, `mythic`).
 | Placeholder | Value |
 |---|---|
 | `%xcrates_keys_<crate>%` *(alias: `%xcrates_virtual_keys_<crate>%`)* | Virtual key balance for `<crate>`. |
-| `%xcrates_physical_keys_<crate>%` | Valid physical keys for `<crate>` in the player's inventory. |
-| `%xcrates_total_keys_<crate>%` | Combined virtual and physical keys for `<crate>`. |
+| `%xcrates_physical_keys_<crate>%` | Matching physical key items for `<crate>` in the player's inventory (serial IDs are checked against the database when the key is actually used). |
+| `%xcrates_total_keys_<crate>%` | Combined virtual keys and matching physical key items for `<crate>`. |
 | `%xcrates_crates_<crate>%` *(alias: `%xcrates_virtual_crates_<crate>%`)* | Virtual crate balance for `<crate>`. |
 | `%xcrates_cooldown_<crate>%` | Remaining cooldown for `<crate>`, or `-` when ready. |
 | `%xcrates_crate_name_<crate>%` | Formatted display name of `<crate>`. |
@@ -67,7 +67,10 @@ Replace `<crate>` with the crate ID and `<reward>` with the reward ID. Player-sp
 
 ### Period Leaderboards
 
-Supported `<period>` values: `day`, `week`, `month`, `year`, `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year`, and `all`. `<n>` is a 1-based rank (`1`, `2`, `3`, ...).
+Supported `<period>` values: `day`, `week`, `month`, `year`, `rolling_day`, `rolling_week`, `rolling_month`, `rolling_year`, and `all`. `<n>` is a 1-based rank (`1`, `2`, `3`, ..., up to `history.top-size`, which supports `1–200`).
+
+> [!NOTE]
+> Leaderboards count saved history rows. With the default `history.max-per-player: 500`, players who open more than 500 crates lose older rows from `all`-time totals. Set `history.max-per-player: 0` in `config.yml` to keep full lifetime records.
 
 | Placeholder | Value |
 |---|---|
@@ -86,7 +89,7 @@ Supported `<period>` values: `day`, `week`, `month`, `year`, `rolling_day`, `rol
 ```yaml
 lines:
   - "&d&lCRATES"
-  - "&7Total Keys: &f%xcrates_virtual_keys_total%"
+  - "&7Total Virtual Keys: &f%xcrates_virtual_keys_total%"
   - "&7Mythic Keys: &d%xcrates_total_keys_mythic%"
   - "&7Weekly Opens: &f%xcrates_opens_week%"
   - "&7Daily Cooldown: &f%xcrates_cooldown_daily%"
@@ -96,7 +99,7 @@ lines:
 
 ```text
 CRATES
-Total Keys: 7
+Total Virtual Keys: 7
 Mythic Keys: 2
 Weekly Opens: 14
 Daily Cooldown: 3 hours 12 minutes
@@ -136,7 +139,7 @@ lore = [
 ]
 ```
 
-**What you see in-game (with a 2x VIP luck boost):**
+**What you see in-game (with a 2x MVP luck boost on `rare`, `epic`, and `mythic` rewards — VIP's 1.5x boost would show `13.04%`):**
 
 ```text
 Your Keys: 2
@@ -172,15 +175,20 @@ Common tags: `{player_name}`, `{player_uuid}`, `{player_level}`, `{player_health
 
 ## Reward, Action, Title, and Key Placeholders
 
+> [!WARNING]
+> **Watch out for two tags whose meaning changes between reward settings and win actions:**
+> - **`{reward}`**: Means the **reward ID** (like `mythic_sword`) inside reward settings (`display-item`, `commands`), but means the **reward display name** (like `Mythic Blade`) inside open and tier actions (`effects.actions`, `tiers.<rarity>.actions`).
+> - **`%displayname%`**: Means the **reward display name** inside reward settings, but means the **player's username** inside open and tier actions!
+
 ### Reward Configs (`display-item`, `items`, `commands`, `player-commands`)
 
 Supports text modifiers like `{rarity|upper}` and `{wins|plural:win,wins}`:
 
 - `{chance}` *(legacy: `%chance%`)* — player's current win percentage (with luck boosts and win caps)
 - `{base_chance}` *(legacy: `%base_chance%`)* — base win percentage
-- `{weight}` *(legacy: `%weight%`, `%writtenchance%`)* — reward weight (`%weight%` trims `.0` like `50`, while `%writtenchance%` keeps the raw decimal like `50.0`)
+- `{weight}` *(legacy: `%weight%`, `%writtenchance%`)* — reward weight (`%weight%` trims `.0` like `50`, while `%writtenchance%` keeps the decimal like `50.0`)
 - `{rarity}` *(legacy: `%rarity%`)* — tier display name; `{rarity_id}` — tier ID
-- `{reward}` *(legacy: `%rewardname%`)* — reward ID (`rewardId`)
+- `{reward}` *(legacy: `%rewardname%`)* — raw reward ID (`rewardId`)
 - `{displayname}` *(legacy: `%displayname%`)* — reward display name (not expanded inside its own `display-item.name`)
 - `{crate}` *(legacy: `%crate%`)* — crate ID; `{cratename}` *(legacy: `%cratename%`)* — crate display name
 - `{amount}`, `{guaranteed}`, `{fallback_only}`, `{bonus_eligible}`, `{wins}`, `{max_wins}`, `{remaining_wins}`, `{global_wins}`, `{global_max_wins}`, `{obtainable}`
@@ -217,9 +225,9 @@ Messages in `plugins/XaliCrates/language/<lang>.yml` use named placeholders. The
 
 Supported formatting modifiers:
 
-- `{amount|number}` — formats large numbers using your language locale's grouping separator (for example, commas in `en-us`).
+- `{amount|number}` — formats large numbers with your locale's separator (for example, commas in `en-us`).
 - `{time|duration}` — formats a duration using the `words` section (`day`/`days`, `hour`/`hours`, `minute`/`minutes`, `second`/`seconds`, `separator`).
 - `{amount|plural:key,keys}` — picks the singular or plural word based on the number.
 
 > [!NOTE]
-> Player-supplied text (like usernames) is automatically treated as plain text so players cannot inject colors or clickable commands, while admin-configured crate, key, and reward names keep their colors.
+> Player-supplied text (like usernames) is automatically treated as plain text so players cannot inject colors or clickable commands. Admin-configured crate, key, and reward names keep their colors.

@@ -1,10 +1,10 @@
 # Web Editor and Migration
 
-XaliCrates includes a browser-based web editor, an in-game admin GUI, and built-in migrators for SpecializedCrates, CrazyCrates, and ExcellentCrates.
+XaliCrates lets you edit crates in your web browser, inside Minecraft with an admin GUI, or by importing files from SpecializedCrates, CrazyCrates, and ExcellentCrates.
 
 ## Live Web Editor
 
-The [XaliCrates Web Editor](https://crate.xali.to) lets you edit `crates/<id>.yml` and `animations/<id>.yml` in your browser with live error checking, reward chance bars, and hologram previews. It also includes Minecraft `1.8.9`–`26.3` item previews, Nexo/ItemsAdder/resource-pack textures, and a visual 9-column `STAGES` grid builder.
+The [XaliCrates Web Editor](https://crate.xali.to) edits `crates/<id>.yml` and `animations/<id>.yml` in your browser with live error checking, reward chance bars, and hologram previews. It also shows Minecraft `1.8.9`–`26.4.1` item previews, Nexo/ItemsAdder/resource-pack textures, and a visual 9-column `STAGES` grid painter.
 
 ### Admin Sessions (`/xalicrates web`)
 
@@ -15,24 +15,24 @@ Requires `xalicrates.admin.edit`:
 /xalicrates web stop
 ```
 
-- `[crate]` and `[auto-reload]` can be typed in either order.
+- `[crate]` and `[auto-reload]` work in either order.
 - `auto-reload` reloads XaliCrates right after each save.
-- By default (`editor.enabled: false`), XaliCrates uses an outbound **end-to-end encrypted relay** at `editor.relay.url` (`https://crate.xali.to/relay`). You do not need open ports or a reverse proxy. The secret `#<code>` at the end of the link stays in your browser and never gets sent to the relay.
+- When `editor.enabled: true` and the local HTTP server is running, new sessions use direct HTTP. Otherwise (including the default `editor.enabled: false`), XaliCrates falls back to an outbound **end-to-end encrypted relay** at `editor.relay.url` (`https://crate.xali.to/relay`). You do not need open ports or a reverse proxy. The secret `#<code>` at the end of the URL stays in your browser and never gets sent to the relay.
 
 ### Direct HTTP Behind a Reverse Proxy
 
-If you prefer hosting the editor API on your own domain instead of using the relay, enable direct HTTP mode in `config.yml`:
+If you want to host the editor API on your own domain instead of using the relay, enable direct HTTP mode in `config.yml`:
 
 **File:** `plugins/XaliCrates/config.yml`
 ```yaml
 editor:
   enabled: true
-  # Bind to localhost and expose through Caddy or Nginx
+  # Listen locally and expose through Caddy or Nginx
   host: "127.0.0.1"
   port: 8124
   public-url: "https://crates-api.example.com"
   verify-ip: admin
-  # Required when forwarding real client IPs from Caddy or Nginx (must connect from loopback)
+  # Reads the real browser IP from X-Forwarded-For (only for same-computer/loopback proxies)
   trust-proxy: true
   # Set true as well (alongside trust-proxy: true) if behind Cloudflare
   trust-cloudflare: false
@@ -66,7 +66,10 @@ server {
 ```
 
 > [!WARNING]
-> `editor.trust-proxy` and `editor.trust-cloudflare` only read forwarded IP headers when the direct connection comes from a loopback address (such as `127.0.0.1` or `::1`; non-loopback Docker bridges will not match). If your reverse proxy sits behind Cloudflare, enable **both** `editor.trust-proxy: true` and `editor.trust-cloudflare: true` — setting `trust-cloudflare: true` alone does not read `CF-Connecting-IP`.
+> **How `trust-proxy` checks your reverse proxy (Local vs. Docker):**
+> - `X-Forwarded-For` is the web header a reverse proxy adds so XaliCrates knows the visitor's real browser IP instead of the proxy's own IP.
+> - **Same computer (local Caddy or Nginx):** Your proxy connects from a **loopback** address (`127.0.0.1` or `::1` — connections from the same computer), so `editor.trust-proxy: true` works normally. If your proxy also sits behind Cloudflare, enable **both** `editor.trust-proxy: true` and `editor.trust-cloudflare: true` (`trust-cloudflare: true` alone does not read `CF-Connecting-IP`).
+> - **Docker or container bridge networks:** Connections from a container bridge IP (such as `172.18.0.1`) are **not** loopback addresses, so `trust-proxy` ignores their headers. Use the default encrypted relay (`editor.enabled: false`), or run the proxy in the same network namespace so it connects over `127.0.0.1`.
 
 ### Shared Links and Approval Queue (`/xalicrates share` and `/xalicrates edits`)
 
@@ -82,7 +85,7 @@ Share links let helpers or builders suggest edits without giving them direct fil
   - `/xalicrates edits` — lists waiting edits with clickable `[Inspect]`, `[Apply]`, and `[Drop]` buttons.
   - `/xalicrates edits inspect <id>` — checks the submitter's IP, warnings, admin commands, and custom item data.
   - `/xalicrates edits apply <id>` — saves the file (keeping a `.bak` backup) and reloads XaliCrates.
-  - `/xalicrates edits drop <id>` — deletes the pending edit without saving.
+  - `/xalicrates edits drop <id>` — deletes the waiting edit without saving.
 
 **What you see in-game when reviewing held edits:**
 
@@ -110,7 +113,7 @@ Applied shared edit #1 (crate/vote).
 
 Run `/xalicrates editor [crate]` (requires `xalicrates.admin.edit`) to edit crates inside Minecraft without touching YAML files.
 
-Every change is checked before saving, updates placed crates and holograms right away, writes a `<id>.yml.bak` backup, and refuses edits that would break the file. When prompted in chat, type `cancel` to back out or click the current value to paste it into your chat box.
+Every change is checked before saving. It updates placed crates and holograms right away, backs up `<id>.yml.bak`, and refuses edits that would break the file. When prompted in chat, type `cancel` to back out or click the current value to paste it into your chat box.
 
 | Screen | What You Can Edit |
 |---|---|
@@ -122,7 +125,7 @@ Every change is checked before saving, updates placed crates and holograms right
 | **Placed crates** | View, teleport to, or remove placed crate blocks. |
 
 > [!NOTE]
-> Importing an item from your hand saves its special data (custom heads, filled shulkers, attributes, and plugin tags) inside the reward's `data` field. It still respects `amount`, `name`, and `lore`. Edit `tiers`, `sounds`, `particles`, and `fireworks` in the web editor or YAML.
+> Importing an item from your hand saves its full item data (custom heads, filled shulkers, attributes, and plugin tags) inside the reward's `data` field. It still applies `amount`, `name`, and `lore`. Edit `tiers`, `sounds`, `particles`, and `fireworks` in the web editor or YAML.
 
 ## Migrating from Other Crate Plugins
 
@@ -145,7 +148,8 @@ Requires `xalicrates.admin.migrate`. XaliCrates can import **SpecializedCrates**
 
 ### Migration Steps
 
-1. Run a dry run first to preview what will be imported:
+1. **Back up first.** Copy your `plugins/XaliCrates/` folder and your old crate plugin's folder (plus your database, if using MariaDB/MySQL) before importing anything.
+2. Run a dry run to preview what will be imported without changing any files:
 
    ```text
    /xalicrates migrate crazycrates --dry-run
@@ -159,20 +163,22 @@ Requires `xalicrates.admin.migrate`. XaliCrates can import **SpecializedCrates**
    2 warnings were logged (see console for full details).
    ```
 
-2. Run the real migration (add `--overwrite` if you want to replace starter files). XaliCrates reloads itself automatically when a real migration finishes:
+3. Run the real migration. XaliCrates skips existing files by default and reloads automatically when finished:
 
    ```text
-   /xalicrates migrate crazycrates --overwrite
+   /xalicrates migrate crazycrates
    ```
 
-3. Check for warnings (and run `/xmenu reload` if menus were generated):
+   *(Only add `--overwrite` if you want to replace existing crate, animation, or menu files with the same names — for example, replacing starter crates: `/xalicrates migrate crazycrates --overwrite`.)*
+
+4. Check for warnings (and run `/xmenu reload` if menus were generated):
 
    ```text
    /xalicrates errors
    /xmenu reload
    ```
 
-4. Check reward odds and test a reward safely without giving items:
+5. Check reward odds and test a reward safely without giving items:
 
    ```text
    /xalicrates odds <crate>
@@ -188,4 +194,4 @@ Requires `xalicrates.admin.migrate`. XaliCrates can import **SpecializedCrates**
 | **[ExcellentCrates](https://modrinth.com/plugin/excellentcrates)** | `crates/*.yml`, `keys/*.yml` (extra keys mapped to `key.accepted-keys`, creating disabled stub crates for unowned shared keys), `rarities.yml` / `config.yml` rarities, `Open_Cost`, `Open_Cooldown`, animations, `Block.Hologram`, `Block.Effect` ambient particles, rewards, and `Limits`. | `Block.Locations` -> placed crates *(player virtual key balances are not migrated)*. |
 
 > [!WARNING]
-> Old physical keys from other plugins do not have XaliCrates' tracked serial IDs or hidden item tags. To accept old keys temporarily during your transition, set `keys.require-pdc-tag: false` in `config.yml` (remember anti-dupe checks stay off while this is `false`), or replace them with `/xalicrates give`. See [Troubleshooting](Troubleshooting#migration).
+> Old physical keys from other plugins do not have XaliCrates' tracked serial IDs or hidden item tags. To accept old keys temporarily during your switch, set `keys.require-pdc-tag: false` in `config.yml` (remember anti-dupe checks stay off while this is `false`), or swap them with `/xalicrates give`. See [Troubleshooting](Troubleshooting#migration).
