@@ -376,7 +376,7 @@ When `editor.enabled: true` and the local HTTP server is running, new `/xalicrat
 | `editor.pack` | Text | `""` | Local `.zip` resource pack path sent to the web editor for textures. Auto-detects Nexo, Oraxen, or ItemsAdder when left blank. |
 | `editor.pack-url` | Text | `""` | Public resource pack URL passed to the web editor. |
 | `editor.relay.url` | Text | `"https://crate.xali.to/relay"` | Encrypted relay server used when direct HTTP is off or unavailable. |
-| `editor.relay.token` | Text | `""` | Optional Bearer token for a self-hosted relay server. |
+| `editor.relay.token` | Text | `""` | Optional Bearer token for a self-hosted relay server (`XALI_RELAY_TOKEN`). |
 | `editor.relay.trust-ip` | Boolean | `true` | Uses the browser IP forwarded by the relay for `editor.verify-ip`. Only trusts `https://` or loopback relay URLs. |
 
 > [!NOTE]

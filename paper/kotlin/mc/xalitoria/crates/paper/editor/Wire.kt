@@ -79,7 +79,7 @@ internal object Wire {
 
 @Serializable internal data class RegistriesReply(val registries: Map<String, List<String>>)
 
-// ---- Relay frames (compatible with menu/relay)
+// ---- Relay frames (compatible with web/relay)
 
 @Serializable internal data class RelayCreateRequest(val ttl: Int, val id: String? = null)
 

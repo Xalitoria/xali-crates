@@ -1,6 +1,6 @@
 # XaliCrates Web Editor
 
-Zero-build static web editor for XaliCrates `crates/<id>.yml` and `animations/<id>.yml` files, hosted at **[crate.xali.to](https://crate.xali.to)**. Form fields, limits, defaults, and inline tips are generated from Kotlin models (`web/schema.json`), sharing its renderer and encrypted relay engine with XaliMenu via [`editor-core`](../../editor-core/README.md).
+Zero-build static web editor for XaliCrates `crates/<id>.yml` and `animations/<id>.yml` files, hosted at **[crate.xali.to](https://crate.xali.to)**. Form fields, limits, defaults, and inline tips are generated from Kotlin models (`web/schema.json`), sharing its renderer and encrypted relay engine with XaliMenu via [`xali-web/editor`](https://github.com/Xalitoria/xali-web/tree/main/editor).
 
 For server setup, `/xalicrates web`, `/xalicrates share`, and direct HTTP (`editor.port: 8124`), see **[Web Editor and Migration](../wiki/Web-Editor-and-Migration.md)** ([Xalitoria Wiki](https://wiki.xalitoria.com/xali-crates/web-editor-and-migration/)).
 
@@ -18,12 +18,12 @@ user $ ./gradlew :crates:editor:schema :crates:editor:test   # regenerate & veri
 user $ node --test crates/editor/web/test/                   # run web editor tests
 ```
 
-Do not edit `web/src/shared/` directly — edit `editor-core/` and run `scripts/xali sync --editor-core`.
+Do not edit `web/src/shared/` directly — edit `web/editor/` and run `scripts/xali sync --web`.
 
 ## See Also
 
 - [XaliCrates](../README.md) · [Web Editor and Migration](../wiki/Web-Editor-and-Migration.md)
-- [XaliMenu editor](../../menu/editor/README.md) · [XaliMenu relay](../../menu/relay/README.md) · [Shared editor-core](../../editor-core/README.md)
+- [XaliMenu editor](https://github.com/Xalitoria/xali-menu/blob/main/editor/README.md) · [Shared relay](https://github.com/Xalitoria/xali-web/tree/main/relay) · [Shared web editor engine](https://github.com/Xalitoria/xali-web/tree/main/editor)
 
 ## License
 

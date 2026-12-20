@@ -19,7 +19,7 @@ test('all web editor entry and tab modules load without broken imports', () => {
   assert.ok(renderEnv.renderer)
 })
 
-test('normalizeCrateItem adapts CrateItem fields to editor-core icon and tooltip shape', () => {
+test('normalizeCrateItem adapts CrateItem fields to shared editor icon and tooltip shape', () => {
   const item = normalizeCrateItem({
     material: 'diamond_sword',
     'custom-model-data': 42,
