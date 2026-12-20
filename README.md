@@ -1,14 +1,26 @@
 # XaliCrates
 
-**XaliCrates** is a Folia-safe Paper crate plugin with physical, virtual, shared/universal keys, placed, entity, and mining lucky-chest crates, provided opening animations (`instant`, `open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`) plus custom stage-based YAML animations, post-roll Claim/Reroll with scaling costs, per-player/global win caps, luck multipliers, multi-reward bonus chances, period leaderboards, customizable player-facing menus via [XaliMenu](../menu/README.md), optional full-inventory overflow and ad-hoc reward storage via [XaliRedeem](../redeem/README.md), a non-editable in-game admin editor, a live [web editor](editor/README.md), and migrators from SpecializedCrates, CrazyCrates, and ExcellentCrates.
+**XaliCrates** is a Folia-safe crate plugin for Paper and Folia 26.x servers. It combines anti-dupe serialized physical keys, virtual keys, customizable animations, player-facing [XaliMenu](../menu/README.md) GUIs, and a live [web editor](editor/README.md).
+
+Key features:
+
+- **Crate and key types:** Physical, virtual, and shared/universal keys; placed block, entity, custom furniture, and mining lucky-chest crates.
+- **Animations and rerolls:** 12 built-in animations (`instant`, `open-chest`, `roulette`, `csgo`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `starburst`), editable stage-based YAML animations, and post-roll Claim/Reroll with scaling costs.
+- **Balanced rewards:** Per-player and global win caps, permission luck multipliers, multi-reward bonus rolls, period leaderboards, and optional overflow storage via [XaliRedeem](../redeem/README.md).
+- **Admin tools and migration:** A built-in in-game admin editor (its screens are fixed and cannot be restyled through XaliMenu), a browser-based [web editor](editor/README.md), and migrators for SpecializedCrates, CrazyCrates, and ExcellentCrates.
+
+**AI assistance:** We use AI to help write code, tests, and docs. A human carefully reviews and tests everything before release.
+
+> [!WARNING]
+> **0.x.x versions can break things:** This project is still on a `0.x.x` version and in active development. Configs, commands, APIs, and saved data can change or break between updates, so always back up your server and check the release notes or recent commits before updating.
 
 ## Contents
 
+- [Installation](#installation): [Dependencies](#dependencies)
 - [Architecture](#architecture)
-- [Dependencies](#dependencies)
 - [Commands](#commands)
 - [Permissions](#permissions)
-- [Configuration](#configuration)
+- [Configuration](#configuration): [Example crate file](#example-crate-file), [Configuration problems](#configuration-problems), [Messages](#messages)
 - [In-game editor](#in-game-editor)
 - [Physical keys](#physical-keys)
 - [Ground-item protection](#ground-item-protection)
@@ -16,42 +28,64 @@
 - [XaliRedeem integration](#xaliredeem-integration)
 - [Holograms](#holograms)
 - [Hiding players near a crate](#hiding-players-near-a-crate)
+- [Custom furniture and blocks (Nexo and ItemsAdder)](#custom-furniture-and-blocks-nexo-and-itemsadder)
 - [Migration from other crate plugins](#migration-from-other-crate-plugins)
 - [Placeholders](#placeholders)
+- [Extensions and API events](#extensions-and-api-events): [Code extensions](#code-extensions), [Bukkit events](#bukkit-events)
 - [Tests](#tests)
 - [See also](#see-also)
+- [License](#license)
+
+## Installation
+
+Build the plugin jar from the workspace root:
+
+```console
+user $ ./gradlew :crates:paper:shadowJar
+```
+
+Copy `build/libs/crates/xali-crates-<version>-paper.jar` into your Paper or Folia `26.x` server's `plugins/` folder alongside **XaliMenu**, then start the server. On first start, XaliCrates generates default configs, shipped menus, a `starter` crate plus an `all-crates` multi-crate, and editable animation files.
+
+### Dependencies
+
+- **Required:** **XaliMenu** (`0.15.x` tested; `0.8.0+` minimum for `registerMenuFolder`). Renders all player-facing menus (virtual crates hub, multi-crates, reward previews, virtual keys, and opening history) from customizable `.conf` files. The built-in in-game admin editor (`gui/editor/`) uses fixed Bukkit inventories owned by XaliCrates.
+- **Optional:**
+  - **XaliRedeem** — stores full-inventory overflow items and `redeem.mode: ALWAYS` rewards as pending rewards without static voucher configs.
+  - **Vault / VaultUnlocked** — economy costs and reroll fees.
+  - **PlaceholderAPI** — `%xcrates_...%` placeholders and third-party placeholders in crate text.
+  - **Nexo / ItemsAdder** — custom items, title glyphs, custom blocks, and single/multi-block furniture crates.
+  - **HeadDatabase** — `hdb:<id>` item textures.
+  - **Hologram backends** — DecentHolograms, CMI, HolographicDisplays, PacketEvents, or ProtocolLib (see [Holograms](#holograms)).
 
 ## Architecture
 
-| Part | Group / Package | Role |
+| Module | Group / Package | Role |
 |---|---|---|
-| `crates/api` | `net.xalitoria.crates` | Java/Bukkit-only public API (`XaliCratesApi`, `CrateInfo`, `RewardInfo`, `PlacedCrateInfo`, and Bukkit events). Enforced by `AddonSurface`. |
-| `crates/paper` | `mc.xalitoria.crates.paper` | Paper/Folia plugin: database repositories, weighted roller, animations & reroll GUI, holograms (through a hologram plugin, packets, or native `TextDisplay`), non-editable admin GUI, web editor server/relay, and SpecializedCrates/CrazyCrates/ExcellentCrates migrators. |
-| `crates/editor` | `com.xalitoria.crates.editor` | Schema generator (`:crates:editor:schema` -> `web/schema.json`) and zero-build static web editor sharing `editor-core`. |
-
-## Dependencies
-
-- **Required**: `XaliMenu` 0.8.0 or newer — renders all player-facing menus (virtual crates hub, multi-crates, reward previews, virtual keys, and opening history) from customizable `.conf` files. Admin in-game crate editor screens (`gui/editor/`) are hardcoded non-editable Bukkit inventories owned by XaliCrates.
-- **Optional**: `XaliRedeem` (stores overflow items and `redeem.mode: ALWAYS` dynamic rewards as pending rewards without static voucher configs), `Vault` / `VaultUnlocked`, `PlaceholderAPI`, `Nexo` and `ItemsAdder` (custom items, title glyphs, custom blocks, and single/multi-block furniture crates), `HeadDatabase`. For [holograms](#holograms): `DecentHolograms`, `CMI`, `HolographicDisplays`, `packetevents`, `ProtocolLib`.
+| `crates/api` | `net.xalitoria.crates` | Java/Bukkit-only public API (`XaliCratesApi`, `CrateInfo`, `RewardInfo`, `PlacedCrateInfo`, `CrateExtension`, and Bukkit events), enforced by `AddonSurface`. |
+| `crates/paper` | `mc.xalitoria.crates.paper` | Folia/Paper plugin: SQL repositories, weighted reward roller, animations and reroll GUI, holograms (plugin, packet, or native `TextDisplay`), built-in in-game admin editor, web editor endpoint/relay, and migrators. |
+| [`crates/editor`](editor/README.md) | `com.xalitoria.crates.editor` | Schema generator (`:crates:editor:schema` → `web/schema.json`) and zero-build static web editor sharing `editor-core`. |
 
 ## Commands
 
-Main command: `/xalicrates` (also `/crates`, `/xcrates`, `/crate`, `/xcrate`).
-Standalone commands: `/xkeys` (also `/keys`, `/cratekeys`, `/xcratekeys`, `/cratekey`, `/xcratekey`), `/xrewards` (also `/rewards`).
+| Command | Aliases |
+|---|---|
+| `/xalicrates` | `/crates`, `/xcrates`, `/crate`, `/xcrate` |
+| `/xkeys` | `/keys`, `/cratekeys`, `/xcratekeys`, `/cratekey`, `/xcratekey` |
+| `/xrewards` | `/rewards` |
 
-Every command puts its verb first and reads from left to right (`give <player> <crate> 5 virtual -s`, `open <crate> force -s`). A node is hidden from tab completion and `help` for a sender who may not run it, and `help` lists only the sections a sender holds a permission for. Arguments in `<>` are required, in `[]` optional; `<player|all>` accepts `all` for everyone online. Flags and modifiers after `<crate>` on `give`, `take`, and `open` can be written in any order, and `-s` / `-silent` suppresses target notifications (or server-wide broadcasts on `open`; when targeting yourself with `give`/`take`, it silences feedback completely).
+Every command puts its verb first and reads left to right (`give <player> <crate> 5 virtual -s`, `open <crate> force -s`). Commands and `help` sections only appear if the sender holds the required permission. Arguments in `<>` are required and `[]` are optional; `<player|all>` accepts `all` for every online player. Flags and modifiers after `<crate>` on `give`, `take`, and `open` can appear in any order, and `-s` / `-silent` suppresses target notifications or server broadcasts (silencing feedback completely when targeting yourself on `give`/`take`).
 
 **Player**
 
 | Command | Permission | What it does |
 |---|---|---|
 | `/xalicrates` | `xalicrates.use` | Opens the virtual crates XaliMenu hub. |
-| `/xalicrates help` | `xalicrates.use` | Lists the commands the sender may run. |
-| `/xalicrates preview <crate>` / `/xrewards [crate]` | `xalicrates.preview` | Opens the crate's XaliMenu reward preview (or the hub when omitted on `/xrewards`). |
-| `/xalicrates keys [list\|send <player> <crate> [amount]]` / `/xkeys` | `xalicrates.keys` | Opens the virtual keys menu, lists balances, or sends virtual keys (`xalicrates.keys.send`; amount defaults to `1`). |
-| `/xalicrates claim [crate [amount\|all]]` | `xalicrates.claim` | Withdraws virtual keys into physical key items (`claim` / `claim all` withdraws everything; `claim <crate>` withdraws 1). |
-| `/xalicrates deposit [crate [amount\|all]]` | `xalicrates.keys` | Deposits physical keys into virtual storage (`deposit` / `deposit all` deposits every key in your inventory; `deposit <crate>` deposits all keys of that crate). |
-| `/xalicrates history [limit]` | `xalicrates.history` | Opens the opening history menu, or prints your recent crate openings in chat. |
+| `/xalicrates help` | `xalicrates.use` | Lists the commands you have permission to run. |
+| `/xalicrates preview <crate>` / `/xrewards [crate]` | `xalicrates.preview` | Opens the crate's reward preview (or the hub when omitted on `/xrewards`). |
+| `/xalicrates keys [list\|send <player> <crate> [amount]]` / `/xkeys` | `xalicrates.keys` | Opens the virtual keys menu, lists balances, or sends virtual keys (`xalicrates.keys.send`, controlled by `keys.allow-key-sending` in `config.yml`; amount defaults to `1`). |
+| `/xalicrates claim [crate [amount\|all]]` | `xalicrates.claim` | Withdraws virtual keys as physical items (`claim` or `claim all` withdraws all; `claim <crate>` withdraws `1`). |
+| `/xalicrates deposit [crate [amount\|all]]` | `xalicrates.keys` | Deposits physical keys into virtual storage (`deposit` or `deposit all` deposits every key in your inventory; `deposit <crate>` deposits all for that crate). |
+| `/xalicrates history [limit]` | `xalicrates.history` | Opens the opening history menu, or prints your recent openings in chat. |
 | `/xalicrates luckychest [on\|off]` | `xalicrates.luckychest.toggle` | Toggles or sets personal mining-spawned lucky chests. |
 | `/xalicrates top [crate\|all] [period] [page]` | `xalicrates.top` | Shows top crate openers across all crates or one crate for any `Period` (`day`, `week`, `month`, `year`, `rolling_*`, `all`). |
 
@@ -59,49 +93,49 @@ Every command puts its verb first and reads from left to right (`give <player> <
 
 | Command | Permission | What it does |
 |---|---|---|
-| `/xalicrates give <player\|all> <crate> [amount] [key\|crate] [physical\|virtual] [-s\|-silent]` | `xalicrates.admin.give` | Gives physical or virtual keys (default) or crates. Modifiers after `<crate>` come in any order (`give Notch starter 5 virtual -s`, `give Notch starter crate virtual`). Offline players require `virtual`. `-s`/`-silent` skips notifying recipients (and silences self-targeted commands). |
-| `/xalicrates take <player\|all> <crate> [amount] [key\|crate] [physical\|virtual] [-s\|-silent]` | `xalicrates.admin.take` | Takes physical or virtual keys (default) or crates, reporting the actual amount removed. Notifies online targets unless `-s`/`-silent` is passed. |
-| `/xalicrates open <crate> [player\|all] [force] [-s\|-silent]` | `xalicrates.admin` | Opens a crate for yourself (when `<player>` is omitted) or for players; `force` skips keys, cost, and cooldown; `-s`/`-silent` suppresses server-wide crate broadcasts. |
-| `/xalicrates keys <player>` | `xalicrates.admin` | Lists a player's virtual keys and crates, online or offline. |
-| `/xalicrates history view <player> [limit]` | `xalicrates.admin` | Prints a player's recent crate openings in chat (default 15). |
-| `/xalicrates list` | `xalicrates.admin` | Lists the crates, whether each is on, its rewards and how many stand in worlds, and the ones that did not load. |
-| `/xalicrates info <crate>` | `xalicrates.admin` | Shows one crate and its configuration problems. |
-| `/xalicrates enable\|disable <crate>` | `xalicrates.admin` | Emergency switch: turns a crate off (or on) at once, with no reload, and saves `enabled` to its file so it stays that way after a restart. A disabled crate cannot be opened (by command, key click or menu), and is left out of the menus that list only enabled crates. |
-| `/xalicrates set <crate> [<world> <x> <y> <z>]` | `xalicrates.admin.edit` | Places a crate on the block or Nexo/ItemsAdder furniture you look at (anchored at the furniture's base so every barrier and entity hitbox works), or at a position. |
-| `/xalicrates unset [all <crate>]` | `xalicrates.admin.edit` | Removes the placed crate (block or Nexo/ItemsAdder furniture) you look at, or with `all` every placed instance of a crate. |
+| `/xalicrates give <player\|all> <crate> [amount] [key\|crate] [physical\|virtual] [-s\|-silent]` | `xalicrates.admin.give` | Gives physical or virtual keys or crates (defaults to `1 physical key`). Modifiers come in any order (`give Notch starter 5 virtual -s`). Offline targets require `virtual`. |
+| `/xalicrates take <player\|all> <crate> [amount] [key\|crate] [physical\|virtual] [-s\|-silent]` | `xalicrates.admin.take` | Removes physical or virtual keys or crates (defaults to `1 physical key`) and reports the amount removed. |
+| `/xalicrates open <crate> [player\|all] [force] [-s\|-silent]` | `xalicrates.admin` | Opens a crate for yourself or other players; `force` skips keys, cost, and cooldown; `-s`/`-silent` skips server broadcasts. |
+| `/xalicrates keys <player>` | `xalicrates.admin` | Lists an online or offline player's virtual keys and crates. |
+| `/xalicrates history view <player> [limit]` | `xalicrates.admin` | Prints a player's recent crate openings in chat (default `15`). |
+| `/xalicrates list` | `xalicrates.admin` | Lists loaded crates, enabled status, reward count, placed count, and failed files. |
+| `/xalicrates info <crate>` | `xalicrates.admin` | Shows one crate's details and any configuration problems. |
+| `/xalicrates enable\|disable <crate>` | `xalicrates.admin` | Emergency switch: turns a crate on or off immediately without reloading and saves `enabled` to its file. Disabled crates cannot be opened and hide from menus. |
+| `/xalicrates set <crate> [<world> <x> <y> <z>]` | `xalicrates.admin.edit` | Anchors a placed crate to the block or Nexo/ItemsAdder furniture you are looking at (or at coordinates). |
+| `/xalicrates unset [all <crate>]` | `xalicrates.admin.edit` | Removes the placed crate you are looking at, or every placed instance of `<crate>` with `all`. |
 
-**Staff: crates as files, odds and keys**
-
-| Command | Permission | What it does |
-|---|---|---|
-| `/xalicrates create <id>` | `xalicrates.admin.edit` | Makes a new crate file. |
-| `/xalicrates clone <crate> <id>` | `xalicrates.admin.edit` | Copies a crate. |
-| `/xalicrates delete <crate> [confirm]` | `xalicrates.admin.edit` | Deletes a crate and its placed instances; without `confirm` it only says what would go. The file is kept as `.bak`. |
-| `/xalicrates add reward <crate> [weight]` | `xalicrates.admin.edit` | Makes a reward that gives the item in your main hand (weight `10` by default). |
-| `/xalicrates odds <crate>` | `xalicrates.admin` | Lists the rewards with their chance, weight and rarity. |
-| `/xalicrates simulate <crate> [rolls]` | `xalicrates.admin` | Rolls the crate (10000 times by default, at most a million) without giving anything, and compares what came out with the chances. |
-| `/xalicrates test <crate> <reward> [player] [dry] [-s\|-silent]` | `xalicrates.admin.give` | Tests a reward on yourself (or `[player]`): delivers the reward and plays its opening/rarity effects without consuming keys, cooldowns, win caps, or recording history. Pass `dry` (`--dry-run`) to inspect resolved chances, fallback, items, and expanded commands without running them, or `-s`/`-silent` to suppress broadcasts/public effects. |
-| `/xalicrates grant <player> <crate> <reward>` | `xalicrates.admin.give` | Gives one reward to an online player, without a key, effects or a history entry. |
-| `/xalicrates placed [crate] [page]` | `xalicrates.admin` | Lists the placed crates; with `xalicrates.admin.edit`, click one to teleport. |
-| `/xalicrates reset cooldown <player> [crate]` | `xalicrates.admin` | Clears a player's cooldowns, online or offline. |
-| `/xalicrates reset wins <player\|all> [crate] [reward]` | `xalicrates.admin` | Clears per-player (or all + global) reward `max-wins` / `global-max-wins` counters. |
-| `/xalicrates lookup` / `lookup key <serial>` / `lookup player <player>` | `xalicrates.admin` | Shows who a [physical key](#physical-keys) (the one in your hand, or by the start of its serial) was made for and who used it, or the newest keys made for a player. |
-| `/xalicrates revoke <serial>` | `xalicrates.admin.take` | Cancels an unused physical key (at least eight characters of its serial, matching one key). |
-
-**Staff: editors and the plugin**
+**Staff: crate files, odds, and keys**
 
 | Command | Permission | What it does |
 |---|---|---|
-| `/xalicrates editor [crate]` | `xalicrates.admin.edit` | Opens the hardcoded, non-editable in-game admin crate editor. |
-| `/xalicrates web [crate] [auto-reload]` / `web stop` | `xalicrates.admin.edit` | Opens an encrypted live web editor session (`auto-reload` and `<crate>` work in either order). |
-| `/xalicrates share [readonly] [crate]` / `share stop` | `xalicrates.admin.edit` | Shares a web editor link whose saves are held for admin approval (`readonly` and `<crate>` work in either order). |
-| `/xalicrates edits [inspect\|apply\|drop <id>]` | `xalicrates.admin.edit` | Lists, inspects, approves or discards the held edits. |
-| `/xalicrates errors` | `xalicrates.admin` | Shows the configuration problems found at the last load. |
-| `/xalicrates menus reset [menu]` | `xalicrates.admin` | Puts the shipped menu, or every one, back, keeping your file as `<name>.conf.bak`. |
-| `/xalicrates animations reset [animation]` | `xalicrates.admin` | Restores a provided animation file (`csgo`, `roulette`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `open-chest`, `starburst`), or all of them, keeping any previous file as `<id>.yml.bak`. |
-| `/xalicrates extensions [list\|info <id>\|reload]` | `xalicrates.admin` | Lists installed code extensions in `plugins/XaliCrates/extensions/`, inspects what an extension registers, or reloads all extension jars. |
-| `/xalicrates reload` / `debug [on\|off]` / `particles [on\|off]` | `xalicrates.admin` | Reloads the configuration, toggles or sets debug logging, toggles or sets ambient crate particles. |
-| `/xalicrates migrate specializedcrates\|crazycrates\|excellentcrates [path] [--dry-run] [--overwrite] [--skip-data]` | `xalicrates.admin.migrate` | Migrates crate configs, placed crates, and player data from SpecializedCrates, CrazyCrates, or ExcellentCrates. The path and flags can come in any order. |
+| `/xalicrates create <id>` | `xalicrates.admin.edit` | Creates a new crate file. |
+| `/xalicrates clone <crate> <id>` | `xalicrates.admin.edit` | Copies an existing crate to a new ID. |
+| `/xalicrates delete <crate> [confirm]` | `xalicrates.admin.edit` | Deletes a crate and its placed instances (without `confirm`, previews what will be removed; keeps a `.bak` backup). |
+| `/xalicrates add reward <crate> [weight]` | `xalicrates.admin.edit` | Adds the item in your main hand as a reward (default weight `10`). |
+| `/xalicrates odds <crate>` | `xalicrates.admin` | Lists every reward with its calculated percentage, weight, and rarity. |
+| `/xalicrates simulate <crate> [rolls]` | `xalicrates.admin` | Simulates rolls (`10,000` default, up to `1,000,000`) without giving items and compares actual vs expected odds. |
+| `/xalicrates test <crate> <reward> [player] [dry] [-s\|-silent]` | `xalicrates.admin.give` | Tests a reward without spending keys, cooldowns, win caps, or history. Pass `dry` (`--dry-run`) to inspect resolved items/commands without running them. |
+| `/xalicrates grant <player> <crate> <reward>` | `xalicrates.admin.give` | Gives one reward directly to an online player without keys, effects, or history. |
+| `/xalicrates placed [crate] [page]` | `xalicrates.admin` | Lists placed crates; staff with `xalicrates.admin.edit` can click entries to teleport. |
+| `/xalicrates reset cooldown <player> [crate]` | `xalicrates.admin` | Clears a player's cooldowns (online or offline). |
+| `/xalicrates reset wins <player\|all> [crate] [reward]` | `xalicrates.admin` | Clears per-player (or all + global) `max-wins` and `global-max-wins` counters. |
+| `/xalicrates lookup` / `lookup key <serial>` / `lookup player <player>` | `xalicrates.admin` | Shows who a [physical key](#physical-keys) (held in hand or by serial prefix) was issued to and who redeemed it, or lists a player's latest issued keys. |
+| `/xalicrates revoke <serial>` | `xalicrates.admin.take` | Invalidates an unused physical key (requires at least 8 serial characters matching one key). |
+
+**Staff: editors and plugin maintenance**
+
+| Command | Permission | What it does |
+|---|---|---|
+| `/xalicrates editor [crate]` | `xalicrates.admin.edit` | Opens the built-in in-game admin crate editor (fixed screens, not editable via XaliMenu). |
+| `/xalicrates web [crate] [auto-reload]` / `web stop` | `xalicrates.admin.edit` | Opens an encrypted live web editor link (`auto-reload` and `<crate>` work in either order). |
+| `/xalicrates share [readonly] [crate]` / `share stop` | `xalicrates.admin.edit` | Shares a web editor link whose saves wait in `/xalicrates edits` for admin approval (`readonly` and `<crate>` work in either order). |
+| `/xalicrates edits [inspect\|apply\|drop <id>]` | `xalicrates.admin.edit` | Lists, inspects, applies, or discards held web edits. |
+| `/xalicrates errors` | `xalicrates.admin` | Shows all configuration errors and warnings from the last load. |
+| `/xalicrates menus reset [menu]` | `xalicrates.admin` | Restores one or all shipped XaliMenu files, saving your previous copy as `<name>.conf.bak`. |
+| `/xalicrates animations reset [animation]` | `xalicrates.admin` | Restores one or all built-in animation files (`csgo`, `roulette`, `slot-machine`, `match`, `choose`, `menu`, `enclose`, `discover`, `discover-eula`, `open-chest`, `starburst`), keeping `<id>.yml.bak`. |
+| `/xalicrates extensions [list\|info <id>\|reload]` | `xalicrates.admin` | Lists, inspects, or reloads code extension jars in `plugins/XaliCrates/extensions/`. |
+| `/xalicrates reload` / `debug [on\|off]` / `particles [on\|off]` | `xalicrates.admin` | Reloads configs, toggles debug logging, or toggles idle crate particles. |
+| `/xalicrates migrate specializedcrates\|crazycrates\|excellentcrates [path] [--dry-run] [--overwrite] [--skip-data]` | `xalicrates.admin.migrate` | Migrates crates, placed locations, and player data from SpecializedCrates, CrazyCrates, or ExcellentCrates (path and flags in any order). |
 
 ## Permissions
 
@@ -117,283 +151,318 @@ Every command puts its verb first and reads from left to right (`give <player> <
 | `xalicrates.luckychest` | `true` | Eligible to spawn lucky chests while mining. |
 | `xalicrates.luckychest.toggle` | `true` | Toggle personal lucky chest spawns. |
 | `xalicrates.place.bypass` | `op` | Bypass block-placement restrictions for static crates. |
-| `xalicrates.alerts` | `op` | Told when a copied, forged or revoked key is used. |
-| `xalicrates.admin` | `op` | Looking and switching: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `odds`, `simulate`, `placed`, `reset cooldown`, `reset wins`, `lookup`, `errors`, `menus reset`, `animations reset`, `extensions`, `reload`, `debug`, `particles`, and sneak-breaking placed crates to remove them. |
-| `xalicrates.admin.give` | `op` | `give` (physical or virtual keys and crates), `test`, and `grant`. |
-| `xalicrates.admin.take` | `op` | `take` (physical or virtual keys and crates) and `revoke`. |
-| `xalicrates.admin.edit` | `op` | Changing what is in the world and the files: `create`, `clone`, `delete`, `add reward`, `set`, `unset`, the in-game editor, the web editor, `share` and `edits`. |
+| `xalicrates.alerts` | `op` | Receive alerts when someone uses a copied, forged, or revoked key. |
+| `xalicrates.admin` | `op` | Inspect and toggle: `list`, `info`, `enable`, `disable`, `open`, `keys <player>`, `history view <player>`, `odds`, `simulate`, `placed`, `reset cooldown`, `reset wins`, `lookup`, `errors`, `menus reset`, `animations reset`, `extensions`, `reload`, `debug`, `particles`, and sneak-breaking placed crates. |
+| `xalicrates.admin.give` | `op` | `give`, `test`, and `grant`. |
+| `xalicrates.admin.take` | `op` | `take` and `revoke`. |
+| `xalicrates.admin.edit` | `op` | Modify worlds and files: `create`, `clone`, `delete`, `add reward`, `set`, `unset`, in-game `editor`, `web`, `share`, and `edits`. |
 | `xalicrates.admin.migrate` | `op` | Run migration commands. |
 
 ## Configuration
 
-- `plugins/XaliCrates/config.yml` — global settings, written with its defaults on the first start (`database`, `keys`, `crates`, `lucky-chest`, `virtual`, `menus`, `redeem`, `holograms`, `particles`, `history`, `animations`, `editor`).
-- `plugins/XaliCrates/language/<lang>.yml` — all player messages.
-- `plugins/XaliCrates/crates/<id>.yml` — one typed YAML file per crate or multi-crate.
-- `plugins/XaliCrates/animations/<id>.yml` — editable animation definitions supporting custom stage-based inventory grids (`type: STAGES`, 9-column grids per stage), all provided procedural engines (`type: CSGO`, `ROULETTE`, `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`), and reusable code extension presets (`type: EXTENSION`, `extension: "<namespace>:<name>"`, `settings: {}`). Missing provided animation files are seeded on startup from `config.yml` `animations.*` when `animations.write-defaults: true` (never overwriting existing files) and can be duplicated into custom variants (e.g. `vip-csgo.yml`) or restored via `/xalicrates animations reset [animation]`. Supports optional animation-level and per-stage `inventory-title` updated in place without resetting the player's cursor, with colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, built-in `util` player placeholders `{player_...}`, and `%crate%`, `%player%`, `%stage%`, `%stages%`.
-- `plugins/XaliCrates/extensions/*.jar` — optional code extension jars (same model as XaliMenu extensions) that register custom animations (`CrateAnimationFactory`), opening/pre-open effects (`CrateEffect`), continuous world ambient effects (`AmbientCrateEffect`), crate behaviors (`CrateBehavior`), and Bukkit event listeners without needing a `plugin.yml`.
+- **`plugins/XaliCrates/config.yml`** — Global settings written on first start: `debug`, `language`, `database`, `keys`, `crates`, `lucky-chest`, `virtual`, `menus`, `redeem`, `holograms`, `particles`, `history`, `luck`, `animations`, and `editor`.
+- **`plugins/XaliCrates/language/<lang>.yml`** — All player messages.
+- **`plugins/XaliCrates/crates/<id>.yml`** — One typed YAML file per crate or multi-crate.
+- **`plugins/XaliCrates/animations/<id>.yml`** — Editable animation files supporting:
+  - Custom 9-column stage grids (`type: STAGES`).
+  - All 10 built-in procedural animation types (`type: CSGO`, `ROULETTE`, `SLOT_MACHINE`, `MATCH`, `CHOOSE`, `MENU`, `ENCLOSE`, `DISCOVER`, `DISCOVER_EULA`, `OPEN_CHEST`), plus `starburst.yml` (built on `type: STAGES`) and fileless `instant`.
+  - Reusable extension presets (`type: EXTENSION`, `extension: "<namespace>:<name>"`, `settings: {}`).
+  - Missing defaults are created on startup when `animations.write-defaults: true` (never overwriting edited files). Duplicate any file for custom variants (like `vip-csgo.yml`) or restore defaults with `/xalicrates animations reset`.
+  - Animation-level and per-stage `inventory-title` updates in place without resetting the player's cursor, supporting colors, MiniMessage, Nexo/ItemsAdder glyphs, PlaceholderAPI, `{player_...}`, and `%crate%`, `%player%`, `%stage%`, `%stages%`.
+- **`plugins/XaliCrates/extensions/*.jar`** — Optional code extensions (no `plugin.yml` needed) registering custom animations, effects, ambient effects, behaviors, and Bukkit listeners.
+
+### Example crate file
+
+A minimal working crate file (`plugins/XaliCrates/crates/starter.yml`) with a key, weighted rewards, and a rare tier:
+
+```yaml
+enabled: true
+display-name: "&dStarter Crate"
+obtain: STATIC
+key:
+  required: true
+  item:
+    material: tripwire_hook
+    name: "&dStarter Crate Key"
+    lore:
+      - "&7Right-click a Starter Crate to open."
+    glow: true
+opening:
+  animation: csgo
+  inventory-title: "&8> &dStarter Crate"
+tiers:
+  rare:
+    display-name: "&bRare"
+    override-defaults: true
+    actions:
+      - type: BROADCAST
+        value: "&dCrates &7> &f%player% &7won a &bRare &7reward: %reward%&7!"
+rewards:
+  diamonds:
+    weight: 30.0
+    rarity: default
+    display-item:
+      material: diamond
+      amount: 3
+      name: "&b3x Diamonds"
+      lore:
+        - "&7Chance: &f{chance}%"
+    give-item:
+      enabled: true
+      keep-name: false
+      keep-lore: false
+  hero_blade:
+    weight: 10.0
+    rarity: rare
+    display-item:
+      material: diamond_sword
+      name: "&bHero Blade"
+      lore:
+        - "&7Chance: &b{chance}%"
+      enchantments:
+        sharpness: 5
+        unbreaking: 3
+    give-item:
+      enabled: true
+      keep-name: true
+      keep-lore: true
+```
 
 ### Configuration problems
 
-`/xalicrates errors` lists what the last load found, and the console says how many. An **error** keeps a crate or
-animation file from loading; on a reload the version loaded before stays in use, so a typo does not take a working crate
-away. A **warning** loads, and says what will not work as written:
+Run `/xalicrates errors` to see every problem found on the last load. **Errors** block a file from loading (during reload, the previous working version stays active). **Warnings** still load and point out issues:
 
-- a setting nothing reads (a typo such as `wieght`; one is found per file at a time);
-- a material, enchantment, item flag, sound, particle or entity the server does not have, or a plugin item whose plugin
-  is off;
-- a reward whose `rarity` is not under `tiers`, an `item.nbt` left by a migration, rewards in a multi-crate, a hologram
-  animation without prefixes;
-- a static crate with no key, cost, cooldown or permission;
-- in `config.yml`, a duration or number that cannot mean what it says, and `keys.accept-untracked: true` or
-  `keys.require-pdc-tag: false`, under which copied keys work.
+- Unknown keys or typos (such as `wieght`; reported one per file at a time).
+- Unknown materials, enchantments, item flags, sounds, particles, entities, or items from plugins that are not installed.
+- Rewards referencing an unknown `rarity`, leftover `item.nbt` from migrations, rewards inside a multi-crate, or hologram animations missing prefixes.
+- Static crates with no key, economy cost, cooldown, or permission.
+- Invalid durations or numbers in `config.yml`, or unsafe settings (`keys.accept-untracked: true` or `keys.require-pdc-tag: false`) that weaken anti-dupe protection.
 
-Saving from the in-game editor, the web editor or `enable`/`disable` writes the crate's file anew: **comments in it are
-lost**, and the file as it was is kept beside it as `.bak`.
+Saving from the in-game editor, web editor, or `enable`/`disable` rewrites the crate YAML cleanly (**comments are stripped**), keeping the previous file next to it as `.bak`.
 
 ### Messages
 
-A message names its values: `There is no crate called {crate}.` The comment above a message in the language file lists the names it takes,
-and a translation can use them in any order, more than once, or not at all. `{amount|number}` writes a number in the language's digits,
-`{time|duration}` a length of time in the words of `words`, and `{amount|plural:key,keys}` picks a form, see "Filling a message" in the
-[util README](../util/README.md). Names and text that players typed cannot add formatting or click actions of their own; the names of
-crates, keys and rewards keep their colors.
+Messages use named placeholders like `There is no crate called {crate}.` Comments above each key list available placeholders, which translations can reorder, repeat, or omit. `{amount|number}` formats numbers, `{time|duration}` formats durations, and `{amount|plural:key,keys}` handles plurals—see "Filling a message" in the [util README](../util/README.md). Player-typed text cannot inject formatting or click actions, while crate, key, and reward names keep their colors.
 
 > [!IMPORTANT]
-> Up to 0.7 messages were filled by position (`{0}`, `{1}`), and `gave-all`, `took-all` and the `nothing-to-take` texts covered keys and
-> crates alike; each now has a `-keys` and a `-crates` text (`gave-all-keys`, `nothing-to-take-self-crates`). A `{0}` now shows as written
-> and the old keys are ignored. Edit the language file, or rename it and reload to get a fresh one.
+> Up to 0.7, messages used numbered placeholders (`{0}`, `{1}`), and keys/crates shared messages like `gave-all`. Numbered placeholders now show literally, and shared keys split into `-keys` and `-crates` (`gave-all-keys`, `nothing-to-take-self-crates`). Update your language file, or rename it and reload to regenerate it.
 
 ## In-game editor
 
-`/xalicrates editor [crate]` edits crates in a fixed inventory (it is not a XaliMenu menu). Every click changes the crate's
-file as it is at that moment and takes effect at once, holograms and blocks of placed crates included. A change that
-would leave a crate that does not load is refused with the reason, and a file that cannot be read is never written over.
-Values are typed in chat (`cancel` cancels; the current value can be clicked into the chat box). A saved file is written
-anew: comments in it are lost, and the file as it was is kept as `.bak`.
+`/xalicrates editor [crate]` opens a built-in, fixed-layout admin inventory (not managed by XaliMenu). Every edit validates and saves right away, updating placed blocks and holograms immediately. Invalid edits are rejected with the reason, and broken files are never overwritten. Values are entered in chat (type `cancel` to abort; click the current value to copy it into chat). Saving rewrites the file without comments and keeps a `.bak` backup.
 
-| Screen | What it does |
+| Screen | What you can edit |
 |---|---|
-| Crate list | Opens or creates a crate. Crates that did not load show as barriers with their problems. |
-| Crate | Switches, obtain method, key and money rules, cooldown, animation, items from your hand, name, permission, full-inventory policy and free slots, hologram and its lines, ground-item protection, a key or crate item for yourself, preview, test open, duplicate, delete (asks first, keeps `.bak`). |
-| Ground-item protection | Per-crate `invulnerable`, `no-despawn`, and `void-rescue` overrides for physical keys and crate items (cycles inherit / ON / OFF). |
-| Rewards | Opens a reward, moves it (shift-click), or makes one from the item on your cursor. |
-| Reward | Weight and chance, rarity, amount, name, lore, display item, extra items, console and player commands, linked rewards, fallback, XaliRedeem mode, duplicate, delete, or get the reward yourself. |
-| Placed crates | Teleport to or remove each placed instance. |
+| Crate list | Open or create crates. Files with errors show as barriers listing their problems. |
+| Crate | Toggles, obtain method, key and cost rules, cooldown, animation, held items, name, permission, full-inventory policy, hologram lines, ground-item protection, self-give key/crate, preview, test open, clone, delete (confirms first, keeps `.bak`). |
+| Ground-item protection | Per-crate `invulnerable`, `no-despawn`, and `void-rescue` overrides (cycles inherit / ON / OFF). |
+| Rewards | Edit a reward, shift-click to reorder, or drop an item from your cursor to create a reward. |
+| Reward | Weight/chance, rarity, amount, name, lore, display item, extra items, console/player commands, linked rewards, fallback, XaliRedeem mode, clone, delete, or test-give to yourself. |
+| Placed crates | Teleport to or remove placed instances. |
 
-An item taken from your hand keeps everything. What the item fields cannot write (a head's skin, a filled shulker box,
-attributes, another plugin's data) is stored whole in `data` (the server's own item bytes in Base64), with `amount`,
-`name` and `lore` still applied on top. Tiers, sounds, particles and fireworks are edited in the [web editor](editor/README.md)
-or the file.
+Items added from your hand keep all their data—anything YAML fields cannot express directly (custom player heads, filled shulker boxes, custom plugin tags) is stored in `data` (Base64 item bytes) with `amount`, `name`, and `lore` applied on top. Edit rarity tiers, sounds, particles, and fireworks in the [web editor](editor/README.md) or directly in YAML.
 
-Buttons that give something need that permission too: keys, crate items and rewards `xalicrates.admin.give`, test
-openings `xalicrates.admin`.
+Buttons that give items require `xalicrates.admin.give`; test opens require `xalicrates.admin`.
 
 ## Physical keys
 
-Every physical key has its own serial, recorded in the database (`<prefix>keys`) before the item exists. Using one takes
-the item out of the inventory first and then marks the serial used with a single conditional update, so:
+Every physical key gets a unique serial number stored in the database (`<prefix>keys`) **before** the item is created. When a player uses a key, XaliCrates removes the item from their inventory first, then marks its serial used with a single atomic (all-or-nothing) database update:
 
-- a duplicated key has the same serial as the original: **whichever is used first works, every other copy is removed**;
-- an item made or edited in creative has a serial that was never made, or of another crate, and is removed;
-- two copies used at the same moment, even on two servers sharing a MySQL database, count once;
-- a rollback that brings a used key back gives nothing.
+- **Copied keys fail:** If a key is duplicated, whichever copy is used first works and every other copy is deleted.
+- **Forged or mismatched keys fail:** Keys spawned in creative mode with an unknown or wrong-crate serial are deleted.
+- **Cross-server safe:** Two copies redeemed at the exact same millisecond—even on two servers sharing MySQL/MariaDB—only count once.
+- **Rollback safe:** Restoring a player backup with an already-used key gives nothing.
 
-The same holds for `deposit`, shift-click opening and `take`. Whoever is refused is told, the attempt is logged with who
-used the serial before and who it was made for, staff with `xalicrates.alerts` are told (`keys.alert-staff`), and
-`keys.on-invalid-commands` are run with `{player}`, `{uuid}`, `{crate}`, `{serial}` and `{type}` (`copied`, `forged`,
-`revoked`). When something fails after the item was taken (the database, a canceled opening), the key goes back; for a
-player who left it becomes a virtual key. If the database cannot be reached, nothing is used.
+The same checks run on `deposit`, shift-click bulk opening, and `take`. Invalid attempts are logged (including who originally received the key and who redeemed it), reported to staff with `xalicrates.alerts` (`keys.alert-staff`), and trigger `keys.on-invalid-commands` with `{player}`, `{uuid}`, `{crate}`, `{serial}`, and `{type}` (`copied`, `forged`, `revoked`). If something fails after the item is removed (like a canceled open or database hiccup), the key returns to the player—or converts to a virtual key if they disconnected. If the database is unreachable, no keys are consumed.
 
-Because of the serial **physical keys do not stack**. A give or a claim fills the free slots; with
-`keys.virtual-on-full-inventory: true` (the default) the rest stays or becomes virtual, otherwise it follows
-`crates.full-inventory`. One command makes at most 2304 physical keys per player. `%serial%` in a key's name or lore shows the first eight characters of the serial, which `lookup` takes.
+Because each key has a unique serial, **physical keys never stack**. Giving or claiming keys fills free inventory slots; leftovers become virtual keys when `keys.virtual-on-full-inventory: true` (default), or follow `crates.full-inventory`. One command can create up to 2,304 physical keys per player. Use `%serial%` in key name/lore to show the first 8 serial characters (accepted by `lookup`).
 
-| Key | Default | Meaning |
+| Setting | Default | Meaning |
 |---|---|---|
-| `keys.source` | `PHYSICAL_FIRST` | Which key types may open a crate and in what order: `PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, or `VIRTUAL_ONLY`. Overridable per crate via `key.source`. Existing configs with `keys.prioritize-physical: false` map to `VIRTUAL_FIRST`. |
-| `keys.physical-location` | `INVENTORY` | Where a physical key must be to open a crate: `INVENTORY` (anywhere), `EITHER_HAND` (main hand or off-hand), or `MAIN_HAND`. Overridable per crate via `key.physical-location`. |
-| `keys.shift-click-open-all` | `true` | Allow shift-right-clicking a static crate to open multiple keys at once (up to `keys.max-shift-click-opening`). |
-| `keys.shift-click-confirm` | `true` | Warn with the count of keys to open and require a second shift-right-click within `crates.confirm-timeout` before bulk-opening. |
-| `keys.accept-untracked` | `false` | Accept key items without a serial (made by 0.8 or earlier). Every copy of such an item works, so turn it off once they are gone. |
-| `keys.use-in-creative` | `false` | Let players in creative use physical keys (`xalicrates.admin` always may). |
-| `keys.alert-staff` | `true` | Tell staff about refused keys. |
-| `keys.on-invalid-commands` | `[]` | Console commands run for a refused key. |
+| `keys.source` | `PHYSICAL_FIRST` | Allowed key types and priority: `PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, or `VIRTUAL_ONLY`. Overridable per crate (`key.source`). Legacy `keys.prioritize-physical: false` maps to `VIRTUAL_FIRST`. |
+| `keys.physical-location` | `INVENTORY` | Where a physical key must be held: `INVENTORY` (anywhere), `EITHER_HAND`, or `MAIN_HAND`. Overridable per crate (`key.physical-location`). |
+| `keys.shift-click-open-all` | `true` | Allow shift-right-clicking a static crate to bulk-open up to `keys.max-shift-click-opening` keys. |
+| `keys.shift-click-confirm` | `true` | Require a second shift-right-click within `crates.confirm-timeout` to confirm bulk opening. |
+| `keys.accept-untracked` | `false` | Accept legacy key items without a serial (pre-0.9). Copies cannot be blocked while enabled—turn off once old keys are gone. |
+| `keys.use-in-creative` | `false` | Allow creative-mode players to use physical keys (`xalicrates.admin` always can). |
+| `keys.alert-staff` | `true` | Notify online staff with `xalicrates.alerts` when an invalid key is used. |
+| `keys.on-invalid-commands` | `[]` | Console commands run on invalid key use. |
 
-With `keys.require-pdc-tag: false` (keys of another plugin, recognized by their looks) those items have no serial and are
-accepted as they are: that mode cannot protect against copies.
+Setting `keys.require-pdc-tag: false` lets XaliCrates match keys from other plugins by appearance instead of hidden **PDC** (`PersistentDataContainer`) item tags, which disables copy protection.
 
-Crate items (`give ... crate`) have no serial. `createKeyItem` of the API and the `xalicrates:key/<id>` item source make
-an item that only looks like a key.
+Crate items (`give ... crate`) have no serial. `XaliCratesApi.createKeyItem` and the `xalicrates:key/<id>` item source create display-only key icons without serials.
 
 ## Ground-item protection
 
-Physical keys and physical crate items lying on the ground — thrown, dropped on death, spilled from a broken chest, or
-dropped from a full inventory — can be protected against loss, including when carried inside shulker boxes and bundles.
-Each safeguard can be set globally in `config.yml` (`keys.protection` for physical keys, `crates.protection` for physical
-crate items) and overridden per crate in `crates/<id>.yml` (`key.protection` and `crate-protection`), in the in-game
-editor, or in the web editor.
+Dropped physical keys and crate items (thrown, dropped on death, spilled from chests, or dropped from full inventories—even inside shulker boxes and bundles) can be protected globally in `config.yml` (`keys.protection` / `crates.protection`) and overridden per crate (`key.protection` / `crate-protection`), in-game, or in the web editor:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `keys.protection.invulnerable` / `crates.protection.invulnerable` | `false` | Protects dropped items from lava, fire, explosions, cactus, lightning, and other damage, and prevents mobs from picking them up. `/kill` still removes them. Overridable per crate via `key.protection.invulnerable` / `crate-protection.invulnerable`. |
-| `keys.protection.no-despawn` / `crates.protection.no-despawn` | `false` | Gives dropped items unlimited lifetime and cancels despawning. Overridable per crate via `key.protection.no-despawn` / `crate-protection.no-despawn`. |
-| `keys.protection.void-rescue` / `crates.protection.void-rescue` | `false` | Rescues items dropped or falling below the world's minimum height onto the lowest safe floor in that column (avoiding the Nether roof and lava). When there is no floor at all (such as the End's void), active serialized keys are atomically converted into virtual keys for whoever threw or died with them (falling back to who the key was issued to), and owned physical crate items / untracked keys are credited to the player's virtual balance. Overridable per crate via `key.protection.void-rescue` / `crate-protection.void-rescue`. |
+| `invulnerable` | `false` | Protects dropped items from fire, lava, explosions, cactus, lightning, damage, and mob pickup (`/kill` still removes them). |
+| `no-despawn` | `false` | Prevents dropped items from despawning on the ground. |
+| `void-rescue` | `false` | Teleports items falling below world minimum height onto the lowest safe solid floor in that column (avoiding the Nether roof and lava). If no floor exists (such as the End void), active serialized keys atomically convert to virtual keys for the dropper/owner, and owned crate items or untracked keys credit the player's virtual balance. |
 
-Changes take effect on items already lying in loaded chunks on reload or crate edit, and when chunks load. Third-party
-item-clearing plugins (such as ClearLag) remove entities directly without firing damage or despawn events, so exclude
-protected keys and crates there if used.
+Changes apply immediately to items in loaded chunks on reload/edit and as new chunks load. Third-party ground-item cleaners (such as ClearLag) remove entities directly without firing Bukkit damage/despawn events—exclude protected keys and crates there if used.
 
 ## XaliMenu integration
 
-XaliCrates keeps its menus in its own folder, `plugins/XaliCrates/menus/`, and has XaliMenu read it as the [namespace](../menu/README.md#namespaces) `xalicrates`: `crates.conf`, `multi.conf`, `preview.conf`, `keys.conf` and `history.conf` are the menus `xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys` and `xalicrates:history` (the namespace says whose they are, so no name repeats it). A menu is written only when its file is missing (`menus.write-defaults`): **a file that is there is yours and is never changed**, so edit it and run `/xmenu reload`. An update of the plugin therefore does not change a menu you already have; `/xalicrates menus reset [menu]` puts the shipped version back, keeping your file beside it as `<name>.conf.bak` (one backup per menu, replaced by the next reset or by a save in the web editor), and has XaliMenu read it. XaliMenu's web editor (0.10.0 or newer) edits and saves them too, keeping the comment at the head of each file. This needs XaliMenu 0.8.0 or newer.
+XaliCrates keeps its shipped menus in `plugins/XaliCrates/menus/` and registers them with XaliMenu (`0.15.x` tested; `0.8.0+` minimum) under the [`xalicrates` namespace](../menu/README.md#namespaces): `xalicrates:crates`, `xalicrates:multi`, `xalicrates:preview`, `xalicrates:keys`, and `xalicrates:history`.
 
-To change one, make a menu of your own in `plugins/XaliMenu/menus/` (copy the file from `plugins/XaliCrates/menus/` under a name of your own, then `/xmenu reload`) and name it in the config. `menus.crates`, `menus.multi`, `menus.preview`, `menus.keys` and `menus.history` say which menu each place opens; they default to the ids above, and take any menu's id or name (`menus.history: my-history`). Nothing that happens to be called `history` in the server's folder takes the place of the shipped one, since the default is the id.
-
-`/crates` opens `menus.crates` with no arguments, so that menu must not declare `args` (XaliMenu refuses to open a menu without every argument it declares, and prints its usage line). A placed multi-crate opens its own `menus.multi-crate` (default `menus.multi`) with the multi-crate's id as the argument.
-
-An earlier XaliCrates wrote its menus into `plugins/XaliMenu/menus/` as `crates.conf`, `crates-multi.conf`, `crates-preview.conf`, `crates-keys.conf` and `crates-history.conf`. Those files are not used any more. The log names each one, and says when it is an old default that XaliMenu can no longer draw (it uses `layout` and `legend`, which became `matrix`); delete them, or keep one as a menu of your own and point the config at it. The files an earlier naming left in `plugins/XaliCrates/menus/` (`crates-history.conf` and so on) are deleted at the start.
+- **Safe edits:** Missing menu files are written on startup (`menus.write-defaults: true`), and **existing files are never overwritten**. Edit them directly (or through XaliMenu's web editor) and run `/xmenu reload`. Run `/xalicrates menus reset [menu]` to restore defaults (backing up your file as `<name>.conf.bak`).
+- **Custom menus:** Point `menus.crates`, `menus.multi`, `menus.preview`, `menus.keys`, or `menus.history` in `config.yml` to any menu ID or custom file in `plugins/XaliMenu/menus/`.
+- **Arguments:** `/crates` opens `menus.crates` with no arguments (do not declare `args` on it). Placed multi-crates open that crate's `menus.multi-crate` setting (falling back to `menus.multi` in `config.yml`), passing the multi-crate ID as argument 0.
+- **Upgrading from older versions:** Earlier releases wrote `crates*.conf` into `plugins/XaliMenu/menus/`. Those copies are no longer used; XaliCrates logs any leftovers (while still accepting old `crates-*` config names like `crates-history` for backward compatibility).
 
 Registered XaliMenu extensions:
-- **Catalogs**: `xalicrates:crates`, `xalicrates:rewards`, `xalicrates:keys`, `xalicrates:history`.
-- **Actions**: `xalicrates:open`, `xalicrates:preview`, `xalicrates:claim-key`, `xalicrates:deposit-key`, `xalicrates:toggle-lucky`.
-- **Conditions**: `xalicrates:has-key`, `xalicrates:can-open`, `xalicrates:on-cooldown`.
-- **ItemSource**: `xalicrates:crate/<id>`, `xalicrates:key/<id>`, `xalicrates:reward/<crate>/<reward>`.
+
+- **Catalogs:** `xalicrates:crates`, `xalicrates:rewards`, `xalicrates:keys`, `xalicrates:history`
+- **Actions:** `xalicrates:open`, `xalicrates:preview`, `xalicrates:claim-key`, `xalicrates:deposit-key`, `xalicrates:toggle-lucky`
+- **Conditions:** `xalicrates:has-key`, `xalicrates:can-open`, `xalicrates:on-cooldown`
+- **Item sources:** `xalicrates:crate/<id>`, `xalicrates:key/<id>`, `xalicrates:reward/<crate>/<reward>`
 
 ## XaliRedeem integration
 
 When `XaliRedeem` is installed and `redeem.enabled: true`:
-- Overflow items (when `full-inventory: REDEEM`) are stored via `XaliRedeemApi.giveReward` as dynamic pending rewards that do not need static voucher configs in `XaliRedeem`.
-- Individual rewards can set `redeem.mode: ALWAYS` to always deliver into `/redeem`, or `redeem.voucher: <id>` to grant a configured XaliRedeem voucher.
+
+- Overflow items (with `full-inventory: REDEEM`) save via `XaliRedeemApi.giveReward` as dynamic pending rewards with no static voucher config needed.
+- Individual rewards can set `redeem.mode: ALWAYS` to always route to `/redeem`, or `redeem.voucher: <id>` to grant a static XaliRedeem voucher.
 
 ## Holograms
 
-A crate placed in a world can show a hologram (`hologram.lines`, an `animation` that cycles color prefixes, and a `reward-line` shown for `reward-duration` after a win). Where it is drawn is `holograms.provider` in `config.yml`:
+Placed crates can show floating holograms (`hologram.lines`, cycling color `animation`, and a temporary `reward-line` for `reward-duration` after a win). Set `holograms.provider` in `config.yml`:
 
-| Value | Draws the hologram with | Notes |
+| Provider | How it renders | Notes |
 |---|---|---|
-| `AUTO` | The first installed of the rows below, in this order, and `NATIVE` when none is | The default. |
-| `DECENTHOLOGRAMS` | DecentHolograms | One armor-stand line per hologram line. Not saved to DecentHolograms' files. |
-| `CMI` | CMI | CMI saves the holograms it holds, so each one is removed when XaliCrates stops, and leftovers (`xalicrates_*`) are removed at start. |
-| `HOLOGRAPHICDISPLAYS` | HolographicDisplays (API 3) | For servers that are on a version the newer hosts do not support. |
-| `PACKETEVENTS` | PacketEvents | Preferred of the two packet libraries. A fake `TextDisplay` that exists only in packets, sent to the players near it. |
-| `PROTOCOLLIB` | ProtocolLib | The same packets, through ProtocolLib. |
-| `NATIVE` | Paper's `TextDisplay` entity | Needs no plugin. Exists only while its chunk is loaded, and is made again when the chunk loads. |
+| `AUTO` | First installed provider below, falling back to `NATIVE` | Default. |
+| `DECENTHOLOGRAMS` | DecentHolograms | One armor-stand line per hologram line (not saved to DecentHolograms' files). |
+| `CMI` | CMI | Removed on shutdown; leftover `xalicrates_*` holograms clean up on startup. |
+| `HOLOGRAPHICDISPLAYS` | HolographicDisplays (API 3) | For servers using older hologram hosts. |
+| `PACKETEVENTS` | PacketEvents | Preferred packet library—virtual `TextDisplay` sent only via packets. |
+| `PROTOCOLLIB` | ProtocolLib | Virtual `TextDisplay` via ProtocolLib packets. |
+| `NATIVE` | Paper `TextDisplay` entity | Needs no extra plugin; exists while the chunk is loaded. |
 
-A named provider that is not installed (or fails to start) falls back to `AUTO` with a warning. `holograms.view-range` (blocks) and `holograms.refresh-ticks` are for `PACKETEVENTS`, `PROTOCOLLIB` and `NATIVE`; a hologram plugin uses its own range. `holograms.offset` and `hologram.offset` lift a hologram in every provider; a hologram plugin stacks its lines a little differently from a text display, so raise or lower it there if it sits too high or low.
+Missing or failing providers fall back to `AUTO` with a warning. `holograms.view-range` and `holograms.refresh-ticks` apply to `PACKETEVENTS`, `PROTOCOLLIB`, and `NATIVE` (hologram plugins manage their own view range). Packet holograms show within `view-range`, hide 4 blocks past it to prevent flickering, resend on world change/respawn, and leave no entities behind after crashes.
 
-**Colors** are only the ones XaliCrates reads itself: `&` codes, `&#rrggbb` and MiniMessage tags, each line on its own (a color never runs into the next line). A hologram plugin is given the line in the legacy `§` form with `§x§r§r§g§g§b§b` hex, which they all pass through untouched. Parsing every color format a server might have is XaliChat's job (`protocolor`), not this plugin's.
-
-A packet hologram is shown to a player within `view-range` and hidden four blocks past it (so the edge does not blink). It is sent again after a world change and a respawn, and a restart or a crash leaves nothing in a world to clean up.
+**Colors:** XaliCrates parses `&` codes, `&#rrggbb`, and MiniMessage per line (converting to legacy `§` + hex for hologram plugins). Exotic third-party color formats are left to XaliChat's `protocolor` parser rather than bundled here.
 
 ## Hiding players near a crate
 
-A crate file can hide the players who crowd a placed crate, so nobody stands in front of another player's view of it:
+Keep crowds from blocking each other's view around a placed crate:
 
 ```yaml
 display:
   hide-radius: 4.0
 ```
 
-Players who stand within `hide-radius` blocks (straight line from the middle of the crate block, same world) of the same placed crate cannot see each other until one of them steps out. The default is `0`, and a radius of `0` or less turns it off. It is checked every 5 ticks on each player's own thread, so it works on Folia. Only players this plugin hid are shown again: the radius being lowered or set to `0`, the crate being removed, disabled or reloaded away, a player leaving, and the plugin stopping all show them. A vanish plugin's own hiding is not touched.
+Players within `hide-radius` blocks (straight line from the crate center in the same world) cannot see each other until one steps away (`0` disables it). Checked every 5 ticks on each player's Folia region thread. Players reappear automatically when leaving, when the crate is removed/disabled/reloaded, or on shutdown, without interfering with vanish plugins.
 
 ## Custom furniture and blocks (Nexo and ItemsAdder)
 
-When `Nexo` and/or `ItemsAdder` is installed, placed crates work seamlessly with custom blocks as well as single-block and multi-block custom furniture (including multi-barrier hitboxes such as `-1..1,0..1,-1..1`, Nexo interaction/shulker/ghast hitboxes, and ItemsAdder solid barrier or non-solid `ArmorStand`/`ItemFrame`/`ItemDisplay` furniture):
+When `Nexo` and/or `ItemsAdder` are installed (both can run together), placed crates support custom blocks as well as single- and multi-block custom furniture (multi-barrier hitboxes, Nexo interaction/shulker/ghast hitboxes, and ItemsAdder solid or entity-based furniture):
 
-- **Setting and unsetting**: Look at any barrier, custom block, or entity/interaction hitbox of a placed Nexo or ItemsAdder furniture and run `/xalicrates set <crate>` or `/xalicrates unset`. The crate is anchored to the furniture's base entity so its hologram is centered and every hitbox opens the crate (right-click) or preview (left-click). Crates previously saved on a single barrier also resolve from every other hitbox of that furniture.
-- **Physical crate items**: Setting `crate-item.material` to `nexo:<id>`, `itemsadder:<namespace>:<id>`, or `ia:<namespace>:<id>` allows placing custom furniture and custom block crate items directly (even when the underlying Bukkit material is not a block) to register a placed crate, and spawns the custom furniture or block when placed by coordinates or as a lucky chest.
-- **Protection and removal**: Clicking any hitbox cancels custom block placement, furniture actions, and breaking for non-admins (and protects furniture entities from damage/explosions); `crates.keep-block-consistent` waits until chunk entities are loaded (`EntitiesLoadEvent`), never respawns entity-backed Nexo/ItemsAdder furniture on restart or chunk load, and never overwrites an existing custom furniture, custom block, or custom player head (`hdb:`/`head:`/`texture:`) with a vanilla chest. Admins with `xalicrates.admin` can sneak-break any hitbox to remove both the crate and the custom furniture/block cleanly without dropping duplicate loot (dynamic/lucky crates are also removed cleanly when consumed or expired). Both `Nexo` and `ItemsAdder` can be active together on the same server.
+- **Setting and unsetting:** Look at any barrier, custom block, or furniture hitbox and run `/xalicrates set <crate>` or `/xalicrates unset`. Crates anchor to the furniture's base entity so holograms center properly and every hitbox opens (right-click) or previews (left-click) the crate—even for legacy single-barrier records.
+- **Physical crate items:** Set `crate-item.material` to `nexo:<id>`, `itemsadder:<ns>:<id>`, or `ia:<ns>:<id>` to place custom furniture/block crates directly (including as coordinate placements or lucky chests).
+- **Protection and removal:**
+  - Non-admin clicks cancel custom block placement, furniture actions, and breaking, and furniture entities are protected from damage and explosions.
+  - `crates.keep-block-consistent` waits for chunk entities (`EntitiesLoadEvent`), never respawns entity-backed furniture on restart, and never overwrites custom furniture, custom blocks, or custom heads (`hdb:`/`head:`/`texture:`) with vanilla chests.
+  - Staff with `xalicrates.admin` can sneak-break any hitbox to remove both the crate and custom furniture/block cleanly without duplicate drops. Dynamic and lucky chests remove cleanly when used or expired.
 
 ## Migration from other crate plugins
 
-```console
+Run in-game or in the console (without the leading `/` in console):
+
+```text
 /xalicrates migrate specializedcrates --dry-run
 /xalicrates migrate specializedcrates --overwrite
 /xalicrates migrate crazycrates --dry-run
 /xalicrates migrate excellentcrates --dry-run
 ```
 
-Physical keys players still hold from other plugins have no serial and none of XaliCrates' marks. To honor SpecializedCrates keys for
-a while set `keys.require-pdc-tag: false` (see [Physical keys](#physical-keys): copies of those cannot be told apart), or
-have staff exchange them with `give`.
+Existing physical keys from other plugins have no serials or XaliCrates tags. To temporarily accept SpecializedCrates keys, set `keys.require-pdc-tag: false` (note that copies cannot be blocked in that mode), or have staff swap them with `/xalicrates give`.
 
-- **SpecializedCrates**: Converts `Crates/*.crate`, `Crates/*.multicrate`, legacy `Rewards.yml`, `animations/*.yml`, `ActiveCrates.db`, `PlayerData.db`, `PlayerData/*.db`, and MySQL `scPlayerStats` (`SQL.yml`), and generates XaliMenu `.conf` menus for custom preview inventories and multi-crates.
-- **CrazyCrates**: Converts `crates/*.yml` (prizes, inline `Items:` specs, `Alternative-Prize` fallbacks, `Max-Pulls`, holograms, animations), `locations.yml`, and `data.yml` virtual keys.
-- **ExcellentCrates**: Converts `crates/*.yml`, `keys/*.yml` (mapping extra key IDs into `key.accepted-keys` and generating shared key-holder files when needed), `rarities.yml`, `Limits`, and `Block.Locations`.
+- **SpecializedCrates:** Converts `Crates/*.crate`, `Crates/*.multicrate`, legacy `Rewards.yml`, `animations/*.yml`, `ActiveCrates.db`, `PlayerData.db`, `PlayerData/*.db`, and MySQL `scPlayerStats` (`SQL.yml`), plus generates XaliMenu `.conf` menus for custom previews and multi-crates.
+- **CrazyCrates:** Converts `crates/*.yml` (prizes, inline `Items:`, `Alternative-Prize`, `Max-Pulls`, holograms, animations), `locations.yml`, and `data.yml` virtual keys.
+- **ExcellentCrates:** Converts `crates/*.yml`, `keys/*.yml` (mapping extra keys to `key.accepted-keys`), `rarities.yml`, `Limits`, and `Block.Locations`.
 
 ## Placeholders
 
-Built-in player placeholders from `util` (`{player_name}`, `{player_uuid}`, `{player_level}`, `{player_health_rounded}`, `{player_world}`, `{player_ping}`, `{player_colored_ping}`, `{player_has_permission_<node>}`, etc.) work without PlaceholderAPI across all player-scoped crate text entries: open/tier actions, reward commands, key commands, invalid-key commands, inventory/animation titles, reward/key/crate/animation item materials, names & lore, reward holograms, XaliMenu catalogs, and per-viewer packet holograms (`packetevents` / `ProtocolLib`).
+**Built-in player placeholders (no PlaceholderAPI needed):** Standard `util` placeholders (`{player_name}`, `{player_uuid}`, `{player_level}`, `{player_health_rounded}`, `{player_world}`, `{player_ping}`, `{player_colored_ping}`, `{player_has_permission_<node>}`, and more) work in actions, commands, inventory/animation titles, item names/lore/materials, reward holograms, XaliMenu catalogs, and per-viewer packet holograms.
 
-Reward configs (`display-item`, `items`, `commands`, `player-commands`, and `effects`/`tiers` actions) also expand calculated reward placeholders through `Placeholderable` (including `LocalizedPlaceholders` formatters like `{rarity|upper}` and `{wins|plural:win,wins}`): `{chance}` (player-adjusted calculated percentage including luck multipliers and win caps; legacy `%chance%` also works), `{base_chance}`, `{weight}`, `{rarity}`, `{rarity_id}`, `{reward}`, `{displayname}`, `{crate}`, `{cratename}`, `{amount}`, `{guaranteed}`, `{wins}`, `{max_wins}`, `{remaining_wins}`, `{global_wins}`, `{global_max_wins}`, and `{obtainable}` (plus `reward_`-prefixed forms such as `{reward_chance}` in open actions).
+**Reward placeholders (in reward configs, display items, commands, and open/tier actions):** Support `LocalizedPlaceholders` formatters like `{rarity|upper}` and `{wins|plural:win,wins}` (plus `reward_`-prefixed forms like `{reward_chance}` in open actions):
 
-Requires PlaceholderAPI (`%xcrates_<key>%`; reported via `getPlaceholders()` for `/papi parse` tab-completion and `/papi info xcrates`, including loaded crate IDs, with thread-local cycle and recursion-depth guards against self-referential placeholders):
-`keys_<crate>`, `physical_keys_<crate>`, `total_keys_<crate>`, `total_virtual_keys`, `crates_<crate>`, `cooldown_<crate>`, `crate_name_<crate>`, `reward_name_<crate>_<reward>`, `reward_chance_<crate>_<reward>`, `reward_base_chance_<crate>_<reward>`, `reward_weight_<crate>_<reward>`, `reward_rarity_<crate>_<reward>`, `reward_rarity_name_<crate>_<reward>`, `reward_amount_<crate>_<reward>`, `reward_guaranteed_<crate>_<reward>`, `reward_fallback_only_<crate>_<reward>`, `reward_bonus_eligible_<crate>_<reward>`, `reward_wins_<crate>_<reward>`, `reward_max_wins_<crate>_<reward>`, `reward_remaining_wins_<crate>_<reward>`, `reward_global_wins_<crate>_<reward>`, `reward_global_max_wins_<crate>_<reward>`, `reward_obtainable_<crate>_<reward>`, `last_player_<crate>`, `last_reward_<crate>`, `last_reward_name_<crate>`, `lucky_enabled`, `opens_<period>`, `opens_<crate>_<period>`, `top_<period>_<n>_player`, `top_<period>_<n>_opens`, `top_<crate>_<period>_<n>_player`, `top_<crate>_<period>_<n>_opens`.
+| Placeholder | Meaning |
+|---|---|
+| `{chance}`, `%chance%`, `{base_chance}`, `{weight}` | Player-adjusted odds (with luck and win caps), raw base odds, and configured weight. |
+| `{rarity}`, `{rarity_id}`, `{reward}`, `{displayname}`, `{crate}`, `{cratename}`, `{amount}` | Rarity label/ID, reward ID/display name, crate ID/display name, and reward item amount. |
+| `{guaranteed}`, `{obtainable}` | Whether the reward is guaranteed or still winnable by this player. |
+| `{wins}`, `{max_wins}`, `{remaining_wins}`, `{global_wins}`, `{global_max_wins}` | Per-player and server-wide win counts and caps. |
+
+**PlaceholderAPI (`%xcrates_<key>%`):** Requires PlaceholderAPI. All placeholders (including loaded crate IDs) are published via `getPlaceholders()` for `/papi parse` tab completion and `/papi info xcrates`, with built-in protection that stops infinite placeholder loops.
+
+| Group | Placeholders (`%xcrates_...%`) |
+|---|---|
+| Keys and crates | `keys_<crate>` (`virtual_keys_<crate>`), `physical_keys_<crate>`, `total_keys_<crate>`, `total_virtual_keys` (`virtual_keys_total`), `crates_<crate>` (`virtual_crates_<crate>`), `placed`, `cooldown_<crate>`, `crate_name_<crate>` |
+| Reward details | `reward_name_<crate>_<reward>`, `reward_chance_<crate>_<reward>`, `reward_base_chance_<crate>_<reward>`, `reward_weight_<crate>_<reward>`, `reward_rarity_<crate>_<reward>`, `reward_rarity_name_<crate>_<reward>`, `reward_amount_<crate>_<reward>`, `reward_guaranteed_<crate>_<reward>`, `reward_fallback_only_<crate>_<reward>`, `reward_bonus_eligible_<crate>_<reward>`, `reward_obtainable_<crate>_<reward>` |
+| Reward win caps | `reward_wins_<crate>_<reward>`, `reward_max_wins_<crate>_<reward>`, `reward_remaining_wins_<crate>_<reward>`, `reward_global_wins_<crate>_<reward>`, `reward_global_max_wins_<crate>_<reward>` |
+| Last win & lucky chests | `last_player_<crate>`, `last_reward_<crate>`, `last_reward_name_<crate>`, `last_crate_opened`, `last_crate_opened_rewards`, `lucky_enabled` |
+| Stats & leaderboards | `opens_<period>`, `opens_<crate>_<period>`, `top_<period>_<n>_player`, `top_<period>_<n>_opens`, `top_<crate>_<period>_<n>_player`, `top_<crate>_<period>_<n>_opens` |
 
 ## Extensions and API events
 
-XaliCrates exposes a pure Java/Bukkit public API (`net.xalitoria.crates`) and loads code extensions from `plugins/XaliCrates/extensions/*.jar` (the same architecture as XaliMenu extensions). External plugins can also register the same hooks directly through `XaliCratesApi` (automatically unregistered when the owning plugin disables).
+XaliCrates exposes a pure Java/Bukkit public API (`net.xalitoria.crates`) and loads standalone extension jars from `plugins/XaliCrates/extensions/*.jar` (the same model as XaliMenu extensions). External plugins can also register hooks directly via `XaliCratesApi` (unregistered automatically when the plugin disables).
 
 ### Code extensions
 
-Subclass `net.xalitoria.crates.CrateExtension` (or declare a Kotlin `object`) with a public no-arg constructor, compile against `xali-crates-api` and Paper/Folia as `compileOnly` (never shading either or the Kotlin runtime), and drop the jar in `plugins/XaliCrates/extensions/`. Every registration is automatically namespaced as `<identifier>:<name>`:
+Extend `net.xalitoria.crates.CrateExtension` (or write a Kotlin `object`) with a public no-arg constructor, compile against `xali-crates-api` and Folia/Paper as `compileOnly` (never shading either or the Kotlin runtime), and place the jar in `plugins/XaliCrates/extensions/`. Every registration is automatically namespaced as `<identifier>:<name>`:
 
-- **Custom animations (`CrateAnimationFactory` / `CrateAnimationSession`)**: go beyond chest GUIs with world-space 3D Display entities, beams, bossbars, custom mini-games, or optional guarded inventories (`AnimationContext.createGuardedInventory`), with orphan entity tagging (`tagTemporaryEntity`), optional placed-block retention (`keepsPlacedBlockUntilComplete`), win-cap/luck-aware rolling (`rollReward`, `rollOpening`), and safe disconnect/death/reload recovery. Reference directly via `opening.animation: "<namespace>:<name>"` (with `opening.animation-settings`) or as a reusable preset in `animations/<id>.yml` (`type: EXTENSION`, `extension: "<namespace>:<name>"`, `settings: {}`).
-- **Custom effects (`CrateEffect` & `AmbientCrateEffect`)**: trigger custom opening/pre-open effects from `effects.custom` and `tiers.<rarity>.custom` (`phase: OPEN` or `PRE_OPEN`), or tick continuous Folia region-safe world effects around placed crates from `ambient.custom`.
-- **Custom crate behaviors (`CrateBehavior`)**: attach to any crate via `behaviors:` to hook open eligibility (`checkOpen`), placed-crate clicks (`onInteract`), dynamic reward weights/pity (`modifyWeight`), pre-open (`onPreOpen`), custom reward delivery (`onRewardDeliver`), post-open (`onOpenComplete`), and world placement/removal (`onPlace`, `onRemove`).
+- **Custom animations (`CrateAnimationFactory` / `CrateAnimationSession`):**
+  - Build 3D world Display animations, beams, boss bars, mini-games, or guarded inventories (`AnimationContext.createGuardedInventory`).
+  - Helpers cover orphan entity cleanup (`tagTemporaryEntity`), keeping placed blocks until finished (`keepsPlacedBlockUntilComplete`), luck/cap-aware rolling (`rollReward`, `rollOpening`), and automatic disconnect/death/reload cleanup.
+  - Reference in a crate via `opening.animation: "<ns>:<name>"` (with `opening.animation-settings`) or as a reusable `animations/<id>.yml` preset (`type: EXTENSION`).
+- **Custom effects (`CrateEffect` & `AmbientCrateEffect`):** Run custom `OPEN` / `PRE_OPEN` effects from `effects.custom` and `tiers.<rarity>.custom`, or continuous Folia-safe world effects from `ambient.custom`.
+- **Custom crate behaviors (`CrateBehavior`):** Attach via `behaviors:` to hook open checks (`checkOpen`), clicks (`onInteract`), dynamic weights/pity (`modifyWeight`), pre-open (`onPreOpen`), delivery (`onRewardDeliver`), completion (`onOpenComplete`), and placement/removal (`onPlace`, `onRemove`).
 
 ### Bukkit events
 
-| Event | Cancellable | Purpose |
+| Event | Cancelable | Purpose |
 |---|---|---|
-| `CratePreOpenEvent` | Yes | Before payment/opening; override `animation`, `skipAnimation`, `silent`, or set `cancelMessage`. |
-| `KeyUseEvent` | Yes | Before spending keys (exposes `keyCrateId` for accepted/shared keys and `amount` for batch opens). |
-| `CrateAnimationStartEvent` | No | After payment, right before animation starts; override `animationId` or set `skipAnimation`. |
-| `CrateRewardRollEvent` | No | After rewards roll (normal, batch, or reroll); inspect `initialRewards` or mutate `getRewardIds()` / `setRewardIds()`. |
-| `CrateRerollEvent` | Yes | When clicking Reroll in the Claim/Reroll GUI; inspect/adjust `cost` or cancel. |
-| `CrateRewardDeliverEvent` | Yes | Before each reward is delivered; cancel to handle delivery yourself or set `suppressItems` / `suppressCommands`. |
+| `CratePreOpenEvent` | Yes | Before payment/open; override `animation`, `skipAnimation`, `silent`, or set `cancelMessage`. |
+| `KeyUseEvent` | Yes | Before spending keys (exposes `keyCrateId` for shared keys and `amount` for bulk opens). |
+| `CrateAnimationStartEvent` | No | After payment, right before animation starts; override `animationId` or `skipAnimation`. |
+| `CrateRewardRollEvent` | No | After rewards roll (normal, batch, or reroll); inspect `initialRewards` or mutate `rewardIds`. |
+| `CrateRerollEvent` | Yes | When clicking Reroll in Claim/Reroll GUI; inspect/adjust `cost` or cancel. |
+| `CrateRewardDeliverEvent` | Yes | Before each reward delivers; cancel to handle delivery yourself or suppress items/commands. |
 | `CrateEffectsPlayEvent` | Yes | Before open or pre-open effects play; cancel or toggle `silent`. |
-| `CrateOpenEvent` | No | After rewards are granted (or queued pending); includes location, `placedCrate`, `silent`, and `deferred`. |
+| `CrateOpenEvent` | No | After rewards are granted or queued; includes location, `placedCrate`, `silent`, and `deferred`. |
 | `KeyGiveEvent` / `KeyTakeEvent` | No | When physical or virtual keys are given or taken. |
-| `CratePlaceEvent` | Yes | Before a crate is placed; adjust `expiresAt` or cancel placement. |
-| `CrateRemoveEvent` | No | After a placed crate is removed (`CrateRemoveReason`). |
-| `CratePreviewOpenEvent` | Yes | Before opening a crate reward preview menu. |
+| `CratePlaceEvent` | Yes | Before placing a crate; adjust `expiresAt` or cancel. |
+| `CrateRemoveEvent` | No | After removing a placed crate (`CrateRemoveReason`). |
+| `CratePreviewOpenEvent` | Yes | Before opening a reward preview menu. |
 | `LuckyChestSpawnEvent` | Yes | Before spawning a mining lucky chest. |
 | `CrateReloadEvent` | No | After `/xalicrates reload` finishes reloading crates, animations, and extensions. |
 
 ## Tests
 
+Run all unit and web editor tests with `scripts/xali test crates`.
+
 | Test | What it checks |
 |---|---|
-| `crates/api/test/AddonSurface.kt` | Public API has no Kotlin types or interface `$DefaultImpls`. |
-| `crates/paper/test/RewardRollerTest.kt` | Probabilities, weighted roll, repeat limits, fallback cycle guard, `%amountX-Y%`. |
-| `crates/paper/test/ValidationAndRegistryTest.kt` | Starter crate/animation round-trip, validation rules, unknown game names and settings, saving to a crate's own file, deleting with a backup, `config.yml` warnings. |
-| `crates/paper/test/ProximityRulesTest.kt` | Hide radius: `0`, negative and non-finite radii are off, the distance is straight-line and inclusive, other worlds are not near, and two players hide only when they share a crate. |
-| `crates/paper/test/CommandMapTest.kt` | The command map, walked with Brigadier's dispatcher and a sender that is a set of permissions: the whole staff map, what a player and each staff permission may see, the commands that run, the old names that do not exist, `give`/`take`/`open`/`migrate` option parsing and tab-completion, message pluralization, and the permissions (every registered node is asked for by a command, and the README lists each). |
-| `crates/paper/test/CrateToggleTest.kt` | A crate saved with `enabled: false` (what `admin disable` writes) loads back disabled and is switched on again by saving it enabled. |
-| `crates/paper/test/DefaultMenusTest.kt` | The `/crates` menu declares no `args` and uses no `{multi}`, the multi-crate menu declares `args = ["multi"]`, and the preview menu takes the crate. |
-| `crates/paper/test/ConfigFilesTest.kt` | `config.yml` and `language/en-us.yml` are written on the first start and an edited language file is read back. |
-| `crates/paper/test/Messages.kt` | The language file: values filled by name, plurals and durations, player text made harmless. |
-| `crates/paper/test/CratesDatabaseTest.kt` | Guarded virtual key/crate updates, concurrent consumption, transfers, cooldowns, history pruning, atomic pending reward queuing/claiming, and startup last-winner queries. |
-| `crates/paper/test/OptimizationsTest.kt` | Compiled reward pool binary-search odds, same-millisecond batch key spend safety, >500-serial chunking, history/cooldown pruning, packet hologram `updateAll`, and byte-range parsing. |
-| `crates/paper/test/Phase2FeaturesTest.kt` | Per-player `max-wins` & server-wide `global-max-wins` caps, bulk-open cap stopping, permission luck multipliers, multi-reward `bonus-chances` (`OVERALL`/`CHAINED`/`INDEPENDENT`), `RewardWinsRepository` resets, and `Period`-backed crate leaderboards. |
-| `crates/paper/test/Phase3FeaturesTest.kt` | Reroll exponential & linear cost scaling, validation of `slot-machine`/`match`/`choose` animations, `reroll`, and `key.accepted-keys`, plus CrazyCrates and ExcellentCrates fixture migrations. |
-| `crates/paper/test/CrateEditingTest.kt` | In-game changes: made to the file as it is now, refused when the crate would not load, never over a broken file, copy and delete, reward order and ids. |
-| `crates/paper/test/KeyLedgerTest.kt` | Physical key serials: one use under concurrency, copies in one batch, forged, edited and revoked keys, giving back, deposit and claim in one transaction, conversion to virtual keys at most once, lookup. |
-| `crates/paper/test/KeyRulesTest.kt` | Key source modes (`PHYSICAL_FIRST`, `VIRTUAL_FIRST`, `PHYSICAL_ONLY`, `VIRTUAL_ONLY`), physical key slot restrictions (`INVENTORY`, `EITHER_HAND`, `MAIN_HAND`), batch key planning, actionable missing-key diagnostics, legacy `prioritize-physical` migration, and shift-click confirmation messages. |
-| `crates/paper/test/ItemProtectionTest.kt` | Global and per-crate ground-item protection inheritance (`invulnerable`, `no-despawn`, `void-rescue`), multi-item container flag union, damage filtering, lowest-safe-floor void landing search, Folia-safe death-drop attribution, YAML round-trip, void-rescue messages, and atomic `PhysicalKeyRepository.rescueToVirtual` conversion. |
-| `crates/paper/test/SpecializedCratesMigratorTest.kt` | Full migration of crates, multi-crates, animations, menus, and flatfile data. |
-| `crates/paper/test/HologramTest.kt` | Provider choice (`AUTO` order, PacketEvents over ProtocolLib, fallback), tick period, host-safe names, the plugin's own colors per line, text-display metadata, and the packet hologram's viewers (range, edge margin, offline and forgotten players, text updates, removal). |
-| `crates/paper/test/EditorSecurityTest.kt` | Web editor IP checks, save authorization, privileged-command scan, byte ranges, skin addresses, and session limits. |
-| `crates/paper/test/GuiGuardTest.kt` | Animation/editor click filtering, bottom-inventory action allowlist, ViaVersion/ViaBackwards (1.13–26.3) pre-hashed client protocol bands, and cancelled-click resync rules. |
-| `crates/paper/test/AnimationTitleTest.kt` | Animation and stage `inventory-title` precedence, placeholder formatting, hex legacy serialization, in-place title updates without closing/reopening, and YAML round-trip. |
-| `crates/paper/test/CustomFurnitureTest.kt` | Multi-barrier Nexo/ItemsAdder furniture crate lookup across every hitbox barrier (including legacy single-barrier records and nearby-chunk fallback), base-first fast-path lookup, cross-world isolation, `nexo:`/`itemsadder:`/`ia:`/head spec parsing, block-display reconciliation rules (no vanilla `CHEST` fallback or furniture respawning on restart), and `CompositeWorldObjectBridge` delegation. |
-| `crates/paper/test/PlayerPlaceholdersTest.kt` | Built-in `util` `{player_...}` `Placeholderable` expansion, `%`-shielding when combined with PlaceholderAPI, dynamic item preview cache bypass, per-viewer packet hologram rendering/deduplication, and PlaceholderAPI `getPlaceholders()` tab-completion suggestions. |
-| `crates/paper/test/RewardPlaceholdersTest.kt` | Reward `Placeholderable` (`{chance}`, `{base_chance}`, `{weight}`, `{rarity}`, `{wins}`, `{remaining_wins}`, etc. + legacy `%chance%`), luck/win-cap probability adjustment, self-referential name safety, `PlaceholderGuard` cycle/depth protection against `StackOverflowError`, all 16 `%xcrates_reward_*%` PlaceholderAPI fields, and preview cache bypass classification. |
-| `crates/paper/test/ExtensionsAndEventsTest.kt` | Extension registry namespacing/ownership, real jar loading/waiting/reload/unload lifecycle (`CrateExtensions`), `AnimationType.EXTENSION` round-trip & validation, crate custom effects/behaviors validation, and enhanced/new Bukkit API events. |
-| `crates/paper/test/RelayCryptoTest.kt` | PBKDF2 derivation and AES-256-GCM relay frame sealing/opening. |
-| `crates/editor/test/SchemaTest.kt` | Ensures `crates/editor/web/schema.json` matches the Kotlin model. |
-| `crates/editor/web/test/` | Node.js tests for web editor module boot/item normalization, contextual tab-completion suggestions, in-place animation preview playback, YAML round-trip, validation, store dirty/undo/redo, relay crypto/link parsing, and schema. |
+| `crates/api/test/AddonSurface.kt` | Public API stays free of Kotlin types and `$DefaultImpls`. |
+| `RewardRollerTest.kt` | Weighted odds, repeat limits, fallback cycle guard, `%amountX-Y%`. |
+| `ValidationAndRegistryTest.kt` | Starter defaults, validation errors/warnings, unknown game names/keys, saving with `.bak`, `config.yml` warnings. |
+| `CommandMapTest.kt` | Full Brigadier command tree, per-permission visibility, option parsing, removed legacy commands, and checking that this README lists every permission node. |
+| `ConfigFilesTest.kt`, `Messages.kt`, `CrateToggleTest.kt`, `CrateEditingTest.kt` | Default YAML creation, named/plural/safe messages, `enable`/`disable` persistence, and safe in-game editing. |
+| `DefaultMenusTest.kt`, `ShippedMenusTest.kt` | Default menu args, writing missing shipped menus into `XaliCrates/menus/` without overwriting edits, `.conf.bak` resets, leftover detection, and legacy menu-name mapping. |
+| `CratesDatabaseTest.kt`, `KeyLedgerTest.kt`, `KeyRulesTest.kt` | Guarded virtual balances, physical key serials under concurrency, copy/forge/revoke rejection, key source/location modes, and batch opens. |
+| `OptimizationsTest.kt`, `Phase2FeaturesTest.kt`, `Phase3FeaturesTest.kt` | Compiled pools, >500-serial chunking, win caps, luck multipliers, bonus chances, period leaderboards, scaling rerolls, and CrazyCrates/ExcellentCrates migrations. |
+| `SpecializedCratesMigratorTest.kt` | Full migration of SpecializedCrates configs, animations, menus, and databases. |
+| `ItemProtectionTest.kt`, `ProximityRulesTest.kt`, `HologramTest.kt`, `CustomFurnitureTest.kt` | Ground-item protection & void rescue, hide-radius rules, hologram providers/viewers, and multi-barrier Nexo/ItemsAdder furniture crates. |
+| `AnimationTitleTest.kt`, `PlayerPlaceholdersTest.kt`, `RewardPlaceholdersTest.kt` | In-place animation titles, `{player_...}` and reward placeholders, loop protection, and `%xcrates_reward_*%` fields. |
+| `EditorSecurityTest.kt`, `GuiGuardTest.kt`, `RelayCryptoTest.kt` | Web editor IP/privilege checks, GUI click allowlist, ViaVersion pre-hashed bands and canceled-click resyncs, and AES-256-GCM relay crypto. |
+| `ExtensionsAndEventsTest.kt` | Extension jar lifecycle, namespacing, custom animations/effects/behaviors, and Bukkit events. |
+| `crates/editor/test/SchemaTest.kt` & `crates/editor/web/test/` | Keeps `schema.json` in sync and tests YAML parsing, validation, store undo/redo, suggestions, playback, and relay crypto. |
+
+*(Paper tests live under `crates/paper/test/`.)*
 
 ## See also
 
@@ -405,4 +474,4 @@ Subclass `net.xalitoria.crates.CrateExtension` (or declare a Kotlin `object`) wi
 
 ## License
 
-Copyright (C) 2026 Xalitoria. Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`), see [`LICENSE`](LICENSE). The `api` module is licensed under the **GNU Lesser General Public License v3.0 or later** (`LGPL-3.0-or-later`), see [`api/LICENSE`](api/LICENSE).
+Copyright (C) 2026 Xalitoria. Licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`), see [`LICENSE`](LICENSE). The `api` module is licensed under the **Mozilla Public License Version 2.0** (`MPL-2.0`), see [`api/LICENSE`](api/LICENSE).
