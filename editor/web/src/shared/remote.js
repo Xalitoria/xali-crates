@@ -3,7 +3,7 @@
 // When a [BlockCache] keyed by the pack's SHA-256 hash is given, fetched blocks are persisted in IndexedDB so reopening the editor
 // reuses unchanged Nexo/Oraxen/ItemsAdder pack blocks with zero relay traffic.
 
-const DB_NAME = 'xalimenu-pack-cache'
+const DB_NAME = 'xali-editor-pack-cache'
 const STORE_NAME = 'blocks'
 const MAX_CACHED_BLOCKS = 256
 let sharedDbPromise = null
@@ -15,9 +15,14 @@ export class BlockCache {
     this.hash = hash
   }
 
-  /** Returns a [BlockCache] when [hash] is provided and IndexedDB is available, otherwise null. */
+  /** Returns a [BlockCache] when [hash] is provided and IndexedDB is accessible, otherwise null. */
   static forHash(hash) {
-    if (!hash || typeof globalThis.indexedDB === 'undefined') return null
+    if (!hash) return null
+    try {
+      if (!globalThis.indexedDB) return null
+    } catch {
+      return null
+    }
     return new BlockCache(hash)
   }
 

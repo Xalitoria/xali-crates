@@ -24,7 +24,7 @@ class AddonSurface {
     }
 
     @Test
-    fun noKotlinTypeInAnySignature() {
+    fun `no Kotlin type in any signature`() {
         assertTrue(classes.size >= 6, "the classes of the API are found")
         val found = buildList {
             for (type in classes) {
@@ -49,7 +49,7 @@ class AddonSurface {
     }
 
     @Test
-    fun noDefaultImplementationsOfInterfaceMethods() {
+    fun `no default implementations of interface methods`() {
         assertEquals(emptyList(), classes.filter { it.name.endsWith("\$DefaultImpls") }.map { it.name })
     }
 }

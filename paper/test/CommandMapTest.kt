@@ -1,7 +1,8 @@
 package mc.xalitoria.crates.paper
 
-import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.strings.SafeFiller
 import com.mojang.brigadier.CommandDispatcher
+import com.xalitoria.util.paper.withAndWithoutX
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import mc.xalitoria.crates.paper.command.CratesCommand
 import mc.xalitoria.crates.paper.command.HoldingOptions
@@ -25,12 +26,16 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Proxy
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Locale
 
 /** The command map, walked with Brigadier's own dispatcher: no server, a sender that is only a set of permissions. */
 class CommandMapTest {
-    private val filler = SafeFiller(java.util.Locale.US)
+    private val filler = SafeFiller(Locale.US)
 
     /** Every node the plugin registers: a sender who holds them all must see the whole map. */
     private val everything: Set<String> = Permissions.DEFAULTS.keys
@@ -65,7 +70,7 @@ class CommandMapTest {
     }
 
     @Test
-    fun theMapAStaffMemberSees() {
+    fun `the map a staff member sees`() {
         assertEquals(
             """
             help
@@ -183,7 +188,7 @@ class CommandMapTest {
     }
 
     @Test
-    fun aPlayerSeesNoStaffCommand() {
+    fun `a player sees no staff command`() {
         val seen = usage(players)
         assertEquals(
             [
@@ -200,7 +205,7 @@ class CommandMapTest {
     }
 
     @Test
-    fun eachStaffPermissionOpensItsOwnPart() {
+    fun `each staff permission opens its own part`() {
         val admin = usage(players + Permissions.ADMIN)
         assertTrue(
             "enable <crate>" in admin &&
@@ -246,30 +251,29 @@ class CommandMapTest {
     }
 
     @Test
-    fun everyCommandNodeIsOneTheCommandsNeed() {
+    fun `every command node is one the commands need`() {
         val full = usage(everything)
         // Lucky chests and the placement bypass are checked by the listeners, not by a command; alerts are only received.
-        for (node in everything - Permissions.LUCKY_CHEST - Permissions.PLACE_BYPASS - Permissions.ALERTS) {
+        for (node in everything - Permissions.LUCKY_CHEST - Permissions.PLACE_BYPASS - Permissions.ALERTS)
             assertTrue(usage(everything - node) != full, "$node is registered but no command asks for it")
-        }
     }
 
     @Test
-    fun theReadmeListsEveryNode() {
-        val readme = java.nio.file.Path.of("..", "README.md")
-        org.junit.jupiter.api.Assumptions.assumeTrue(java.nio.file.Files.exists(readme), "README.md is not next to the module")
-        val text = java.nio.file.Files.readString(readme)
-        for (node in everything) assertTrue("`$node`" in text, "README.md does not list $node")
+    fun `the wiki lists every node`() {
+        val doc = Path.of("..", "wiki", "Commands-and-Permissions.md")
+        assumeTrue(Files.exists(doc), "wiki/Commands-and-Permissions.md is not next to the module")
+        val text = Files.readString(doc)
+        for (node in everything) assertTrue("`$node`" in text, "wiki/Commands-and-Permissions.md does not list $node")
     }
 
     @Test
-    fun noPermissionMeansNoCommandAtAll() {
+    fun `no permission means no command at all`() {
         assertEquals(emptyList<String>(), usage(emptySet()))
     }
 
     @Test
-    fun commandsThatRun() {
-        for (input in listOf(
+    fun `commands that run`() {
+        for (input in [
             "", "help", "preview starter",
             "keys", "keys list", "keys Notch", "keys send Notch starter", "keys send Notch starter 5",
             "claim", "claim all", "claim starter", "claim starter 3", "claim starter all",
@@ -299,27 +303,23 @@ class CommandMapTest {
             "migrate specializedcrates", "migrate specializedcrates --dry-run /srv/old",
             "migrate crazycrates", "migrate crazycrates --dry-run /srv/cc",
             "migrate excellentcrates", "migrate excellentcrates --overwrite /srv/ec",
-        )) {
-            assertTrue(runnable(everything, input), "/xalicrates $input should run")
-        }
+        ]) assertTrue(runnable(everything, input), "/xalicrates $input should run")
     }
 
     @Test
-    fun theOldNamesAreGone() {
-        for (input in listOf(
+    fun `the old names are gone`() {
+        for (input in [
             "givekey Notch starter", "takekey Notch starter", "givecrate Notch starter", "forceopen starter",
             "place starter", "placed clear starter",
             "setcrate starter", "spawncrate starter world 1 2 3", "deletecrate", "delall starter",
             "validate", "toggleparticles", "admin enable starter",
             "player Notch keys", "player Notch key give starter 5 virtual", "player all crate give starter 2",
             "crate list", "crate starter info", "crate starter enable",
-        )) {
-            assertFalse(runnable(everything, input), "/xalicrates $input should not exist")
-        }
+        ]) assertFalse(runnable(everything, input), "/xalicrates $input should not exist")
     }
 
     @Test
-    fun holdingOptionsParsing() {
+    fun `holding options parsing`() {
         val crates = setOf("starter", "legendary")
         assertEquals(
             HoldingOptions.Result.Ok(HoldingOptions(crateId = "starter", amount = 1, isCrate = false, virtual = false, silent = false)),
@@ -346,15 +346,15 @@ class CommandMapTest {
         assertTrue(HoldingOptions.parse("starter", "bogus", crates) is HoldingOptions.Result.Invalid)
         assertTrue(HoldingOptions.parse("5", "virtual", crates) is HoldingOptions.Result.Invalid)
 
-        assertEquals(listOf("1", "key", "crate", "virtual", "physical", "-s", "-silent"), HoldingOptions.suggestions("starter", emptyList(), crates))
-        assertEquals(listOf("key", "crate", "-s", "-silent"), HoldingOptions.suggestions("starter", listOf("5", "virtual"), crates))
-        assertEquals(listOf("-s", "-silent"), HoldingOptions.suggestions("starter", listOf("5", "key", "virtual"), crates))
-        assertEquals(emptyList<String>(), HoldingOptions.suggestions("starter", listOf("5", "key", "virtual", "-s"), crates))
-        assertEquals(crates.toList(), HoldingOptions.suggestions("5", emptyList(), crates))
+        assertEquals(listOf("1", "key", "crate", "virtual", "physical", "-s", "-silent"), HoldingOptions.suggestions("starter", [], crates))
+        assertEquals(listOf("key", "crate", "-s", "-silent"), HoldingOptions.suggestions("starter", ["5", "virtual"], crates))
+        assertEquals(listOf("-s", "-silent"), HoldingOptions.suggestions("starter", ["5", "key", "virtual"], crates))
+        assertEquals(emptyList<String>(), HoldingOptions.suggestions("starter", ["5", "key", "virtual", "-s"], crates))
+        assertEquals(crates.toList(), HoldingOptions.suggestions("5", [], crates))
     }
 
     @Test
-    fun openOptionsParsing() {
+    fun `open options parsing`() {
         assertEquals(OpenOptions.Result.Ok(OpenOptions()), OpenOptions.parse(""))
         assertEquals(OpenOptions.Result.Ok(OpenOptions(target = null, force = true, silent = true)), OpenOptions.parse("force -s"))
         assertEquals(OpenOptions.Result.Ok(OpenOptions(target = null, force = true, silent = true)), OpenOptions.parse("-silent force"))
@@ -362,22 +362,22 @@ class CommandMapTest {
         assertEquals(OpenOptions.Result.Ok(OpenOptions(target = "all", force = false, silent = true)), OpenOptions.parse("-s all"))
         assertTrue(OpenOptions.parse("Notch extra") is OpenOptions.Result.Invalid)
 
-        assertEquals(listOf("all", "Notch", "force", "-s", "-silent"), OpenOptions.suggestions(emptyList(), listOf("Notch")))
-        assertEquals(listOf("force", "-s", "-silent"), OpenOptions.suggestions(listOf("Notch"), listOf("Notch")))
-        assertEquals(listOf("-s", "-silent"), OpenOptions.suggestions(listOf("Notch", "force"), listOf("Notch")))
-        assertEquals(emptyList<String>(), OpenOptions.suggestions(listOf("Notch", "force", "-s"), listOf("Notch")))
+        assertEquals(listOf("all", "Notch", "force", "-s", "-silent"), OpenOptions.suggestions([], ["Notch"]))
+        assertEquals(listOf("force", "-s", "-silent"), OpenOptions.suggestions(["Notch"], ["Notch"]))
+        assertEquals(listOf("-s", "-silent"), OpenOptions.suggestions(["Notch", "force"], ["Notch"]))
+        assertEquals(emptyList<String>(), OpenOptions.suggestions(["Notch", "force", "-s"], ["Notch"]))
     }
 
     @Test
-    fun aliasesComeWithAndWithoutTheX() {
+    fun `aliases come with and without the x`() {
         assertEquals(["crates", "xcrates", "crate", "xcrate"], CratesCommand.ALIASES)
         assertEquals(["keys", "cratekeys", "xcratekeys", "cratekey", "xcratekey"], CratesCommand.KEYS_ALIASES)
         assertEquals(["rewards"], CratesCommand.REWARDS_ALIASES)
-        for ([label, aliases] in listOf(
-            CratesCommand.LABEL to CratesCommand.ALIASES,
-            CratesCommand.KEYS to CratesCommand.KEYS_ALIASES,
+        for ([label, aliases] in [
+            CratesCommand.LABEL   to CratesCommand.ALIASES,
+            CratesCommand.KEYS    to CratesCommand.KEYS_ALIASES,
             CratesCommand.REWARDS to CratesCommand.REWARDS_ALIASES,
-        )) {
+        ]) {
             val names = aliases + label
             // The plugin's own command (`xalicrates`) has `crates` and `xcrates`; a standalone one is `x<name>` with `<name>` an alias.
             for (name in aliases) {
@@ -386,15 +386,15 @@ class CommandMapTest {
             }
             assertEquals(names.size, names.toSet().size, "a name is registered twice for /$label")
         }
-        assertEquals(["a", "ab", "xab"], CratesCommand.withAndWithoutX(["a", "ab"]))
+        assertEquals(["a", "ab", "xab"], withAndWithoutX(["a", "ab"]))
     }
 
     @Test
-    fun helpListsOnlyTheSectionsAPermissionOpens() {
+    fun `help lists only the sections a permission opens`() {
         val commands = MessageConfig().commands
         val player = commands.help(filler, "xalicrates")
         assertTrue("/xalicrates preview <crate>" in player.replace("&d", "").replace("&r", ""))
-        assertFalse(listOf("give <player", "take <player", "editor", "reload", "migrate").any { it in player })
+        assertFalse(["give <player", "take <player", "editor", "reload", "migrate"].any { it in player })
 
         assertTrue("migrate" !in commands.help(filler, "xalicrates", admin = true, give = true, edit = true))
         assertTrue("migrate specializedcrates" in commands.help(filler, "xalicrates", migrate = true))
@@ -403,14 +403,13 @@ class CommandMapTest {
         assertTrue("unset [all <crate>]" in commands.help(filler, "xalicrates", edit = true))
         // Every command a help line names is one the map has.
         val everyone = commands.help(filler, "xalicrates", admin = true, give = true, edit = true, migrate = true)
-        for (word in listOf("list", "enable|disable <crate>", "keys <player>", "history view <player>", "open <crate>", "particles", "auto-reload", "edits")) {
+        for (word in ["list", "enable|disable <crate>", "keys <player>", "history view <player>", "open <crate>", "particles", "auto-reload", "edits"])
             assertTrue(word in everyone, "help does not mention $word")
-        }
-        assertFalse(listOf("givekey", "setcrate", "delall", "toggleparticles", "forceopen", "player <player").any { it in everyone })
+        assertFalse(["givekey", "setcrate", "delall", "toggleparticles", "forceopen", "player <player"].any { it in everyone })
     }
 
     @Test
-    fun messagePluralizationAndSelfPhrasing() {
+    fun `message pluralization and self phrasing`() {
         val cfg = MessageConfig()
         fun plain(s: String) = s.replace(Regex("""&[0-9a-fk-or]"""), "")
         assertEquals("Gave Notch 1x Starter virtual key.", plain(cfg.admin.gaveKey(filler, "Notch", 1, "Starter", "virtual")))
@@ -427,7 +426,7 @@ class CommandMapTest {
     }
 
     @Test
-    fun migrateFlagsComeInAnyOrder() {
+    fun `migrate flags come in any order`() {
         assertEquals(MigrateOptions(), MigrateOptions.parse(""))
         assertEquals(MigrateOptions(dryRun = true), MigrateOptions.parse("--dry-run"))
         assertEquals(MigrateOptions(path = "/srv/old", dryRun = true, skipData = true), MigrateOptions.parse("--skip-data /srv/old --DRY-RUN"))
@@ -436,21 +435,21 @@ class CommandMapTest {
     }
 
     @Test
-    fun testRewardOptionsParsing() {
+    fun `test reward options parsing`() {
         assertEquals(TestRewardOptions.Result.Ok(TestRewardOptions()), TestRewardOptions.parse(""))
         assertEquals(TestRewardOptions.Result.Ok(TestRewardOptions(target = null, dry = true, silent = false)), TestRewardOptions.parse("dry"))
         assertEquals(TestRewardOptions.Result.Ok(TestRewardOptions(target = null, dry = true, silent = true)), TestRewardOptions.parse("--dry-run -s"))
         assertEquals(TestRewardOptions.Result.Ok(TestRewardOptions(target = "Notch", dry = true, silent = true)), TestRewardOptions.parse("-silent Notch dry"))
         assertTrue(TestRewardOptions.parse("Notch extra") is TestRewardOptions.Result.Invalid)
 
-        assertEquals(listOf("Notch", "dry", "-s", "-silent"), TestRewardOptions.suggestions(emptyList(), listOf("Notch")))
-        assertEquals(listOf("dry", "-s", "-silent"), TestRewardOptions.suggestions(listOf("Notch"), listOf("Notch")))
-        assertEquals(listOf("-s", "-silent"), TestRewardOptions.suggestions(listOf("Notch", "dry"), listOf("Notch")))
-        assertEquals(emptyList<String>(), TestRewardOptions.suggestions(listOf("Notch", "dry", "-s"), listOf("Notch")))
+        assertEquals(listOf("Notch", "dry", "-s", "-silent"), TestRewardOptions.suggestions([], ["Notch"]))
+        assertEquals(listOf("dry", "-s", "-silent"), TestRewardOptions.suggestions(["Notch"], ["Notch"]))
+        assertEquals(listOf("-s", "-silent"), TestRewardOptions.suggestions(["Notch", "dry"], ["Notch"]))
+        assertEquals(emptyList<String>(), TestRewardOptions.suggestions(["Notch", "dry", "-s"], ["Notch"]))
     }
 
     @Test
-    fun rewardTestInspectionResolvesFallbackLinkedChancesAndEffects() {
+    fun `reward test inspection resolves fallback linked chances and effects`() {
         val crate = CrateConfig(
             tiers = mapOf(
                 "legendary" to TierConfig(

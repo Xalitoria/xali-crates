@@ -3,16 +3,18 @@ package mc.xalitoria.crates.paper.command
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
-import com.xalitoria.util.bukkit.runOwned
-import com.xalitoria.util.bukkit.runTask
-import com.xalitoria.util.bukkit.suggestMatching
-import com.xalitoria.util.bukkit.visiblePlayerNames
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
-import com.xalitoria.util.message.verbatim
+import com.xalitoria.util.paper.runOwned
+import com.xalitoria.util.paper.runTask
+import com.xalitoria.util.paper.suggestLastToken
+import com.xalitoria.util.paper.suggestMatching
+import com.xalitoria.util.paper.visiblePlayerNames
+import com.xalitoria.util.strings.verbatim
 import io.papermc.paper.command.brigadier.CommandSourceStack
-import io.papermc.paper.command.brigadier.Commands
+import io.papermc.paper.command.brigadier.Commands.argument
+import io.papermc.paper.command.brigadier.Commands.literal
 import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
@@ -20,7 +22,6 @@ import mc.xalitoria.crates.paper.data.db.repository.CooldownRepository
 import mc.xalitoria.crates.paper.data.db.repository.KeyRecord
 import mc.xalitoria.crates.paper.data.db.repository.PhysicalKeyRepository
 import mc.xalitoria.crates.paper.data.db.repository.PlacedCrateRecord
-import mc.xalitoria.crates.paper.data.db.tables.KeyState
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.service.RewardRoller
 import net.kyori.adventure.text.event.ClickCallback
@@ -99,101 +100,92 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
     fun nodes(): List<LiteralArgumentBuilder<CommandSourceStack>> = [
-        Commands.literal("odds").permission(Permissions.ADMIN)
-            .then(crateArg().executes { run(it) { sender -> showOdds(sender, str(it, "crate")) } }),
-        Commands.literal("simulate").permission(Permissions.ADMIN)
-            .then(
-                crateArg()
-                    .executes { run(it) { sender -> simulate(sender, str(it, "crate"), DEFAULT_ROLLS) } }
-                    .then(amountArg("rolls").executes { run(it) { sender -> simulate(sender, str(it, "crate"), num(it, "rolls")) } }),
+        literal("odds").permission(Permissions.ADMIN)
+            .then(crateArg().executor { showOdds(it, str("crate")) }),
+        literal("simulate").permission(Permissions.ADMIN)
+            .then(crateArg()
+                .executor { simulate(it, str("crate"), DEFAULT_ROLLS) }
+                .then(amountArg("rolls").executor { simulate(it, str("crate"), num("rolls")) })
             ),
-        Commands.literal("test").permission(Permissions.ADMIN_GIVE)
-            .then(
-                crateArg().then(
-                    Commands.argument("reward", StringArgumentType.word())
-                        .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
-                        .executes { run(it) { sender -> testReward(sender, str(it, "crate"), str(it, "reward"), "") } }
-                        .then(
-                            Commands.argument("options", StringArgumentType.greedyString())
-                                .suggests { ctx, b ->
-                                    val players = Bukkit.getServer().visiblePlayerNames(ctx.source.sender).toList()
-                                    b.suggestLastToken { prior -> TestRewardOptions.suggestions(prior, players) }
-                                }
-                                .executes { run(it) { sender -> testReward(sender, str(it, "crate"), str(it, "reward"), str(it, "options")) } },
-                        ),
-                ),
-            ),
-        Commands.literal("grant").permission(Permissions.ADMIN_GIVE)
-            .then(
-                playerArg().then(
-                    crateArg().then(
-                        Commands.argument("reward", StringArgumentType.word())
-                            .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
-                            .executes { run(it) { sender -> grant(sender, str(it, "player"), str(it, "crate"), str(it, "reward")) } },
-                    ),
-                ),
-            ),
-        Commands.literal("placed").permission(Permissions.ADMIN)
-            .executes { run(it) { sender -> showPlaced(sender, null, 1) } }
-            .then(
-                crateArg()
-                    .executes { run(it) { sender -> showPlaced(sender, str(it, "crate"), 1) } }
-                    .then(amountArg("page").executes { run(it) { sender -> showPlaced(sender, str(it, "crate"), num(it, "page")) } }),
-            ),
-        Commands.literal("reset").permission(Permissions.ADMIN)
-            .then(
-                Commands.literal("cooldown").then(
-                    playerArg()
-                        .executes { run(it) { sender -> resetCooldown(sender, str(it, "player"), null) } }
-                        .then(crateArg().executes { run(it) { sender -> resetCooldown(sender, str(it, "player"), str(it, "crate")) } }),
-                ),
-            )
-            .then(
-                Commands.literal("wins")
-                    .then(
-                        Commands.literal("all")
-                            .executes { run(it) { sender -> resetWinsAll(sender, null, null) } }
-                            .then(
-                                crateArg()
-                                    .executes { run(it) { sender -> resetWinsAll(sender, str(it, "crate"), null) } }
-                                    .then(
-                                        Commands.argument("reward", StringArgumentType.word())
-                                            .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
-                                            .executes { run(it) { sender -> resetWinsAll(sender, str(it, "crate"), str(it, "reward")) } },
-                                    ),
-                            ),
+        literal("test").permission(Permissions.ADMIN_GIVE)
+            .then(crateArg()
+                .then(argument("reward", StringArgumentType.word())
+                    .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
+                    .executor { testReward(it, str("crate"), str("reward"), "") }
+                    .then(argument("options", StringArgumentType.greedyString())
+                        .suggests { ctx, b ->
+                            val players = Bukkit.getServer().visiblePlayerNames(ctx.source.sender).toList()
+                            b.suggestLastToken { prior -> TestRewardOptions.suggestions(prior, players) }
+                        }
+                        .executor { testReward(it, str("crate"), str("reward"), str("options")) }
                     )
-                    .then(
-                        playerArg()
-                            .executes { run(it) { sender -> resetWinsPlayer(sender, str(it, "player"), null, null) } }
-                            .then(
-                                crateArg()
-                                    .executes { run(it) { sender -> resetWinsPlayer(sender, str(it, "player"), str(it, "crate"), null) } }
-                                    .then(
-                                        Commands.argument("reward", StringArgumentType.word())
-                                            .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
-                                            .executes { run(it) { sender -> resetWinsPlayer(sender, str(it, "player"), str(it, "crate"), str(it, "reward")) } },
-                                    ),
-                            ),
-                    ),
+                )
             ),
-        Commands.literal("lookup").permission(Permissions.ADMIN)
-            .executes { run(it) { sender -> withPlayer(sender) { p -> lookupHeld(p) } } }
-            .then(Commands.literal("key").then(serialArg().executes { run(it) { sender -> lookupSerial(sender, str(it, "serial")) } }))
-            .then(Commands.literal("player").then(playerArg().executes { run(it) { sender -> lookupPlayer(sender, str(it, "player")) } })),
-        Commands.literal("revoke").permission(Permissions.ADMIN_TAKE)
-            .then(serialArg().executes { run(it) { sender -> revoke(sender, str(it, "serial")) } }),
+        literal("grant").permission(Permissions.ADMIN_GIVE)
+            .then(playerArg()
+                .then(crateArg()
+                    .then(argument("reward", StringArgumentType.word())
+                        .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
+                        .executor { grant(it, str("player"), str("crate"), str("reward")) }
+                    )
+                )
+            ),
+        literal("placed").permission(Permissions.ADMIN)
+            .executor { showPlaced(it, null, 1) }
+            .then(crateArg()
+                .executor { showPlaced(it, str("crate"), 1) }
+                .then(amountArg("page").executor { showPlaced(it, str("crate"), num("page")) })
+            ),
+        literal("reset").permission(Permissions.ADMIN)
+            .then(literal("cooldown")
+                .then(playerArg()
+                    .executor { resetCooldown(it, str("player"), null) }
+                    .then(crateArg().executor { resetCooldown(it, str("player"), str("crate")) })
+                )
+            )
+            .then(literal("wins")
+                .then(literal("all")
+                    .executor { resetWinsAll(it, null, null) }
+                    .then(crateArg()
+                        .executor { resetWinsAll(it, str("crate"), null) }
+                        .then(argument("reward", StringArgumentType.word())
+                            .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
+                            .executor { resetWinsAll(it, str("crate"), str("reward")) }
+                        )
+                    )
+                )
+                .then(playerArg()
+                    .executor { resetWinsPlayer(it, str("player"), null, null) }
+                    .then(crateArg()
+                        .executor { resetWinsPlayer(it, str("player"), str("crate"), null) }
+                        .then(argument("reward", StringArgumentType.word())
+                            .suggests { ctx, b -> b.suggestMatching(rewardIds(ctx)) }
+                            .executor { resetWinsPlayer(it, str("player"), str("crate"), str("reward")) }
+                        )
+                    )
+                )
+            ),
+        literal("lookup").permission(Permissions.ADMIN)
+            .playerExecutor { player ->
+                val stack = player.inventory.itemInMainHand
+                val crate = plugin.items.keyCrateIdOf(stack) ?: return@playerExecutor player send msg.tools.notHoldingKey
+                val serial = plugin.items.keySerialOf(stack) ?: return@playerExecutor player send msg.tools.heldUntracked(plugin.filler, crate)
+                lookupSerial(player, serial.toString())
+            }
+            .then(literal("key").then(serialArg().executor { lookupSerial(it, str("serial")) }))
+            .then(literal("player").then(playerArg().executor { lookupPlayer(it, str("player")) })),
+        literal("revoke").permission(Permissions.ADMIN_TAKE)
+            .then(serialArg().executor { revoke(it, str("serial")) }),
     ]
 
-    private fun serialArg() = Commands.argument("serial", StringArgumentType.word())
+    private fun serialArg() = argument("serial", StringArgumentType.word())
 
     private fun rewardIds(ctx: CommandContext<CommandSourceStack>): Collection<String> =
-        runCatching { plugin.crates[str(ctx, "crate").lowercase()]?.rewards?.keys }.getOrNull().orEmpty()
+        runCatching { plugin.crates[ctx.str("crate").lowercase()]?.rewards?.keys }.getOrNull().orEmpty()
 
     private fun crateOf(sender: CommandSender, crateId: String): Pair<String, CrateConfig>? {
         val id = crateId.lowercase()
-        val crate = plugin.crates[id]
-        if (crate == null) {
+        val crate = plugin.crates[id] ?: run {
             sender fail msg.commands.unknownCrate(plugin.filler, crateId)
             return null
         }
@@ -217,10 +209,7 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     private fun showOdds(sender: CommandSender, crateId: String) {
         val [id, crate] = crateOf(sender, crateId) ?: return
         sender send msg.tools.oddsHeader(plugin.filler, plugin.displayNameOf(id, crate))
-        if (crate.rewards.isEmpty()) {
-            sender send msg.tools.noRewards
-            return
-        }
+        if (crate.rewards.isEmpty()) return sender send msg.tools.noRewards
         for ([rewardId, reward] in crate.rewards.entries.sortedByDescending { it.value.weight }) {
             val chance = when {
                 reward.guaranteed -> msg.tools.always
@@ -251,27 +240,15 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun testReward(sender: CommandSender, crateId: String, rewardId: String, rawOptions: String) {
         val [id, crate] = crateOf(sender, crateId) ?: return
-        if (rewardId !in crate.rewards) {
-            sender fail msg.tools.unknownReward(plugin.filler, rewardId, id)
-            return
-        }
+        if (rewardId !in crate.rewards) return sender fail msg.tools.unknownReward(plugin.filler, rewardId, id)
         val opts = when (val parsed = TestRewardOptions.parse(rawOptions)) {
-            is TestRewardOptions.Result.Invalid -> {
-                sender fail parsed.message
-                return
-            }
+            is TestRewardOptions.Result.Invalid -> return sender fail parsed.message.verbatim()
             is TestRewardOptions.Result.Ok -> parsed.options
         }
         val target = if (opts.target == null) {
-            sender as? Player ?: run {
-                sender fail msg.commands.playerOnly
-                return
-            }
+            sender as? Player ?: return sender fail msg.commands.playerOnly
         } else {
-            Bukkit.getPlayerExact(opts.target) ?: run {
-                sender fail msg.commands.playerNotFound(plugin.filler, opts.target)
-                return
-            }
+            Bukkit.getPlayerExact(opts.target) ?: return sender fail msg.commands.playerNotFound(plugin.filler, opts.target)
         }
         target.runTask(plugin) {
             val report = plugin.openService.testReward(target, id, rewardId, dry = opts.dry, silent = opts.silent) ?: return@runTask
@@ -280,12 +257,9 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                 report.silent -> msg.tools.testModeSilent
                 else -> msg.tools.testModeLive
             }
-            if (!report.dry) {
-                plugin.logger.info("${sender.name} tested reward ${report.resolvedId} of $id on ${target.name} ($modeLabel).")
-            }
+            if (!report.dry) plugin.logger.info("${sender.name} tested reward ${report.resolvedId} of $id on ${target.name} ($modeLabel).")
             sender.runOwned(plugin) {
-                val crateDisplay = plugin.displayNameOf(id, crate)
-                sender send msg.tools.testHeader(plugin.filler, report.resolvedId, crateDisplay, target.name, modeLabel)
+                sender send msg.tools.testHeader(plugin.filler, report.resolvedId, plugin.displayNameOf(id, crate), target.name, modeLabel)
                 if (report.fallbackTriggered) {
                     sender send msg.tools.testFallback(plugin.filler, report.requestedId, report.resolvedId, report.fallbackPermission.orEmpty())
                 }
@@ -306,7 +280,7 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                         if (report.globalMaxWins > 0) report.globalMaxWins.toString() else "∞",
                     )
                 }
-                val linkedText = if (report.linkedRewards.isEmpty()) "none" else report.linkedRewards.joinToString(", ")
+                val linkedText = if (report.linkedRewards.isEmpty()) "none" else report.linkedRewards.joinToString()
                 val effectsText = when {
                     !report.hasEffects -> "none"
                     report.dry -> "skipped (dry-run)"
@@ -325,14 +299,8 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     private fun grant(sender: CommandSender, playerName: String, crateId: String, rewardId: String) {
         val [id, crate] = crateOf(sender, crateId) ?: return
-        if (rewardId !in crate.rewards) {
-            sender fail msg.tools.unknownReward(plugin.filler, rewardId, id)
-            return
-        }
-        val target = Bukkit.getPlayerExact(playerName) ?: run {
-            sender fail msg.commands.playerNotFound(plugin.filler, playerName)
-            return
-        }
+        if (rewardId !in crate.rewards) return sender fail msg.tools.unknownReward(plugin.filler, rewardId, id)
+        val target = Bukkit.getPlayerExact(playerName) ?: return sender fail msg.commands.playerNotFound(plugin.filler, playerName)
         target.runTask(plugin) {
             if (plugin.openService.grant(target, id, rewardId)) {
                 plugin.logger.info("${sender.name} granted reward $rewardId of $id to ${target.name}.")
@@ -348,10 +316,7 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         val records = plugin.placed.all()
             .filter { id == null || it.crateId == id }
             .sortedWith(compareBy<PlacedCrateRecord>({ it.crateId }, { it.world }, { it.x }, { it.z }).thenBy { it.y })
-        if (records.isEmpty()) {
-            sender send msg.tools.nonePlaced
-            return
-        }
+        if (records.isEmpty()) return sender send msg.tools.nonePlaced
         val pages = (records.size + SHOWN - 1) / SHOWN
         val shown = page.coerceIn(1, pages)
         sender send msg.tools.placedHeader(plugin.filler, records.size, shown, pages)
@@ -366,48 +331,42 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
                     .hoverEvent(msg.tools.clickToTeleport.toComponent())
                     .clickEvent(
                         ClickEvent.callback(
-                            { audience -> (audience as? Player)?.let { player -> player.runTask(plugin) { teleport(player, record) } } },
+                            { audience ->
+                                (audience as? Player)?.let { player ->
+                                    player.runTask(plugin) {
+                                        if (!player.hasPermission(Permissions.ADMIN_EDIT)) return@runTask
+                                        val world = Bukkit.getWorld(record.world)
+                                            ?: return@runTask player fail msg.commands.unknownWorld(plugin.filler, record.world)
+                                        player.teleportAsync(Location(world, record.x + 0.5, record.y + 1.0, record.z + 0.5))
+                                    }
+                                }
+                            },
                             ClickCallback.Options.builder().uses(ClickCallback.UNLIMITED_USES).build(),
-                        ),
-                    ),
+                        )
+                    )
             )
         }
-    }
-
-    private fun teleport(player: Player, record: PlacedCrateRecord) {
-        if (!player.hasPermission(Permissions.ADMIN_EDIT)) return
-        val world = Bukkit.getWorld(record.world) ?: run {
-            player fail msg.commands.unknownWorld(plugin.filler, record.world)
-            return
-        }
-        player.teleportAsync(Location(world, record.x + 0.5, record.y + 1.0, record.z + 0.5))
     }
 
     // ---- Cooldowns
 
     private fun resetCooldown(sender: CommandSender, playerName: String, crateId: String?) {
-        val target = resolveOffline(playerName) ?: run {
-            sender fail msg.commands.playerNotFound(plugin.filler, playerName)
-            return
-        }
+        val [uuid, name] = resolveOffline(playerName) ?: return sender fail msg.commands.playerNotFound(plugin.filler, playerName)
         // An id that is no longer loaded may still have cooldowns, so any id is taken.
         val id = crateId?.lowercase()
         withDatabase(sender) {
-            val cleared = CooldownRepository.clear(target.first, id)
-            plugin.openService.forgetCooldowns(target.first, id)
-            sender.runOwned(plugin) { sender send msg.tools.cooldownsReset(plugin.filler, cleared, target.second) }
+            val cleared = CooldownRepository.clear(uuid, id)
+            plugin.openService.forgetCooldowns(uuid, id)
+            sender.runOwned(plugin) { sender send msg.tools.cooldownsReset(plugin.filler, cleared, name) }
         }
     }
 
     private fun resetWinsPlayer(sender: CommandSender, playerName: String, crateId: String?, rewardId: String?) {
-        val target = resolveOffline(playerName) ?: run {
-            sender fail msg.commands.playerNotFound(plugin.filler, playerName)
-            return
-        }
+        val [uuid, name] = resolveOffline(playerName) ?: return sender fail msg.commands.playerNotFound(plugin.filler, playerName)
         val id = crateId?.lowercase()
         withDatabase(sender) {
-            val cleared = plugin.openService.resetPlayerWins(target.first, id, rewardId)
-            sender.runOwned(plugin) { sender send msg.tools.winsResetPlayer(plugin.filler, cleared, target.second) }
+            val cleared = plugin.openService.resetPlayerWins(uuid, id, rewardId)
+            sender.runOwned(plugin) { sender send msg.tools.winsResetPlayer(plugin.filler, cleared, name) }
         }
     }
 
@@ -421,62 +380,41 @@ internal class ToolCommands(plugin: XaliCrates) : CommandGroup(plugin) {
 
     // ---- Keys by serial
 
-    private fun lookupHeld(player: Player) {
-        val stack = player.inventory.itemInMainHand
-        val crate = plugin.items.keyCrateIdOf(stack) ?: run {
-            player send msg.tools.notHoldingKey
-            return
-        }
-        val serial = plugin.items.keySerialOf(stack) ?: run {
-            player send msg.tools.heldUntracked(plugin.filler, crate)
-            return
-        }
-        lookupSerial(player, serial.toString())
-    }
-
     private fun lookupSerial(sender: CommandSender, serial: String) {
         withDatabase(sender) {
             val found = PhysicalKeyRepository.findByPrefix(serial)
             sender.runOwned(plugin) {
-                if (found.isEmpty()) sender send msg.tools.unknownSerial(plugin.filler, serial)
-                found.forEach { describe(sender, it) }
+                if (found.isEmpty()) return@runOwned sender send msg.tools.unknownSerial(plugin.filler, serial)
+                for (key in found) {
+                    sender send msg.tools.keyHeader(plugin.filler, key.serial.toString())
+                    sender send msg.tools.keyMade(plugin.filler, key.crateId, key.issuedToName, key.issuedBy, time(key.issuedAt))
+                    if (key.state == ACTIVE) sender send msg.tools.keyUnused
+                    else sender send msg.tools.keyUsed(plugin.filler, state(key), key.usedByName ?: "-", if (key.usedAt > 0L) time(key.usedAt) else "-")
+                }
             }
         }
     }
 
     private fun lookupPlayer(sender: CommandSender, playerName: String) {
-        val target = resolveOffline(playerName) ?: run {
-            sender fail msg.commands.playerNotFound(plugin.filler, playerName)
-            return
-        }
+        val [uuid, name] = resolveOffline(playerName) ?: return sender fail msg.commands.playerNotFound(plugin.filler, playerName)
         withDatabase(sender) {
-            val keys = PhysicalKeyRepository.issuedTo(target.first, SHOWN)
+            val keys = PhysicalKeyRepository.issuedTo(uuid, SHOWN)
             sender.runOwned(plugin) {
-                sender send msg.tools.keysHeader(plugin.filler, target.second)
-                if (keys.isEmpty()) sender send msg.tools.noKeys
+                sender send msg.tools.keysHeader(plugin.filler, name)
+                if (keys.isEmpty()) return@runOwned sender send msg.tools.noKeys
                 for (key in keys) {
                     sender.sendMessage(
                         msg.tools.keyEntry(plugin.filler, key.serial.toString().take(8), key.crateId, state(key), time(key.issuedAt)).toComponent()
-                            .clickEvent(ClickEvent.runCommand("/$label lookup key ${key.serial}")),
+                            .clickEvent(ClickEvent.runCommand("/$label lookup key ${key.serial}"))
                     )
                 }
             }
         }
     }
 
-    private fun describe(sender: CommandSender, key: KeyRecord) {
-        sender send msg.tools.keyHeader(plugin.filler, key.serial.toString())
-        sender send msg.tools.keyMade(plugin.filler, key.crateId, key.issuedToName, key.issuedBy, time(key.issuedAt))
-        if (key.state == KeyState.ACTIVE) sender send msg.tools.keyUnused
-        else sender send msg.tools.keyUsed(plugin.filler, state(key), key.usedByName ?: "-", if (key.usedAt > 0L) time(key.usedAt) else "-")
-    }
-
     private fun revoke(sender: CommandSender, serial: String) {
         // A short id is enough to look a key up, but cancelling takes one that names exactly one key.
-        if (serial.replace("-", "").length < 8) {
-            sender fail msg.tools.unknownSerial(plugin.filler, serial)
-            return
-        }
+        if (serial.replace("-", "").length < 8) return sender fail msg.tools.unknownSerial(plugin.filler, serial)
         withDatabase(sender) {
             val found = PhysicalKeyRepository.findByPrefix(serial)
             val key = found.singleOrNull()

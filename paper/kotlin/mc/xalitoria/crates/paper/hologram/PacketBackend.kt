@@ -1,7 +1,7 @@
 package mc.xalitoria.crates.paper.hologram
 
-import com.xalitoria.util.bukkit.runTask
-import com.xalitoria.util.bukkit.runTaskLater
+import com.xalitoria.util.paper.runTask
+import com.xalitoria.util.paper.runTaskLater
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.external.CratesExpansion
 import mc.xalitoria.crates.paper.service.PlayerPlaceholders
@@ -9,6 +9,7 @@ import net.kyori.adventure.text.Component
 import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.bukkit.event.EventHandler
+import org.bukkit.event.HandlerList
 import org.bukkit.event.Listener
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerQuitEvent
@@ -57,9 +58,9 @@ internal class PacketBackend(private val plugin: XaliCrates, private val sender:
     }
 
     override fun close() {
-        for (hologram in holograms.toList()) runCatching { hologram.remove() }
+        for (hologram in holograms.toList()) try { hologram.remove() } catch (_: Throwable) {}
         holograms.clear()
-        org.bukkit.event.HandlerList.unregisterAll(this)
+        HandlerList.unregisterAll(this)
     }
 
     private fun forget(player: UUID) {
@@ -123,14 +124,10 @@ internal class PacketHologram(
     private fun sendDynamicUpdate(viewer: Player) {
         val id = viewer.uniqueId
         scheduleForViewer(viewer) {
-            if (viewers[id] !== viewer || !viewer.isOnline) return@scheduleForViewer
-            if (id !in spawned) return@scheduleForViewer
+            if (viewers[id] !== viewer || !viewer.isOnline || id !in spawned) return@scheduleForViewer
             val current = templates
             val rendered = if (current != null) renderForViewer(viewer, current) else text
-            val prev = lastSent.put(id, rendered)
-            if (prev != rendered) {
-                sender.update(viewer, entityId, DisplayData.text(rendered))
-            }
+            if (lastSent.put(id, rendered) != rendered) sender.update(viewer, entityId, DisplayData.text(rendered))
         }
     }
 
@@ -139,17 +136,14 @@ internal class PacketHologram(
         lastSent.clear()
         text = HologramText.joined(lines)
         if (viewers.isEmpty()) return
-        val fields = DisplayData.text(text)
-        sender.updateAll(viewers.values, entityId, fields)
+        sender.updateAll(viewers.values, entityId, DisplayData.text(text))
     }
 
     override fun rawLines(templates: List<String>, fallback: List<Component>) {
         text = HologramText.joined(fallback)
         if (isDynamic(templates)) {
             this.templates = templates
-            for (viewer in viewers.values) {
-                if (viewer.isOnline) sendDynamicUpdate(viewer)
-            }
+            for (viewer in viewers.values) if (viewer.isOnline) sendDynamicUpdate(viewer)
         } else {
             this.templates = null
             lastSent.clear()

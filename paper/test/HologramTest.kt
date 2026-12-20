@@ -25,7 +25,7 @@ class HologramTest {
     private fun installed(vararg providers: HologramProvider) = providers.toSet()
 
     @Test
-    fun autoTakesTheFirstInstalledHostInOrder() {
+    fun `auto takes the first installed host in order`() {
         val all = installed(
             HologramProvider.PROTOCOLLIB, HologramProvider.PACKETEVENTS, HologramProvider.HOLOGRAPHICDISPLAYS,
             HologramProvider.CMI, HologramProvider.DECENTHOLOGRAMS,
@@ -39,7 +39,7 @@ class HologramTest {
     }
 
     @Test
-    fun packetEventsIsPreferredOverProtocolLibAndNativeIsTheLastResort() {
+    fun `PacketEvents is preferred over ProtocolLib and native is the last resort`() {
         assertEquals(
             HologramProvider.PACKETEVENTS,
             HologramProviders.choose(HologramProvider.AUTO, installed(HologramProvider.PROTOCOLLIB, HologramProvider.PACKETEVENTS)).provider,
@@ -54,7 +54,7 @@ class HologramTest {
     }
 
     @Test
-    fun aNamedProviderIsUsedWhenInstalledAndFallsBackWhenNot() {
+    fun `a named provider is used when installed and falls back when not`() {
         val have = installed(HologramProvider.DECENTHOLOGRAMS, HologramProvider.PROTOCOLLIB)
         assertEquals(HologramProvider.PROTOCOLLIB, HologramProviders.choose(HologramProvider.PROTOCOLLIB, have).provider)
         assertEquals(HologramProvider.NATIVE, HologramProviders.choose(HologramProvider.NATIVE, have).provider)
@@ -64,7 +64,7 @@ class HologramTest {
     }
 
     @Test
-    fun everyProviderNamesItsPluginExceptTheOnesThatNeedNone() {
+    fun `every provider names its plugin except the ones that need none`() {
         assertEquals(
             setOf(HologramProvider.AUTO, HologramProvider.NATIVE),
             HologramProvider.entries.filter { it.plugin == null }.toSet(),
@@ -73,7 +73,7 @@ class HologramTest {
     }
 
     @Test
-    fun dueFiresOncePerPeriodEvenWhenThePeriodIsNoMultipleOfTheTick() {
+    fun `due fires once per period even when the period is no multiple of the tick`() {
         // A tick of 2 against a period of 5: the old `(step * 2) % 5 == 0` fired only every fifth tick.
         val fired = (1L..50L).count { HologramProviders.due(it, 2, 5) }
         assertEquals(20, fired)
@@ -84,7 +84,7 @@ class HologramTest {
     }
 
     @Test
-    fun namesAreSafeForEveryHost() {
+    fun `names are safe for every host`() {
         assertEquals("xalicrates_world_10_64_n20", HologramProviders.name("world", 10, 64, -20))
         assertEquals("xalicrates_world_the_end_0_0_0", HologramProviders.name("World-The End", 0, 0, 0))
         assertEquals("xalicrates_w_n2147483648_0_0", HologramProviders.name("w", Int.MIN_VALUE, 0, 0))
@@ -92,7 +92,7 @@ class HologramTest {
     }
 
     @Test
-    fun colorsAreOnlyThePluginsOwnFormats() {
+    fun `colors are only the plugin's own formats`() {
         val lines = HologramText.lines(["&aGreen", "&#ff8800Orange", "<red>Red</red>"])
         assertEquals(3, lines.size)
         val plain = PlainTextComponentSerializer.plainText()
@@ -105,7 +105,7 @@ class HologramTest {
     }
 
     @Test
-    fun aColorNeverRunsIntoTheNextLine() {
+    fun `a color never runs into the next line`() {
         val lines = HologramText.lines(["&cfirst", "second"])
         assertEquals("§cfirst", HologramText.legacy(lines[0]))
         assertEquals("second", HologramText.legacy(lines[1]))
@@ -114,7 +114,7 @@ class HologramTest {
     }
 
     @Test
-    fun displayDataHasTheFieldsOfATextDisplay() {
+    fun `display data has the fields of a text display`() {
         val style = HologramStyles.default(32f)
         assertEquals(0.5f, style.viewRange)
         val fields = DisplayData.full(Component.text("hi"), style)
@@ -183,7 +183,7 @@ class HologramTest {
     )
 
     @Test
-    fun playersInRangeGetTheHologramOnceAndLoseItWhenTheyLeave() {
+    fun `players in range get the hologram once and lose it when they leave`() {
         val sender = Recording()
         val hologram = hologram(sender)
         val ana = Who("ana", 3.0)
@@ -206,7 +206,7 @@ class HologramTest {
     }
 
     @Test
-    fun theEdgeDoesNotBlink() {
+    fun `the edge does not blink`() {
         val sender = Recording()
         val hologram = hologram(sender, range = 10.0)
         val ana = Who("ana", 9.0)
@@ -229,7 +229,7 @@ class HologramTest {
     }
 
     @Test
-    fun anOfflinePlayerIsNeverSentAnything() {
+    fun `an offline player is never sent anything`() {
         val sender = Recording()
         val hologram = hologram(sender)
         val ana = Who("ana", 1.0)
@@ -247,7 +247,7 @@ class HologramTest {
     }
 
     @Test
-    fun aForgottenPlayerIsSentTheHologramAgain() {
+    fun `a forgotten player is sent the hologram again`() {
         val sender = Recording()
         val hologram = hologram(sender)
         val ana = Who("ana", 1.0)
@@ -260,7 +260,7 @@ class HologramTest {
     }
 
     @Test
-    fun newTextReachesEveryViewerAndRemoveDestroysForEach() {
+    fun `new text reaches every viewer and remove destroys for each`() {
         val sender = Recording()
         val removed = ArrayList<Any>()
         val hologram = hologram(sender, removed = removed)

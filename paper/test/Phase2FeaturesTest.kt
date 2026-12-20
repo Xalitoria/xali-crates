@@ -51,10 +51,10 @@ class Phase2FeaturesTest {
     // ---- Per-player & global max-wins + bulk-open cap
 
     @Test
-    fun maxWinsAndGlobalMaxWinsFilterEligibilityProbabilitiesAndBatchOpens() {
+    fun `max wins and global max wins filter eligibility probabilities and batch opens`() {
         val crate = CrateConfig(
             rewards = mapOf(
-                "rank" to RewardConfig(weight = 50.0, maxWins = 1, displayItem = CrateItem("nether_star")),
+                "rank"    to RewardConfig(weight = 50.0, maxWins = 1, displayItem = CrateItem("nether_star")),
                 "limited" to RewardConfig(weight = 50.0, globalMaxWins = 2, displayItem = CrateItem("beacon")),
             ),
         )
@@ -79,10 +79,10 @@ class Phase2FeaturesTest {
     }
 
     @Test
-    fun uncappedRewardAllowsFullRequestedBatchOpens() {
+    fun `uncapped reward allows full requested batch opens`() {
         val crate = CrateConfig(
             rewards = mapOf(
-                "once" to RewardConfig(weight = 50.0, maxWins = 1, displayItem = CrateItem("diamond")),
+                "once"   to RewardConfig(weight = 50.0, maxWins = 1, displayItem = CrateItem("diamond")),
                 "filler" to RewardConfig(weight = 50.0, displayItem = CrateItem("coal")),
             ),
         )
@@ -92,7 +92,7 @@ class Phase2FeaturesTest {
     // ---- Permission luck multipliers
 
     @Test
-    fun luckMultiplierHonorsPriorityRarityFilterAndAdjustsProbabilities() {
+    fun `luck multiplier honors priority rarity filter and adjusts probabilities`() {
         val rules = [
             MainConfig.LuckMultiplier(permission = "vip.1", multiplier = 1.5, priority = 1, rarities = ["rare", "mythic"]),
             MainConfig.LuckMultiplier(permission = "vip.2", multiplier = 3.0, priority = 5, rarities = ["mythic"]),
@@ -123,7 +123,7 @@ class Phase2FeaturesTest {
     // ---- Multi-reward opens & bonus roll chances
 
     @Test
-    fun bonusChanceModesEvaluateOverallChainedAndIndependent() {
+    fun `bonus chance modes evaluate overall chained and independent`() {
         // Constant 0.0 / 100.0 edge cases
         assertEquals(2, RewardRoller.countBonus([100.0, 100.0, 0.0], BonusChanceMode.INDEPENDENT, Random(1)))
         assertEquals(1, RewardRoller.countBonus([100.0, 0.0, 100.0], BonusChanceMode.CHAINED, Random(1)), "CHAINED stops at first miss")
@@ -137,8 +137,8 @@ class Phase2FeaturesTest {
             ),
             rewards = mapOf(
                 "main_only" to RewardConfig(weight = 100.0, bonusEligible = false, displayItem = CrateItem("diamond")),
-                "bonus_ok" to RewardConfig(weight = 1.0, bonusEligible = true, displayItem = CrateItem("emerald")),
-                "always" to RewardConfig(weight = 1.0, guaranteed = true, displayItem = CrateItem("apple")),
+                "bonus_ok"  to RewardConfig(weight = 1.0, bonusEligible = true, displayItem = CrateItem("emerald")),
+                "always"    to RewardConfig(weight = 1.0, guaranteed = true, displayItem = CrateItem("apple")),
             ),
         )
         val won = RewardRoller.rollOpening(crate, random = Random(42))
@@ -151,7 +151,7 @@ class Phase2FeaturesTest {
     // ---- RewardWinsRepository persistence & resets
 
     @Test
-    fun rewardWinsRepositoryIncrementsPlayerAndGlobalAndResetsCleanly() = runBlocking<Unit> {
+    fun `reward wins repository increments player and global and resets cleanly`() = runBlocking<Unit> {
         val alice = UUID.randomUUID()
         val bob = UUID.randomUUID()
 
@@ -177,7 +177,7 @@ class Phase2FeaturesTest {
     // ---- Period-backed crate opening leaderboards
 
     @Test
-    fun historyLeaderboardsRankOpenersPerPeriodAndPerCrate() = runBlocking<Unit> {
+    fun `history leaderboards rank openers per period and per-crate`() = runBlocking<Unit> {
         val alice = UUID.randomUUID()
         val bob = UUID.randomUUID()
         val clock = PeriodClock(ZoneOffset.UTC)
@@ -185,9 +185,7 @@ class Phase2FeaturesTest {
         val tenDaysAgo = now - 10L * 86_400_000L
 
         // Alice opened 3 times ten days ago (outside DAY/WEEK, inside MONTH/ALL) and 1 time today.
-        repeat(3) { i ->
-            HistoryRepository.record(alice, "Alice", "starter", ["coal"], openedAt = tenDaysAgo + i, virtual = false)
-        }
+        repeat(3) { i -> HistoryRepository.record(alice, "Alice", "starter", ["coal"], openedAt = tenDaysAgo + i, virtual = false) }
         HistoryRepository.record(alice, "Alice", "legendary", ["sword"], openedAt = now - 1000L, virtual = false)
         // Bob opened 2 times today in starter.
         HistoryRepository.record(bob, "Bob", "starter", ["diamond"], openedAt = now - 2000L, virtual = true)

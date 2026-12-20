@@ -10,7 +10,7 @@ import java.nio.file.Path
 class CrateToggleTest {
 
     @Test
-    fun disabledCrateSurvivesARestart(@TempDir dir: Path) {
+    fun `disabled crate survives a restart`(@TempDir dir: Path) {
         CrateRegistry.writeDefaultsIfEmpty(dir)
         val crates = dir.resolve("crates")
         val starter = CrateRegistry.loadAll(dir).crates.getValue("starter")

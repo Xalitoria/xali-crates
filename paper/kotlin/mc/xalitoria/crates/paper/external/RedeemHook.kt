@@ -36,16 +36,16 @@ class RedeemHook(private val plugin: XaliCrates) {
         icon: ItemStack? = items.firstOrNull(),
     ): CompletableFuture<Long> {
         val cfg = plugin.config.data.redeem
-        val title = cfg.overflowTitle.replace("%crate%", crateName).replace("%reward%", rewardName)
-        val description = cfg.overflowDescription.map { it.replace("%crate%", crateName).replace("%reward%", rewardName) }
-        val pending = PendingReward.builder(title)
-            .description(description)
-            .icon(icon)
-            .items(items)
-            .source("xalicrates:$crateId")
-            .notifyPlayer(cfg.notifyPlayer)
-            .build()
-        return api.giveReward(player, pending)
+        return api.giveReward(
+            player,
+            PendingReward.builder(cfg.overflowTitle.replace("%crate%", crateName).replace("%reward%", rewardName))
+                .description(cfg.overflowDescription.map { it.replace("%crate%", crateName).replace("%reward%", rewardName) })
+                .icon(icon)
+                .items(items)
+                .source("xalicrates:$crateId")
+                .notifyPlayer(cfg.notifyPlayer)
+                .build(),
+        )
     }
 
     /** Stores an entire ad-hoc crate reward (items + commands + messages) in XaliRedeem without needing a static voucher file. */
@@ -58,17 +58,16 @@ class RedeemHook(private val plugin: XaliCrates) {
         items: List<ItemStack>,
         commands: List<String>,
         playerCommands: List<String>,
-    ): CompletableFuture<Long> {
-        val cfg = plugin.config.data.redeem
-        val pending = PendingReward.builder(title)
+    ): CompletableFuture<Long> = api.giveReward(
+        player,
+        PendingReward.builder(title)
             .description(description)
             .icon(icon)
             .items(items)
             .commands(commands)
             .playerCommands(playerCommands)
             .source("xalicrates:$crateId")
-            .notifyPlayer(cfg.notifyPlayer)
-            .build()
-        return api.giveReward(player, pending)
-    }
+            .notifyPlayer(plugin.config.data.redeem.notifyPlayer)
+            .build(),
+    )
 }

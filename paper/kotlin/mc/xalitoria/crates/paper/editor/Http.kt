@@ -35,8 +35,7 @@ internal object Http {
         var current = address
         for (hop in 0..maxRedirects) {
             if (!allowed(current)) return null
-            val request = HttpRequest.newBuilder(current).timeout(timeout).GET().build()
-            val response = send(request, HttpResponse.BodyHandlers.ofInputStream())
+            val response = send(HttpRequest.newBuilder(current).timeout(timeout).GET().build(), HttpResponse.BodyHandlers.ofInputStream())
             val status = response.statusCode()
             if (status in REDIRECTS) {
                 response.body().use { /* discard redirect body */ }
@@ -47,8 +46,7 @@ internal object Http {
             }
             response.body().use { stream ->
                 if (status != 200) return null
-                val bytes = stream.readNBytes(maxBytes + 1)
-                return bytes.takeIf { it.size <= maxBytes }
+                return stream.readNBytes(maxBytes + 1).takeIf { it.size <= maxBytes }
             }
         }
         return null

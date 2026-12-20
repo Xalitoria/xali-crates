@@ -15,7 +15,7 @@ internal class DecentHologramsHook : HologramBackend {
 
     override fun create(name: String, location: Location, lines: List<Component>): Hologram? {
         // A name is unique: take over one that an earlier run (or a reload) left behind.
-        runCatching { DHAPI.removeHologram(name) }
+        try { DHAPI.removeHologram(name) } catch (_: Throwable) {}
         val hologram = DHAPI.createHologram(name, location.topOfLines(lines.size), false, HologramText.legacy(lines))
         return object : Hologram {
             override fun lines(lines: List<Component>) {
@@ -23,7 +23,7 @@ internal class DecentHologramsHook : HologramBackend {
             }
 
             override fun remove() {
-                runCatching { DHAPI.removeHologram(name) }
+                try { DHAPI.removeHologram(name) } catch (_: Throwable) {}
             }
         }
     }

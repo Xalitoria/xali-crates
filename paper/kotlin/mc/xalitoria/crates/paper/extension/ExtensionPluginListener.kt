@@ -14,15 +14,14 @@ import org.bukkit.event.server.ServerLoadEvent
 class ExtensionPluginListener(private val plugin: XaliCrates) : Listener {
     @EventHandler
     fun onServerLoad(event: ServerLoadEvent) {
-        if (!plugin.extensions.isLoaded) {
-            val count = plugin.extensions.ensureLoaded()
-            plugin.revalidateCatalog()
-            if (count > 0 || plugin.extensions.entries.isNotEmpty() || plugin.extensions.problems.isNotEmpty()) {
-                plugin.logger.info(
-                    "Loaded ${plugin.extensions.entries.size} crate extension(s) ($count registered" +
-                        if (plugin.extensions.problems.isNotEmpty()) ", ${plugin.extensions.problems.size} broken jar(s))" else ")",
-                )
-            }
+        if (plugin.extensions.isLoaded) return
+        val count = plugin.extensions.ensureLoaded()
+        plugin.revalidateCatalog()
+        if (count > 0 || plugin.extensions.entries.isNotEmpty() || plugin.extensions.problems.isNotEmpty()) {
+            plugin.logger.info(
+                "Loaded ${plugin.extensions.entries.size} crate extension(s) ($count registered" +
+                    if (plugin.extensions.problems.isNotEmpty()) ", ${plugin.extensions.problems.size} broken jar(s))" else ")"
+            )
         }
     }
 

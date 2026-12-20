@@ -1,5 +1,7 @@
 package mc.xalitoria.crates.paper.service
 
+import com.xalitoria.util.paper.hasAnyPermission
+import com.xalitoria.util.paper.runTask
 import com.xalitoria.util.message.send
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
@@ -12,6 +14,7 @@ import net.xalitoria.crates.LuckyChestSpawnEvent
 import org.bukkit.GameMode
 import org.bukkit.Material
 import org.bukkit.block.Block
+import org.bukkit.block.BlockFace
 import org.bukkit.block.TileState
 import org.bukkit.entity.Player
 import java.util.EnumSet
@@ -75,7 +78,7 @@ class LuckyChestService(private val plugin: XaliCrates) {
             while (playerPlacedBlocks.size > MAX_PLACED_BLOCKS) {
                 val iter = playerPlacedBlocks.iterator()
                 if (iter.hasNext()) {
-                    iter.next()
+                    iter.next().run {}
                     iter.remove()
                 }
             }
@@ -91,7 +94,7 @@ class LuckyChestService(private val plugin: XaliCrates) {
     }
 
     /** Tracks piston-shifted blocks as player-placed so piston + Silk Touch cannot farm lucky chests. */
-    fun handlePistonMove(blocks: List<Block>, direction: org.bukkit.block.BlockFace) {
+    fun handlePistonMove(blocks: List<Block>, direction: BlockFace) {
         if (blocks.isEmpty() || plugin.config.data.luckyChest.allowPlacedBlocks || activeEntries().isEmpty()) return
         synchronized(playerPlacedBlocks) {
             val movedTargets = ArrayList<BlockPos>(blocks.size)
@@ -108,7 +111,7 @@ class LuckyChestService(private val plugin: XaliCrates) {
             while (playerPlacedBlocks.size > MAX_PLACED_BLOCKS) {
                 val iter = playerPlacedBlocks.iterator()
                 if (iter.hasNext()) {
-                    iter.next()
+                    iter.next().run {}
                     iter.remove()
                 }
             }
@@ -142,9 +145,7 @@ class LuckyChestService(private val plugin: XaliCrates) {
             val id = entry.id
             val crate = entry.crate
             val lc = entry.config
-            if (lc.requirePermission && !player.hasPermission(Permissions.LUCKY_CHEST) && !player.hasPermission(entry.permNode)) {
-                continue
-            }
+            if (lc.requirePermission && !player.hasAnyPermission(Permissions.LUCKY_CHEST, entry.permNode)) continue
             if (entry.worldsLower.isNotEmpty() && worldLower !in entry.worldsLower) continue
             val explicitlyWhitelisted = lc.blockFilter == BlockFilterMode.WHITELIST && lc.blocks.isNotEmpty() &&
                 (blockType in entry.materials || (entry.unknownBlocks.isNotEmpty() && blockType.name in entry.unknownBlocks))
@@ -165,10 +166,13 @@ class LuckyChestService(private val plugin: XaliCrates) {
             if (giveItem) {
                 plugin.keys.givePhysicalCrates(player, id, 1)
             } else {
-                plugin.placed.place(block.location, id, setBlock = true, player = player)
+                val loc = block.location.clone()
+                loc.runTask(plugin) {
+                    if (plugin.placed.at(loc) == null) plugin.placed.place(loc, id, setBlock = true, player = player)
+                }
             }
             player send plugin.messageConfig.data.lucky.spawned(plugin.filler, plugin.displayNameOf(id, crate))
-            return !giveItem
+            return false
         }
         return false
     }

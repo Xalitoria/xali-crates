@@ -2,6 +2,8 @@
 // often as its level, and the color of water when it has none. A connected server works it out itself and is believed; this is what the editor
 // uses without one, from the colors of the effects of the game, so that an arrow changes its tint as soon as its potion type does.
 
+import { isPlainObject, safeText } from './util.js'
+
 /** The color of water, which a potion with no effects has. */
 export const WATER = 0x385dc6
 
@@ -13,6 +15,7 @@ export const EFFECT_COLORS = {
   health_boost: 0xf87d23, absorption: 0x2552a5, saturation: 0xf82423, glowing: 0x94a061, levitation: 0xceffff, luck: 0x59c106, unluck: 0xc0a44d,
   slow_falling: 0xf3cfb9, conduit_power: 0x1dc2d1, dolphins_grace: 0x88a3be, bad_omen: 0x0b6138, hero_of_the_village: 0x44ff44, darkness: 0x292721,
   wind_charged: 0xbdc9ff, weaving: 0x78695a, oozing: 0xc3d96a, infested: 0x8c9b8c,
+  trial_omen: 0x16a6a6, raid_omen: 0xde4058, breath_of_the_nautilus: 0x00ffee, freezing: 0x9eeeee,
 }
 
 /** The effects of each base potion, as `[effect, level]` (the level counts from 1); a `long_` or `strong_` potion has those of the plain one. */
@@ -21,12 +24,12 @@ const POTIONS = {
   swiftness: [['speed', 1]], slowness: [['slowness', 1]], turtle_master: [['slowness', 4], ['resistance', 3]], water_breathing: [['water_breathing', 1]],
   healing: [['instant_health', 1]], harming: [['instant_damage', 1]], poison: [['poison', 1]], regeneration: [['regeneration', 1]], strength: [['strength', 1]],
   weakness: [['weakness', 1]], luck: [['luck', 1]], slow_falling: [['slow_falling', 1]], wind_charged: [['wind_charged', 1]], weaving: [['weaving', 1]],
-  oozing: [['oozing', 1]], infested: [['infested', 1]],
+  oozing: [['oozing', 1]], infested: [['infested', 1]], freezing: [['freezing', 1]],
 }
 
 /** The name without a namespace and without `long_` or `strong_`, and whether it was `strong_` (the level of its effects is one higher). */
 function baseName(type) {
-  const name = String(type).trim().toLowerCase().replace(/^minecraft:/, '')
+  const name = safeText(type).trim().toLowerCase().replace(/^minecraft:/, '')
   if (name.startsWith('strong_')) return { name: name.slice(7), strong: true }
   return { name: name.startsWith('long_') ? name.slice(5) : name, strong: false }
 }
@@ -39,13 +42,15 @@ export function potionColor(type, effects = []) {
   const parts = []
   if (type) {
     const { name, strong } = baseName(type)
-    if (name === 'water' || name === 'mundane' || name === 'thick' || name === 'awkward') { /* no effects */ } else if (POTIONS[name]) {
+    if (name === 'water' || name === 'mundane' || name === 'thick' || name === 'awkward') { /* no effects */ } else if (Object.hasOwn(POTIONS, name)) {
       for (const [effect, level] of POTIONS[name]) parts.push([effect, level + (strong ? 1 : 0)])
     } else return null
   }
-  for (const effect of effects) {
-    const name = String(effect.type ?? '').trim().toLowerCase().replace(/^minecraft:/, '')
-    if (EFFECT_COLORS[name] !== undefined) parts.push([name, (effect.amplifier ?? 0) + 1])
+  for (const effect of Array.isArray(effects) ? effects : []) {
+    if (!isPlainObject(effect)) continue
+    const name = safeText(effect.type).trim().toLowerCase().replace(/^minecraft:/, '')
+    const amp = typeof effect.amplifier === 'number' && Number.isFinite(effect.amplifier) ? effect.amplifier : 0
+    if (Object.hasOwn(EFFECT_COLORS, name)) parts.push([name, Math.max(1, Math.trunc(amp) + 1)])
   }
   let red = 0, green = 0, blue = 0, weight = 0
   for (const [effect, level] of parts) {

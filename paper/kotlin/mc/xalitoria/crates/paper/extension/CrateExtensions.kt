@@ -10,6 +10,7 @@ import net.xalitoria.crates.XaliCratesApi
 import org.bukkit.event.Listener
 import org.bukkit.plugin.Plugin
 import java.io.File
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
 import java.nio.file.Files
 import java.nio.file.Path
@@ -101,7 +102,7 @@ class CrateExtensions(
         check(!loaded && found.isEmpty() && broken.isEmpty()) { "Extensions are already loaded; unload them first" }
         loaded = true
         if (!host.folder.isDirectory()) {
-            runCatching { Files.createDirectories(host.folder) }
+            try { Files.createDirectories(host.folder) } catch (_: Throwable) {}
             return 0
         }
         val entries = ArrayList<Entry>()
@@ -181,20 +182,19 @@ class CrateExtensions(
         var changed = false
         for (entry in found) {
             if (entry.state != State.Registered) continue
-            if (!requires(entry, plugin)) continue
+            val depends = try {
+                entry.extension?.requiredPlugins.orEmpty().any { it.equals(plugin, ignoreCase = true) }
+            } catch (_: Exception) {
+                false
+            } catch (_: LinkageError) {
+                false
+            }
+            if (!depends) continue
             retire(entry)
             entry.state = State.Waiting([plugin])
             changed = true
         }
         changed
-    }
-
-    private fun requires(entry: Entry, plugin: String): Boolean = try {
-        entry.extension?.requiredPlugins.orEmpty().any { it.equals(plugin, ignoreCase = true) }
-    } catch (_: Exception) {
-        false
-    } catch (_: LinkageError) {
-        false
     }
 
     private fun read(jar: Path, loader: CrateExtensionClassLoader): List<Candidate> {
@@ -233,7 +233,12 @@ class CrateExtensions(
     private inner class Candidate(private val type: Class<out CrateExtension>) {
         fun build(jar: Path, loader: CrateExtensionClassLoader): Entry {
             val instance = try {
-                instantiate(type)
+                val field = runCatching { type.getDeclaredField("INSTANCE") }.getOrNull()
+                if (field != null && Modifier.isPublic(field.modifiers) && Modifier.isStatic(field.modifiers) && type.isAssignableFrom(field.type)) {
+                    field.get(null) as? CrateExtension ?: type.getDeclaredConstructor().newInstance()
+                } else {
+                    type.getDeclaredConstructor().newInstance()
+                }
             } catch (e: Exception) {
                 return failed(jar, loader, "${type.name} could not be created: ${cause(e)}")
             } catch (e: LinkageError) {
@@ -253,22 +258,12 @@ class CrateExtensions(
                 return failed(jar, loader, "${type.name} has no identifier: ${e.javaClass.simpleName}: ${e.message}")
             }
             val entry = Entry(jar, instance, identifier, loader)
-            if (!IDENTIFIER.matches(identifier)) {
-                entry.state = State.Failed("'$identifier' is not a valid identifier; use lowercase letters, digits and _ - .")
-            }
+            if (!IDENTIFIER.matches(identifier)) entry.state = State.Failed("'$identifier' is not a valid identifier; use lowercase letters, digits and _ - .")
             return entry
         }
 
         private fun failed(jar: Path, loader: CrateExtensionClassLoader, reason: String): Entry =
             Entry(jar, null, type.name, loader).also { it.state = State.Failed(reason) }
-
-        private fun instantiate(type: Class<out CrateExtension>): CrateExtension {
-            val field = runCatching { type.getDeclaredField("INSTANCE") }.getOrNull()
-            if (field != null && Modifier.isPublic(field.modifiers) && Modifier.isStatic(field.modifiers) && type.isAssignableFrom(field.type)) {
-                (field.get(null) as? CrateExtension)?.let { return it }
-            }
-            return type.getDeclaredConstructor().newInstance()
-        }
     }
 
     private fun attempt(entry: Entry) {
@@ -312,12 +307,12 @@ class CrateExtensions(
             host.logger.log(Level.WARNING, "Extension ${entry.identifier} threw while unregistering", e)
         }
         registry.removeAll(entry.owner)
-        entry.listeners.forEach { runCatching { host.unlisten(it) } }
+        entry.listeners.forEach { try { host.unlisten(it) } catch (_: Throwable) {} }
         entry.listeners.clear()
     }
 
     private fun cause(e: Exception): String =
-        (e.cause?.takeIf { e is java.lang.reflect.InvocationTargetException } ?: e).let { it.message ?: it::class.java.simpleName }
+        (e.cause?.takeIf { e is InvocationTargetException } ?: e).let { it.message ?: it::class.java.simpleName }
 
     private fun linkage(e: LinkageError): String = when (e) {
         is NoClassDefFoundError -> "it uses ${e.message?.replace('/', '.')}, which is missing (is the required plugin installed?)"

@@ -2,6 +2,7 @@
 // onto crisp HiDPI <canvas> elements using `Text` (Minecraft's real bitmap fonts + loaded resource pack).
 
 import { render as renderDom, plain } from './mctext.js'
+import { safeText } from './util.js'
 
 /**
  * Computes canvas dimensions and draw origins (in game pixels) from `Text.layoutLines()` output.
@@ -73,7 +74,7 @@ export async function renderMcTextCanvas(container, textService, text, options =
   const token = (container._mcCanvasToken ?? 0) + 1
   container._mcCanvasToken = token
 
-  const value = text == null ? '' : String(text)
+  const value = safeText(text)
   if (!value) {
     container.replaceChildren()
     return null

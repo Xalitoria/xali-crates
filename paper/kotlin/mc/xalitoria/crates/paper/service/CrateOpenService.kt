@@ -1,9 +1,10 @@
 package mc.xalitoria.crates.paper.service
 
-import com.xalitoria.util.bukkit.runConsoleCommand
-import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.kotlin.parseDuration
 import com.xalitoria.util.message.send
+import com.xalitoria.util.paper.runConsoleCommand
+import com.xalitoria.util.paper.runTask
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -29,6 +30,7 @@ import mc.xalitoria.crates.paper.data.model.RedeemDeliveryMode
 import net.xalitoria.crates.BehaviorCompleteContext
 import net.xalitoria.crates.BehaviorDeliveryContext
 import net.xalitoria.crates.BehaviorOpenContext
+import net.xalitoria.crates.BehaviorResult
 import net.xalitoria.crates.BehaviorRollContext
 import net.xalitoria.crates.CrateAnimationStartEvent
 import net.xalitoria.crates.CrateInfo
@@ -49,6 +51,7 @@ import org.bukkit.plugin.Plugin
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Level
 
@@ -63,7 +66,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
     private val globalRewardWins = ConcurrentHashMap<Pair<String, String>, Int>()
     private val confirmUntil = ConcurrentHashMap<Pair<UUID, String>, Long>()
     private val lastClickMs = ConcurrentHashMap<UUID, Long>()
-    private val openingInFlight = ConcurrentHashMap.newKeySet<UUID>()
+    private val openingInFlight = ConcurrentHashMap<UUID, Any>()
     private val pendingInFlight = ConcurrentHashMap.newKeySet<UUID>()
     private val loadedPlayers = ConcurrentHashMap.newKeySet<UUID>()
     private val lastPlayerByCrate = ConcurrentHashMap<String, String>()
@@ -97,7 +100,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val globalWins = if (globalRewardWins.isEmpty()) emptyMap() else buildMap {
             for ([k, v] in globalRewardWins) if (k.first == id) put(k.second, v)
         }
-        val luckRules = if (player != null) plugin.config.data.luck else emptyList()
+        val luckRules = if (player != null) plugin.config.data.luck else []
         val crate = plugin.crates[id]
         val behaviorEntries = crate?.behaviors.orEmpty().mapNotNull { cfg ->
             plugin.extensionRegistry.behavior(cfg.type)?.let { it to Collections.unmodifiableMap(LinkedHashMap(cfg.settings)) }
@@ -169,9 +172,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
     suspend fun resetAllWins(crateId: String? = null, rewardId: String? = null): Int {
         val cleanCrate = crateId?.lowercase()
         val removed = RewardWinsRepository.resetAll(cleanCrate, rewardId)
-        for (map in playerRewardWins.values) {
+        for (map in playerRewardWins.values)
             map.keys.removeIf { (cleanCrate == null || it.first == cleanCrate) && (rewardId == null || it.second == rewardId) }
-        }
         globalRewardWins.keys.removeIf { (cleanCrate == null || it.first == cleanCrate) && (rewardId == null || it.second == rewardId) }
         return removed
     }
@@ -191,7 +193,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
                     plugin.scope.launch {
                         try {
                             withContext(NonCancellable) {
-                                runCatching { PendingRewardRepository.queuePairs(playerId, pairs) }
+                                try { PendingRewardRepository.queuePairs(playerId, pairs) } catch (_: Throwable) {}
                             }
                         } finally {
                             pendingInFlight.remove(playerId)
@@ -214,20 +216,14 @@ class CrateOpenService(private val plugin: XaliCrates) {
                                 deliverSingleReward(player, crateId.lowercase(), crate, NamedReward(rewardId, rewardCfg), delivered, HashSet())
                                 if (delivered.isNotEmpty()) deliveredCount++
                             }
-                            if (deliveredCount > 0) {
-                                player send plugin.messageConfig.data.crate.pendingDelivered(plugin.filler, deliveredCount)
-                            }
+                            if (deliveredCount > 0) player send plugin.messageConfig.data.crate.pendingDelivered(plugin.filler, deliveredCount)
                         } finally {
                             pendingInFlight.remove(playerId)
                         }
                     }, { requeue() })
                 }.getOrNull()
-                if (scheduled != null) {
-                    handedOff = true
-                } else {
-                    handedOff = true
-                    requeue()
-                }
+                handedOff = true
+                if (scheduled == null) requeue()
             } finally {
                 if (!handedOff) pendingInFlight.remove(playerId)
             }
@@ -241,14 +237,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
             val wins = RewardWinsRepository.ofPlayer(player)
             if (plugin.server.getPlayer(player) != null) {
                 val cdMap = cooldowns.computeIfAbsent(player) { ConcurrentHashMap() }
-                for ([k, exp] in activeCooldowns) {
-                    cdMap.merge(k, exp) { a, b -> maxOf(a, b) }
-                }
-                historyCache.putIfAbsent(player, java.util.Collections.synchronizedList(recentHistory.toMutableList()))
+                for ([k, exp] in activeCooldowns) cdMap.merge(k, exp) { a, b -> maxOf(a, b) }
+                historyCache.putIfAbsent(player, Collections.synchronizedList(recentHistory.toMutableList()))
                 val winMap = playerRewardWins.computeIfAbsent(player) { ConcurrentHashMap() }
-                for ([k, count] in wins) {
-                    winMap.merge(k, count) { a, b -> maxOf(a, b) }
-                }
+                for ([k, count] in wins) winMap.merge(k, count) { a, b -> maxOf(a, b) }
             }
         } finally {
             if (plugin.server.getPlayer(player) != null) loadedPlayers.add(player)
@@ -261,7 +253,6 @@ class CrateOpenService(private val plugin: XaliCrates) {
         historyCache.remove(player)
         playerRewardWins.remove(player)
         lastClickMs.remove(player)
-        openingInFlight.remove(player)
         confirmUntil.keys.removeIf { it.first == player }
     }
 
@@ -271,19 +262,13 @@ class CrateOpenService(private val plugin: XaliCrates) {
     }
 
     fun cachedHistory(player: UUID): List<HistoryRecord> {
-        val list = historyCache[player] ?: return emptyList()
+        val list = historyCache[player] ?: return []
         return synchronized(list) { list.toList() }
     }
 
     fun lastOpenedBy(crateId: String): String? = lastPlayerByCrate[crateId.lowercase()]
     fun lastRewardId(crateId: String): String? = lastRewardIdByCrate[crateId.lowercase()]
     fun lastRewardName(crateId: String): String? = lastRewardNameByCrate[crateId.lowercase()]
-
-    private fun hasEffectiveCooldown(player: Player, crate: CrateConfig): Boolean {
-        val bypass = crate.cooldown.bypassPermission
-        if (!bypass.isNullOrBlank() && player.hasPermission(bypass)) return false
-        return runCatching { parseDuration("cooldown", crate.cooldown.duration).inWholeMilliseconds > 0L }.getOrDefault(false)
-    }
 
     /**
      * Atomically reserves one win slot for [reward] against both `max-wins` and `global-max-wins` before delivery.
@@ -342,16 +327,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
         if (!crate.enabled || crate.isMultiCrate) return false
         if (!crate.permission.isNullOrBlank() && !player.hasPermission(crate.permission)) return false
         if (remainingCooldownSeconds(player, id, null) > 0L) return false
-        if (checkBehaviorsOpen(player, id, crate, null, player.location, virtual = true, force = false, batch = false)?.allowed == false) {
-            return false
-        }
+        if (checkBehaviorsOpen(player, id, crate, null, player.location, virtual = true, force = false, batch = false)?.allowed == false) return false
         val hasKey = !crate.key.required || plugin.keys.hasAnyKey(player, id)
         val hasMoney = crate.cost.amount <= 0.0 || (plugin.economyHook?.has(player, crate.cost.amount, crate.cost.currency) == true)
-        return if (crate.key.required && crate.cost.amount > 0.0 && crate.cost.keyOrEconomy) {
-            hasKey || hasMoney
-        } else {
-            hasKey && hasMoney
-        }
+        return if (crate.key.required && crate.cost.amount > 0.0 && crate.cost.keyOrEconomy) hasKey || hasMoney else hasKey && hasMoney
     }
 
     private fun checkBehaviorsOpen(
@@ -363,7 +342,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         virtual: Boolean,
         force: Boolean,
         batch: Boolean,
-    ): net.xalitoria.crates.BehaviorResult? {
+    ): BehaviorResult? {
         if (crate.behaviors.isEmpty()) return null
         val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, crateId, crate, player, includeItems = false) }
         val placedSnapshot: PlacedCrateInfo? = placed?.let { ApiSnapshots.placedInfo(it, openLoc) }
@@ -387,7 +366,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 behavior.checkOpen(ctx)
             } catch (e: Exception) {
                 plugin.logger.log(Level.WARNING, "Crate behavior '${cfg.type}' threw in checkOpen for '$crateId'", e)
-                net.xalitoria.crates.BehaviorResult.allow()
+                BehaviorResult.allow()
             }
             if (!result.allowed) return result
         }
@@ -463,11 +442,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return false
         }
 
-        if (crate.isMultiCrate) {
-            return plugin.menuHook.openCratesHub(player, id)
-        }
+        if (crate.isMultiCrate) return plugin.menuHook.openCratesHub(player, id)
 
-        if (plugin.animations.isInAnimation(player.uniqueId) || player.uniqueId in openingInFlight) {
+        if (plugin.animations.isInAnimation(player.uniqueId) || openingInFlight.containsKey(player.uniqueId)) {
             player send msg.crate.alreadyOpening
             return false
         }
@@ -477,10 +454,12 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return false
         }
 
-        val hasCooldown = hasEffectiveCooldown(player, crate)
+        val bypassCd = crate.cooldown.bypassPermission
+        val hasCooldown = (bypassCd.isNullOrBlank() || !player.hasPermission(bypassCd)) &&
+            runCatching { parseDuration("cooldown", crate.cooldown.duration).inWholeMilliseconds > 0L }.getOrDefault(false)
         val hasWinCaps = crate.rewards.values.any { it.maxWins > 0 || it.globalMaxWins > 0 }
         if (!force && (hasCooldown || hasWinCaps) && player.uniqueId !in loadedPlayers) {
-            plugin.scope.launch { runCatching { loadPlayer(player.uniqueId) } }
+            plugin.scope.launch { try { loadPlayer(player.uniqueId) } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
             player send msg.crate.alreadyOpening
             return false
         }
@@ -550,16 +529,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 pushBack(player, placed != null)
                 return false
             }
-            if (isBatchMode && !hasKeyNow) {
-                // Paying with economy under key-or-economy: fall back to normal single open.
-                isBatchMode = false
-            }
+            // Paying with economy under key-or-economy: fall back to normal single open.
+            if (isBatchMode && !hasKeyNow) isBatchMode = false
             // Confirmation flow for normal open or shift-click open-all
-            val needsConfirm = if (isBatchMode) {
-                plugin.config.data.keys.shiftClickConfirm
-            } else {
-                plugin.config.data.crates.confirmOpen
-            }
+            val needsConfirm = if (isBatchMode) plugin.config.data.keys.shiftClickConfirm else plugin.config.data.crates.confirmOpen
             if (needsConfirm) {
                 val key = player.uniqueId to "$id:${isBatchMode}"
                 val now = System.currentTimeMillis()
@@ -581,12 +554,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
         }
 
         val singleUseClaimed = placed != null && crate.obtain != ObtainMethod.STATIC
-        if (singleUseClaimed && !plugin.placed.claimSingleUse(placed.blockKey)) {
-            return false
-        }
-        val releaseClaim = {
-            if (singleUseClaimed) plugin.placed.releaseSingleUse(placed.blockKey)
-        }
+        if (singleUseClaimed && !plugin.placed.claimSingleUse(placed.blockKey)) return false
+        val releaseClaim = { if (singleUseClaimed) plugin.placed.releaseSingleUse(placed.blockKey) }
 
         val preEvent = CratePreOpenEvent(
             player = player,
@@ -611,9 +580,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         val finalSilent = preEvent.silent
 
         // Shift-click open-all batch mode on static crates
-        if (isBatchMode) {
-            return openBatch(player, id, crate, placed, virtual, finalSilent)
-        }
+        if (isBatchMode) return openBatch(player, id, crate, placed, virtual, finalSilent)
 
         if (force) {
             if (onConfirmedStart != null && !onConfirmedStart()) {
@@ -732,12 +699,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
             pushBack(player, placed != null)
             return false
         }
-        if (useEco) {
-            if (eco == null || !eco.has(player, cost, crate.cost.currency)) {
-                player send msg.crate.insufficientFunds(plugin.filler, eco?.format(cost, crate.cost.currency) ?: cost.toString(), crateDisplay)
-                pushBack(player, placed != null)
-                return false
-            }
+        if (useEco && (eco == null || !eco.has(player, cost, crate.cost.currency))) {
+            player send msg.crate.insufficientFunds(plugin.filler, eco?.format(cost, crate.cost.currency) ?: cost.toString(), crateDisplay)
+            pushBack(player, placed != null)
+            return false
         }
 
         val spendKeyId = resolvedKey?.first ?: crateId
@@ -757,7 +722,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         }
         val refundMoney = {
             if (useEco) {
-                val depositAction = { runCatching { eco?.deposit(chargePlayerId, chargeWorld, cost, crate.cost.currency) }; Unit }
+                val depositAction = { try { eco?.deposit(chargePlayerId, chargeWorld, cost, crate.cost.currency) } catch (_: Throwable) {}; Unit }
                 val scheduled = runCatching {
                     player.scheduler.run(plugin, { depositAction() }, { plugin.runTask { depositAction() } })
                 }.getOrNull()
@@ -788,18 +753,27 @@ class CrateOpenService(private val plugin: XaliCrates) {
         }
 
         val playerId = player.uniqueId
-        openingInFlight.add(playerId)
+        val lockToken = Any()
+        if (openingInFlight.putIfAbsent(playerId, lockToken) != null) {
+            onAbortClaim()
+            refundMoney()
+            taken.forEach { player.inventory.addItem(it.item) }
+            player send msg.crate.alreadyOpening
+            return false
+        }
         plugin.scope.launch {
             withContext(NonCancellable) {
                 var keyOk = false
                 var crateOk = false
                 var refused = false
                 var failed = false
+                var spentAt = PhysicalKeyRepository.ACTIVE_ONLY
                 try {
                     keyOk = when {
                         takeVirtualKey -> VirtualBalanceRepository.consumeKeys(playerId, spendKeyId, 1)
                         taken.serials.isNotEmpty() -> {
-                            val result = PhysicalKeyRepository.spend(taken.serials, spendKeyId, KeyUser(playerId, player.name))
+                            spentAt = PhysicalKeyRepository.nextTimestamp()
+                            val result = PhysicalKeyRepository.spend(taken.serials, spendKeyId, KeyUser(playerId, player.name), now = spentAt)
                             refused = result.rejected.isNotEmpty()
                             plugin.keys.reportRejected(player, spendKeyId, result.rejected)
                             result.spent.isNotEmpty()
@@ -815,10 +789,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 suspend fun undo() {
                     onAbortClaim()
                     refundMoney()
-                    if (keyOk && takeVirtualKey) runCatching { VirtualBalanceRepository.giveKeys(playerId, spendKeyId, 1) }
+                    if (keyOk && takeVirtualKey) try { VirtualBalanceRepository.giveKeys(playerId, spendKeyId, 1) } catch (_: Throwable) {}
                     // A refused item is gone for good; anything else goes back.
-                    if (!refused) plugin.keys.returnKeys(player, spendKeyId, taken)
-                    runCatching { plugin.keys.load(playerId) }
+                    if (!refused) plugin.keys.returnKeys(player, spendKeyId, taken, expectedUsedAt = spentAt)
+                    try { plugin.keys.load(playerId) } catch (_: Throwable) {}
                 }
 
                 try {
@@ -834,9 +808,9 @@ class CrateOpenService(private val plugin: XaliCrates) {
                         }
                         return@withContext
                     }
-                    runCatching { plugin.keys.load(playerId) }
+                    try { plugin.keys.load(playerId) } catch (_: Throwable) {}
                     val started = plugin.keys.onPlayer(player) {
-                        openingInFlight.remove(playerId)
+                        openingInFlight.remove(playerId, lockToken)
                         if (onConfirmedStart != null && !onConfirmedStart()) return@onPlayer false
                         applyCooldown(player, crateId, crate, placed)
                         startOpening(player, crateId, crate, placed, openLoc, skipAnimation, virtual, silent, force = false, animationOverride = animationOverride)
@@ -844,10 +818,10 @@ class CrateOpenService(private val plugin: XaliCrates) {
                     }
                     if (started != true) {
                         undo()
-                        if (consumeVirtualCrate) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, 1) }
+                        if (consumeVirtualCrate) try { VirtualBalanceRepository.giveCrates(playerId, crateId, 1) } catch (_: Throwable) {}
                     }
                 } finally {
-                    openingInFlight.remove(playerId)
+                    openingInFlight.remove(playerId, lockToken)
                 }
             }
         }
@@ -994,7 +968,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
         plugin.server.pluginManager.callEvent(keyEvent)
         if (keyEvent.isCancelled) return false
 
-        if (!openingInFlight.add(player.uniqueId)) {
+        val lockToken = Any()
+        if (openingInFlight.putIfAbsent(player.uniqueId, lockToken) != null) {
             player send msg.crate.alreadyOpening
             return false
         }
@@ -1011,29 +986,36 @@ class CrateOpenService(private val plugin: XaliCrates) {
         plugin.scope.launch {
             withContext(NonCancellable) {
                 val physicalByKey = linkedMapOf<String, MutableList<TakenKey>>()
+                val spentAtByKey = HashMap<String, Long>()
                 val virtTakenByKey = linkedMapOf<String, Int>()
                 var cratesTaken = 0
                 val checkedKeys = HashSet<String>()
 
                 suspend fun undo() {
                     for ([keyId, count] in virtTakenByKey) {
-                        if (count > 0) runCatching { VirtualBalanceRepository.giveKeys(playerId, keyId, count) }
+                        if (count > 0) try { VirtualBalanceRepository.giveKeys(playerId, keyId, count) } catch (_: Throwable) {}
                     }
-                    if (cratesTaken > 0) runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken) }
+                    if (cratesTaken > 0) try { VirtualBalanceRepository.giveCrates(playerId, crateId, cratesTaken) } catch (_: Throwable) {}
                     for ([keyId, list] in physicalByKey) {
-                        if (list.isNotEmpty()) plugin.keys.returnKeys(player, keyId, list)
+                        if (list.isNotEmpty()) {
+                            plugin.keys.returnKeys(player, keyId, list, expectedUsedAt = spentAtByKey[keyId] ?: PhysicalKeyRepository.ACTIVE_ONLY)
+                        }
                     }
                     for ([keyId, list] in takenByKey) {
-                        if (keyId !in checkedKeys && list.isNotEmpty()) plugin.keys.returnKeys(player, keyId, list)
+                        if (keyId !in checkedKeys && list.isNotEmpty()) {
+                            plugin.keys.returnKeys(player, keyId, list, expectedUsedAt = PhysicalKeyRepository.ACTIVE_ONLY)
+                        }
                     }
-                    runCatching { plugin.keys.load(playerId) }
+                    try { plugin.keys.load(playerId) } catch (_: Throwable) {}
                 }
 
                 try {
                     try {
                         for ([keyId, taken] in takenByKey) {
                             if (taken.serials.isNotEmpty()) {
-                                val result = PhysicalKeyRepository.spend(taken.serials, keyId, KeyUser(playerId, player.name))
+                                val opNow = PhysicalKeyRepository.nextTimestamp()
+                                spentAtByKey[keyId] = opNow
+                                val result = PhysicalKeyRepository.spend(taken.serials, keyId, KeyUser(playerId, player.name), now = opNow)
                                 plugin.keys.reportRejected(player, keyId, result.rejected)
                                 val good = result.spent.toMutableSet()
                                 physicalByKey[keyId] = taken.filter { it.serial == null || good.remove(it.serial) }.toMutableList()
@@ -1068,7 +1050,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
                                 val giveBack = minOf(excess, list.size)
                                 if (giveBack > 0) {
                                     val slice = list.takeLast(giveBack)
-                                    plugin.keys.returnKeys(player, keyId, slice)
+                                    plugin.keys.returnKeys(player, keyId, slice, expectedUsedAt = spentAtByKey[keyId] ?: PhysicalKeyRepository.ACTIVE_ONLY)
                                     repeat(giveBack) { list.removeAt(list.lastIndex) }
                                     excess -= giveBack
                                 }
@@ -1080,11 +1062,11 @@ class CrateOpenService(private val plugin: XaliCrates) {
                         plugin.keys.onPlayer(player) { player send msg.keys.ledgerFailed }
                         return@withContext
                     }
-                    runCatching { plugin.keys.load(playerId) }
+                    try { plugin.keys.load(playerId) } catch (_: Throwable) {}
 
                     val opened = physicalByKey.values.sumOf { it.size } + virtTakenByKey.values.sum()
                     val started = plugin.keys.onPlayer(player) {
-                        openingInFlight.remove(playerId)
+                        openingInFlight.remove(playerId, lockToken)
                         if (opened <= 0) {
                             tellMissingKey(player, crateId, crate)
                             return@onPlayer true
@@ -1134,12 +1116,12 @@ class CrateOpenService(private val plugin: XaliCrates) {
                             plugin.scope.launch {
                                 withContext(NonCancellable) {
                                     for ([keyId, count] in keyRefunds) {
-                                        runCatching { VirtualBalanceRepository.giveKeys(playerId, keyId, count) }
+                                        try { VirtualBalanceRepository.giveKeys(playerId, keyId, count) } catch (_: Exception) {}
                                     }
                                     if (consumeVirtualCrates) {
-                                        runCatching { VirtualBalanceRepository.giveCrates(playerId, crateId, unspent) }
+                                        try { VirtualBalanceRepository.giveCrates(playerId, crateId, unspent) } catch (_: Exception) {}
                                     }
-                                    runCatching { plugin.keys.load(playerId) }
+                                    try { plugin.keys.load(playerId) } catch (_: Exception) {}
                                 }
                             }
                         }
@@ -1166,7 +1148,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
                     }
                     if (started != true) undo()
                 } finally {
-                    openingInFlight.remove(playerId)
+                    openingInFlight.remove(playerId, lockToken)
                 }
             }
         }
@@ -1246,8 +1228,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
             return
         }
 
-        var keptPlacedUntilComplete = false
-        keptPlacedUntilComplete = plugin.animations.start(
+        val removedPlaced = AtomicBoolean(false)
+        val kept = plugin.animations.start(
             player = player,
             crateId = crateId,
             crate = crate,
@@ -1256,23 +1238,25 @@ class CrateOpenService(private val plugin: XaliCrates) {
             virtual = virtual,
             rollContext = rollCtx,
             animationId = effectiveAnim,
-        ) { won, deferDelivery ->
-            if (placed != null && crate.obtain != ObtainMethod.STATIC && keptPlacedUntilComplete) {
+        ) { won, deferDelivery, fullOpening ->
+            if (placed != null && crate.obtain != ObtainMethod.STATIC && removedPlaced.compareAndSet(false, true)) {
                 plugin.placed.removeAt(openLoc, clearBlock = true, player = player, reason = CrateRemoveReason.SINGLE_USE)
             }
             val finalWon = ArrayList(won)
-            val nonGuaranteed = finalWon.count { !it.config.guaranteed }
-            val extraBase = (crate.opening.rewardCount - nonGuaranteed).coerceAtLeast(0)
-            repeat(extraBase) {
-                RewardRoller.roll(crate, finalWon, context = rollCtx, bonus = false)?.let { finalWon.add(it) }
-            }
-            val bonusCount = RewardRoller.countBonus(crate.opening.bonusChances, crate.opening.bonusMode)
-            repeat(bonusCount) {
-                RewardRoller.roll(crate, finalWon, context = rollCtx, bonus = true)?.let { finalWon.add(it) }
+            if (!fullOpening) {
+                val nonGuaranteed = finalWon.count { !it.config.guaranteed }
+                val extraBase = (crate.opening.rewardCount - nonGuaranteed).coerceAtLeast(0)
+                repeat(extraBase) {
+                    RewardRoller.roll(crate, finalWon, context = rollCtx, bonus = false)?.let { finalWon.add(it) }
+                }
+                val bonusCount = RewardRoller.countBonus(crate.opening.bonusChances, crate.opening.bonusMode)
+                repeat(bonusCount) {
+                    RewardRoller.roll(crate, finalWon, context = rollCtx, bonus = true)?.let { finalWon.add(it) }
+                }
             }
             finishOrReroll(finalWon, deferDelivery)
         }
-        if (placed != null && crate.obtain != ObtainMethod.STATIC && !keptPlacedUntilComplete) {
+        if (placed != null && crate.obtain != ObtainMethod.STATIC && !kept && removedPlaced.compareAndSet(false, true)) {
             plugin.placed.removeAt(openLoc, clearBlock = true, player = player, reason = CrateRemoveReason.SINGLE_USE)
         }
     }
@@ -1342,7 +1326,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 }
             } else {
                 for (reward in reserved) {
-                    deliverSingleReward(player, crateId, crate, reward, delivered, HashSet())
+                    deliverSingleReward(player, crateId, crate, reward, delivered, HashSet(), reservedCounts = reservedCounts)
                 }
             }
             if (delivered.isEmpty()) return
@@ -1372,13 +1356,13 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 if (plugin.isEnabled) {
                     plugin.scope.launch {
                         withContext(NonCancellable) {
-                            runCatching { RewardWinsRepository.increment(player.uniqueId, crateId, dbWinCounts) }
+                            try { RewardWinsRepository.increment(player.uniqueId, crateId, dbWinCounts) } catch (_: Exception) {}
                         }
                     }
                 } else {
                     runBlocking {
                         withTimeoutOrNull(2_000L) {
-                            runCatching { RewardWinsRepository.increment(player.uniqueId, crateId, dbWinCounts) }
+                            try { RewardWinsRepository.increment(player.uniqueId, crateId, dbWinCounts) } catch (_: Exception) {}
                         }
                     }
                 }
@@ -1397,14 +1381,14 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 val now = System.currentTimeMillis()
                 val rec = HistoryRecord(0L, player.uniqueId, player.name, crateId, rewardIds, now, virtual)
                 val maxCached = plugin.config.data.history.maxPerPlayer.coerceIn(1, 200)
-                val list = historyCache.computeIfAbsent(player.uniqueId) { java.util.Collections.synchronizedList(mutableListOf()) }
+                val list = historyCache.computeIfAbsent(player.uniqueId) { Collections.synchronizedList(mutableListOf()) }
                 synchronized(list) {
                     list.add(0, rec)
                     while (list.size > maxCached) list.removeAt(list.lastIndex)
                 }
                 plugin.scope.launch {
                     withContext(NonCancellable) {
-                        runCatching {
+                        try {
                             HistoryRepository.record(
                                 player = player.uniqueId,
                                 playerName = player.name,
@@ -1414,7 +1398,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
                                 virtual = virtual,
                                 maxPerPlayer = plugin.config.data.history.maxPerPlayer,
                             )
-                        }
+                        } catch (_: Exception) {}
                     }
                 }
                 plugin.leaderboards.recordOpen(player.uniqueId, crateId, openedCount.coerceAtLeast(1).toLong())
@@ -1423,15 +1407,11 @@ class CrateOpenService(private val plugin: XaliCrates) {
             val hasOpenListeners = CrateOpenEvent.getHandlerList().registeredListeners.isNotEmpty()
             val hasBehaviors = crate.behaviors.isNotEmpty()
             if (hasOpenListeners || hasBehaviors) {
-                val apiRewards = Collections.unmodifiableList(
-                    delivered.map { r -> ApiSnapshots.rewardInfo(plugin, crateId, crate, r, player) },
-                )
+                val apiRewards = Collections.unmodifiableList(delivered.map { r -> ApiSnapshots.rewardInfo(plugin, crateId, crate, r, player) })
                 val placedSnapshot = placed?.let { ApiSnapshots.placedInfo(it, openLoc) }
-                if (hasOpenListeners) {
-                    plugin.server.pluginManager.callEvent(
-                        CrateOpenEvent(player, crateId, apiRewards, openedCount, virtual, openLoc, placedSnapshot, silent, shouldDefer),
-                    )
-                }
+                if (hasOpenListeners) plugin.server.pluginManager.callEvent(
+                    CrateOpenEvent(player, crateId, apiRewards, openedCount, virtual, openLoc, placedSnapshot, silent, shouldDefer)
+                )
                 if (hasBehaviors) {
                     val crateSnapshot: CrateInfo by lazy { ApiSnapshots.crateInfo(plugin, crateId, crate, player) }
                     for (cfg in crate.behaviors) {
@@ -1472,6 +1452,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
         delivered: MutableList<NamedReward>,
         visited: MutableSet<String>,
         isLinked: Boolean = false,
+        reservedCounts: MutableMap<String, Int>? = null,
     ) {
         if (!visited.add(original.id)) return
         val [resolved, wasFallback] = RewardRoller.resolveFallback(crate, original) { perm -> player.hasPermission(perm) }
@@ -1564,13 +1545,12 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
             // Route entire ad-hoc reward into XaliRedeem when redeem.mode == ALWAYS (or when player died mid-animation)
             if ((cfg.redeem.mode == RedeemDeliveryMode.ALWAYS || forceRedeemForDead) && redeemHook != null && plugin.config.data.redeem.enabled) {
-                val icon = plugin.items.buildRewardPreviewItem(crateId, resolved.id, player) ?: itemsToGive.firstOrNull()
                 redeemHook.storeReward(
                     player = player.uniqueId,
                     crateId = crateId,
                     title = rewardDisplay,
                     description = ["&7Won from $crateDisplay"],
-                    icon = icon,
+                    icon = plugin.items.buildRewardPreviewItem(crateId, resolved.id, player) ?: itemsToGive.firstOrNull(),
                     items = itemsToGive,
                     commands = expandedConsoleCmds,
                     playerCommands = expandedPlayerCmds,
@@ -1609,16 +1589,19 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
         // Linked rewards
         for (linkedId in cfg.linkedRewards) {
+            if (linkedId in visited) continue
             val child = crate.rewards[linkedId] ?: continue
-            deliverSingleReward(player, crateId, crate, NamedReward(linkedId, child), delivered, visited, isLinked = true)
+            if (reservedCounts != null) {
+                val [resolvedLinked, _] = RewardRoller.resolveFallback(crate, NamedReward(linkedId, child)) { perm -> player.hasPermission(perm) }
+                if (!tryReserveWin(player.uniqueId, crateId, resolvedLinked)) continue
+                reservedCounts[resolvedLinked.id] = (reservedCounts[resolvedLinked.id] ?: 0) + 1
+            }
+            deliverSingleReward(player, crateId, crate, NamedReward(linkedId, child), delivered, visited, isLinked = true, reservedCounts = reservedCounts)
         }
     }
 
-    private fun expandRewardCommand(player: Player, crateId: String, crate: CrateConfig, reward: NamedReward, raw: String): String {
-        val withAmounts = RewardRoller.expandRandomAmounts(raw)
-        val expanded = plugin.effects.fillPlaceholders(player, crateId, crate, listOf(reward), withAmounts)
-        return expanded.filter { !it.isISOControl() }
-    }
+    private fun expandRewardCommand(player: Player, crateId: String, crate: CrateConfig, reward: NamedReward, raw: String): String =
+        plugin.effects.fillPlaceholders(player, crateId, crate, [reward], RewardRoller.expandRandomAmounts(raw)).filter { !it.isISOControl() }
 
     private fun applyCooldown(player: Player, crateId: String, crate: CrateConfig, placed: PlacedCrateRecord?) {
         val durationMs = runCatching { parseDuration("cooldown", crate.cooldown.duration).inWholeMilliseconds }.getOrDefault(0L)
@@ -1631,8 +1614,7 @@ class CrateOpenService(private val plugin: XaliCrates) {
 
     private fun pushBack(player: Player, isPlacedBlock: Boolean) {
         if (!isPlacedBlock || !plugin.config.data.crates.pushBack) return
-        val dir = player.location.direction.multiply(-0.8).setY(0.35)
-        player.velocity = dir
+        player.velocity = player.location.direction.multiply(-0.8).setY(0.35)
         plugin.effects.playSound(player, player.location, plugin.config.data.crates.pushBackSound)
     }
 

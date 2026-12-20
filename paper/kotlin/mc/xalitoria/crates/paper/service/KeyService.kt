@@ -1,9 +1,10 @@
 package mc.xalitoria.crates.paper.service
 
-import com.xalitoria.util.bukkit.runConsoleCommand
-import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
+import com.xalitoria.util.paper.runConsoleCommand
+import com.xalitoria.util.paper.runTask
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -51,7 +52,7 @@ val List<TakenKey>.untracked: Int get() = count { it.serial == null }
  */
 class KeyService(private val plugin: XaliCrates) {
     private val cache = ConcurrentHashMap<UUID, Map<String, VirtualBalance>>()
-    private val transferInFlight = ConcurrentHashMap.newKeySet<UUID>()
+    private val transferInFlight = ConcurrentHashMap<UUID, Any>()
 
     suspend fun load(player: UUID) {
         val data = VirtualBalanceRepository.of(player)
@@ -59,14 +60,11 @@ class KeyService(private val plugin: XaliCrates) {
     }
 
     fun refresh(player: UUID) {
-        if (plugin.server.getPlayer(player) != null) {
-            plugin.scope.launch { runCatching { load(player) } }
-        }
+        if (plugin.server.getPlayer(player) != null) plugin.scope.launch { try { load(player) } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
     }
 
     fun forget(player: UUID) {
         cache.remove(player)
-        transferInFlight.remove(player)
     }
 
     fun cachedAll(player: UUID): Map<String, VirtualBalance> = cache[player].orEmpty()
@@ -92,7 +90,7 @@ class KeyService(private val plugin: XaliCrates) {
     fun acceptedKeyIds(crateId: String): List<String> {
         val id = crateId.lowercase()
         val extras = plugin.crates[id]?.key?.acceptedKeys.orEmpty()
-        if (extras.isEmpty()) return listOf(id)
+        if (extras.isEmpty()) return [id]
         val out = ArrayList<String>(1 + extras.size)
         out.add(id)
         for (raw in extras) {
@@ -186,13 +184,11 @@ class KeyService(private val plugin: XaliCrates) {
     /** Diagnoses why [player] could not provide a usable key for [crateId] under its effective key settings. */
     fun diagnoseMissingKey(player: Player, crateId: String, crate: CrateConfig? = plugin.crates[crateId.lowercase()]): MissingKeyReason {
         val id = crateId.lowercase()
-        val source = effectiveKeySource(crate)
         val location = effectivePhysicalLocation(crate)
-        val mayPhys = mayUsePhysical(player)
         return KeyRules.diagnoseMissingKey(
-            source = source,
+            source = effectiveKeySource(crate),
             physicalLocation = location,
-            mayUsePhysical = mayPhys,
+            mayUsePhysical = mayUsePhysical(player),
             hasUntrackedInEligibleSlot = holdsUntrackedAcceptedKey(player, id, location),
             hasUntrackedInInventory = holdsUntrackedAcceptedKey(player, id, PhysicalKeyLocation.INVENTORY),
             physicalInEligibleSlot = countAcceptedPhysicalKeys(player, id, location),
@@ -277,24 +273,37 @@ class KeyService(private val plugin: XaliCrates) {
      * Gives back keys that were taken for something that came to nothing: used serials become active again and the items
      * return, or, when the player is no longer there to take them, they become virtual keys.
      */
-    suspend fun returnKeys(player: Player, crateId: String, keys: List<TakenKey>) {
+    suspend fun returnKeys(
+        player: Player,
+        crateId: String,
+        keys: List<TakenKey>,
+        expectedUsedAt: Long = PhysicalKeyRepository.ACTIVE_ONLY,
+    ) {
         if (keys.isEmpty()) return
         val id = crateId.lowercase()
         withContext(NonCancellable) {
-            runCatching { PhysicalKeyRepository.restore(keys.serials, player.uniqueId) }
-                .onFailure { plugin.logger.severe("Could not restore ${player.name}'s $id key(s) ${keys.serials}: ${it.message}") }
+            if (expectedUsedAt != PhysicalKeyRepository.ACTIVE_ONLY) {
+                runCatching { PhysicalKeyRepository.restore(keys.serials, player.uniqueId, expectedUsedAt = expectedUsedAt) }
+                    .onFailure { plugin.logger.severe("Could not restore ${player.name}'s $id key(s) ${keys.serials}: ${it.message}") }
+            }
             val given = onPlayer(player) {
                 val over = player.inventory.addItem(*keys.map { it.item.clone() }.toTypedArray()).values
                 over.forEach { player.world.dropItemNaturally(player.location, it) { dropped -> dropped.thrower = player.uniqueId } }
             }
-            if (given == null) keepAsVirtual(player.uniqueId, id, keys.serials, keys.untracked)
+            if (given == null) keepAsVirtual(player.uniqueId, id, keys.serials, keys.untracked, expectedUsedAt = expectedUsedAt)
         }
     }
 
-    private suspend fun keepAsVirtual(player: UUID, crateId: String, serials: List<UUID>, untracked: Int = 0) {
-        runCatching { PhysicalKeyRepository.convertToVirtual(player, crateId, serials, untracked) }
+    private suspend fun keepAsVirtual(
+        player: UUID,
+        crateId: String,
+        serials: List<UUID>,
+        untracked: Int = 0,
+        expectedUsedAt: Long = PhysicalKeyRepository.ACTIVE_ONLY,
+    ) {
+        runCatching { PhysicalKeyRepository.convertToVirtual(player, crateId, serials, untracked, expectedUsedAt = expectedUsedAt) }
             .onFailure { plugin.logger.severe("Could not save ${serials.size + untracked} $crateId key(s) of $player as virtual keys (serials $serials): ${it.message}") }
-        runCatching { load(player) }
+        try { load(player) } catch (_: Throwable) {}
     }
 
     /** Logs, tells the player and staff, and runs the configured commands for key items that were refused (and are gone). */
@@ -319,28 +328,29 @@ class KeyService(private val plugin: XaliCrates) {
             plugin.logger.warning("${player.name} (${player.uniqueId}) used a $type key for $crateId, serial $serial $detail. The item was removed.")
             player.runTask(plugin) {
                 player send when (key.reason) {
-                    KeyRejection.USED -> messages.invalidUsed(plugin.filler, short)
-                    KeyRejection.REVOKED -> messages.invalidRevoked(plugin.filler, short)
-                    KeyRejection.UNKNOWN, KeyRejection.WRONG_CRATE -> messages.invalidUnknown(plugin.filler, short)
+                    USED -> messages.invalidUsed(plugin.filler, short)
+                    REVOKED -> messages.invalidRevoked(plugin.filler, short)
+                    UNKNOWN, WRONG_CRATE -> messages.invalidUnknown(plugin.filler, short)
                 }
             }
             if (settings.alertStaff) {
                 val alert = messages.alert(plugin.filler, player.name, type, crateId, short, detail)
-                for (staff in Bukkit.getOnlinePlayers()) {
-                    staff.runTask(plugin) { if (staff.hasPermission(Permissions.ALERTS)) staff send alert }
-                }
+                for (staff in Bukkit.getOnlinePlayers()) staff.runTask(plugin) { if (staff.hasPermission(Permissions.ALERTS)) staff send alert }
             }
-            for (command in settings.onInvalidCommands) {
-                val filled = PlayerPlaceholders.apply(
-                    player,
+            if (settings.onInvalidCommands.isNotEmpty()) {
+                val templates = settings.onInvalidCommands.map { command ->
                     command.removePrefix("/")
                         .replace("{player}", player.name)
                         .replace("{uuid}", player.uniqueId.toString())
                         .replace("{crate}", crateId)
                         .replace("{serial}", serial)
-                        .replace("{type}", type),
-                ).filter { !it.isISOControl() }
-                plugin.runConsoleCommand(filled)
+                        .replace("{type}", type)
+                }
+                player.scheduler.run(plugin, {
+                    for (t in templates) plugin.runConsoleCommand(PlayerPlaceholders.apply(player, t).filter { !it.isISOControl() })
+                }, {
+                    for (t in templates) plugin.runConsoleCommand(t.filter { !it.isISOControl() })
+                })
             }
         }
     }
@@ -400,7 +410,7 @@ class KeyService(private val plugin: XaliCrates) {
                 val keep = unplaced ?: serials
                 if (keep.isNotEmpty()) keepAsVirtual(player.uniqueId, id, keep)
             }
-            runCatching { load(player.uniqueId) }
+            try { load(player.uniqueId) } catch (_: Throwable) {}
             plugin.runTask { plugin.server.pluginManager.callEvent(KeyGiveEvent(player.uniqueId, id, amount, virtual = false)) }
         }
         return true
@@ -424,10 +434,11 @@ class KeyService(private val plugin: XaliCrates) {
         return withContext(NonCancellable) {
             val taken = onPlayer(player) { takePhysicalKeys(player, id, amount) } ?: return@withContext 0
             if (taken.serials.isEmpty()) return@withContext taken.untracked
+            val opNow = PhysicalKeyRepository.nextTimestamp()
             val result = try {
-                PhysicalKeyRepository.spend(taken.serials, id, KeyUser(player.uniqueId, player.name), KeyState.TAKEN)
+                PhysicalKeyRepository.spend(taken.serials, id, KeyUser(player.uniqueId, player.name), KeyState.TAKEN, now = opNow)
             } catch (e: Exception) {
-                returnKeys(player, id, taken)
+                returnKeys(player, id, taken, expectedUsedAt = opNow)
                 throw e
             }
             plugin.logger.info("$by took ${result.spent.size + taken.untracked} physical $id key(s) from ${player.name}.")
@@ -497,9 +508,7 @@ class KeyService(private val plugin: XaliCrates) {
         val id = crateId.lowercase()
         val total = VirtualBalanceRepository.giveKeys(player, id, amount)
         updateCachedBalance(player, id) { it.copy(keys = total) }
-        plugin.runTask {
-            plugin.server.pluginManager.callEvent(KeyGiveEvent(player, id, amount, virtual = true))
-        }
+        plugin.runTask { plugin.server.pluginManager.callEvent(KeyGiveEvent(player, id, amount, virtual = true)) }
         return total
     }
 
@@ -508,9 +517,7 @@ class KeyService(private val plugin: XaliCrates) {
         val taken = VirtualBalanceRepository.takeKeys(player, id, amount)
         if (taken > 0) {
             updateCachedBalance(player, id) { if (it.keys < taken) null else it.copy(keys = it.keys - taken) }
-            plugin.runTask {
-                plugin.server.pluginManager.callEvent(KeyTakeEvent(player, id, taken, virtual = true))
-            }
+            plugin.runTask { plugin.server.pluginManager.callEvent(KeyTakeEvent(player, id, taken, virtual = true)) }
         }
         return taken
     }
@@ -539,8 +546,7 @@ class KeyService(private val plugin: XaliCrates) {
             after?.run()
             return
         }
-        val want = if (claimAll) Int.MAX_VALUE else amount.coerceAtLeast(1)
-        claim(player, listOf(id), want, claimAll, after)
+        claim(player, [id], if (claimAll) Int.MAX_VALUE else amount.coerceAtLeast(1), claimAll, after)
     }
 
     /** Withdraws the virtual keys of every loaded crate into physical key items, as far as they fit. */
@@ -561,7 +567,8 @@ class KeyService(private val plugin: XaliCrates) {
             return
         }
         val owner = KeyUser(player.uniqueId, player.name)
-        if (!transferInFlight.add(owner.id)) {
+        val lockToken = Any()
+        if (transferInFlight.putIfAbsent(owner.id, lockToken) != null) {
             after?.run()
             return
         }
@@ -595,7 +602,7 @@ class KeyService(private val plugin: XaliCrates) {
                         val back = serials - placed?.get(id).orEmpty().toSet()
                         if (back.isNotEmpty()) keepAsVirtual(owner.id, id, back)
                     }
-                    runCatching { load(owner.id) }
+                    try { load(owner.id) } catch (_: Throwable) {}
                     onPlayer(player) {
                         var count = 0
                         for ([id, serials] in placed.orEmpty()) {
@@ -620,7 +627,7 @@ class KeyService(private val plugin: XaliCrates) {
                     }
                 }
             } finally {
-                transferInFlight.remove(owner.id)
+                transferInFlight.remove(owner.id, lockToken)
             }
         }
     }
@@ -633,7 +640,7 @@ class KeyService(private val plugin: XaliCrates) {
             after?.run()
             return
         }
-        deposit(player, listOf(id), amount.coerceAtLeast(1), after)
+        deposit(player, [id], amount.coerceAtLeast(1), after)
     }
 
     /** Deposits every physical crate key in [player]'s inventory into virtual storage. */
@@ -657,7 +664,8 @@ class KeyService(private val plugin: XaliCrates) {
             after?.run()
             return
         }
-        if (!transferInFlight.add(player.uniqueId)) {
+        val lockToken = Any()
+        if (transferInFlight.putIfAbsent(player.uniqueId, lockToken) != null) {
             after?.run()
             return
         }
@@ -666,7 +674,7 @@ class KeyService(private val plugin: XaliCrates) {
         val taken = ids.associateWith { takePhysicalKeys(player, it, max) }.filterValues { it.isNotEmpty() }
         if (untrackedOnly) player send msg.keys.untracked
         if (taken.isEmpty()) {
-            transferInFlight.remove(player.uniqueId)
+            transferInFlight.remove(player.uniqueId, lockToken)
             val single = only?.singleOrNull()
             if (!untrackedOnly) {
                 player send if (single == null) msg.keys.noneToDepositAny
@@ -689,10 +697,10 @@ class KeyService(private val plugin: XaliCrates) {
                         } catch (e: Exception) {
                             failed = true
                             plugin.logger.warning("Failed to deposit ${player.name}'s $id key(s): ${e.message}")
-                            returnKeys(player, id, keys)
+                            returnKeys(player, id, keys, expectedUsedAt = PhysicalKeyRepository.ACTIVE_ONLY)
                         }
                     }
-                    runCatching { load(user.id) }
+                    try { load(user.id) } catch (_: Throwable) {}
                     onPlayer(player) {
                         for ([id, count] in deposited) {
                             if (count == 0) continue
@@ -705,7 +713,7 @@ class KeyService(private val plugin: XaliCrates) {
                     }
                 }
             } finally {
-                transferInFlight.remove(user.id)
+                transferInFlight.remove(user.id, lockToken)
             }
         }
     }

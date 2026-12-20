@@ -1,6 +1,6 @@
 import com.charleskorn.kaml.Yaml
-import com.xalitoria.util.message.SafeFiller
-import com.xalitoria.util.message.verbatim
+import com.xalitoria.util.strings.SafeFiller
+import com.xalitoria.util.strings.verbatim
 import mc.xalitoria.crates.paper.data.config.MessageConfig
 import java.util.Locale
 import kotlin.test.Test

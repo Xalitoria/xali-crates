@@ -1,16 +1,19 @@
 package mc.xalitoria.crates.paper.editor
 
-import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.message.info
 import com.xalitoria.util.message.send
+import com.xalitoria.util.paper.runTask
 import io.papermc.paper.registry.RegistryAccess
 import io.papermc.paper.registry.RegistryKey
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
+import mc.xalitoria.crates.paper.data.model.ConfigProblem.Severity
 import mc.xalitoria.crates.paper.data.model.Validation
+import mc.xalitoria.crates.paper.editor.EditorGuard.SaveDecision
 import mc.xalitoria.crates.paper.service.CrateRegistry
 import org.bukkit.Bukkit
+import org.bukkit.Keyed
 import org.bukkit.Material
 import org.bukkit.Particle
 import org.bukkit.entity.Player
@@ -21,6 +24,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Transport-agnostic API handler shared by the direct [EditorServer] and encrypted [EditorRelay].
@@ -102,33 +107,37 @@ internal class EditorApi(
         }
     }
 
-    private fun onlinePlayerFor(clientIp: String?): Player? {
-        if (clientIp == null) return null
-        val matches = plugin.server.onlinePlayers.filter { player ->
-            val ip = runCatching { player.address?.address?.hostAddress }.getOrNull()
-            EditorGuard.ipsMatch(ip, clientIp)
+    private fun hasEditPermission(player: Player): Boolean {
+        if (runCatching { plugin.server.isOwnedByCurrentRegion(player) }.getOrDefault(false)) {
+            return runCatching { player.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false)
         }
-        return matches.singleOrNull()
+        val result = CompletableFuture<Boolean>()
+        val scheduled = runCatching {
+            player.scheduler.run(plugin, {
+                result.complete(runCatching { player.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false))
+            }, {
+                result.complete(false)
+            })
+        }.getOrNull()
+        if (scheduled == null) return runCatching { player.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false)
+        return runCatching { result.get(1L, TimeUnit.SECONDS) }.getOrDefault(false)
     }
 
-    private fun onlineIpsByAdmin(): Pair<List<String>, List<String>> {
-        val admin = ArrayList<String>()
-        val nonAdmin = ArrayList<String>()
-        for (player in plugin.server.onlinePlayers) {
-            val ip = runCatching { EditorGuard.normalizeIp(player.address?.address?.hostAddress) }.getOrNull() ?: continue
-            val isAdmin = runCatching { player.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false)
-            if (isAdmin) admin.add(ip) else nonAdmin.add(ip)
+    private fun evaluateAccess(caller: Caller): Pair<SaveDecision, Player?> {
+        val online = plugin.server.onlinePlayers
+        val matched = caller.clientIp?.let { clientIp ->
+            online.filter { EditorGuard.ipsMatch(runCatching { it.address?.address?.hostAddress }.getOrNull(), clientIp) }.singleOrNull()
         }
-        return admin to nonAdmin
-    }
-
-    private fun evaluateAccess(caller: Caller): Pair<EditorGuard.SaveDecision, Player?> {
-        val matched = onlinePlayerFor(caller.clientIp)
         val ownerStillAllowed = caller.ownerUuid?.let { uuid ->
             val player = plugin.server.getPlayer(uuid)
-            player != null && runCatching { player.hasPermission(Permissions.ADMIN_EDIT) }.getOrDefault(false)
+            player != null && hasEditPermission(player)
         } ?: true
-        val [adminIps, nonAdminIps] = onlineIpsByAdmin()
+        val adminIps = ArrayList<String>()
+        val nonAdminIps = ArrayList<String>()
+        for (player in online) {
+            val ip = runCatching { EditorGuard.normalizeIp(player.address?.address?.hostAddress) }.getOrNull() ?: continue
+            if (hasEditPermission(player)) adminIps.add(ip) else nonAdminIps.add(ip)
+        }
         val decision = EditorGuard.checkSave(
             policy = plugin.config.data.editor.verifyIp,
             shared = caller.shared,
@@ -143,20 +152,18 @@ internal class EditorApi(
         return decision to matched
     }
 
-    private fun accessStatus(caller: Caller, decision: EditorGuard.SaveDecision): Pair<Boolean, String?> = when (decision) {
-        EditorGuard.SaveDecision.Allow -> true to null
-        EditorGuard.SaveDecision.ReadOnly -> false to null
-        EditorGuard.SaveDecision.PermissionRevoked -> false to "${caller.owner} no longer has ${Permissions.ADMIN_EDIT} permission to save crates."
-        is EditorGuard.SaveDecision.Hold -> if (caller.shared) {
-            true to null
-        } else {
-            false to "IP check (${decision.reason}): your browser IP does not match an online admin in-game. Edits can still be submitted, but saves will be held in /xcrates edits until approved in-game."
-        }
-    }
-
     private fun info(caller: Caller): Reply {
         val [decision, matched] = evaluateAccess(caller)
-        val [ipVerified, ipNotice] = accessStatus(caller, decision)
+        val [ipVerified, ipNotice] = when (decision) {
+            SaveDecision.Allow -> true to null
+            SaveDecision.ReadOnly -> false to null
+            SaveDecision.PermissionRevoked -> false to "${caller.owner} no longer has ${Permissions.ADMIN_EDIT} permission to save crates."
+            is SaveDecision.Hold -> if (caller.shared) {
+                true to null
+            } else {
+                false to "IP check (${decision.reason}): your browser IP does not match an online admin in-game. Edits can still be submitted, but saves will be held in /xcrates edits until approved in-game."
+            }
+        }
         val packFile = packs.pack()
         return json(
             200,
@@ -189,62 +196,36 @@ internal class EditorApi(
     private fun registries(): Reply {
         val staticRegs = cachedStaticRegistries ?: run {
             val access = RegistryAccess.registryAccess()
-            val materials = Material.entries.filter { it.isItem && !it.isLegacy }.map { it.key.key }.sorted()
-            val blocks = Material.entries.filter { it.isBlock && !it.isLegacy }.map { it.key.key }.sorted()
-            val sounds = runCatching {
-                access.getRegistry(RegistryKey.SOUND_EVENT).keyStream().map { it.value() }.toList().sorted()
-            }.getOrDefault([])
-            val particles = Particle.entries.map { it.key.key }.sorted()
-            val enchantments = runCatching {
-                access.getRegistry(RegistryKey.ENCHANTMENT).keyStream().map { it.value() }.toList().sorted()
-            }.getOrDefault([])
-            val entities = runCatching {
-                access.getRegistry(RegistryKey.ENTITY_TYPE).keyStream().map { it.value() }.toList().sorted()
-            }.getOrDefault([])
-            val potionEffects = runCatching {
-                access.getRegistry(RegistryKey.MOB_EFFECT).keyStream().map { it.value() }.toList().sorted()
-            }.getOrDefault([])
-            val attributes = runCatching {
-                access.getRegistry(RegistryKey.ATTRIBUTE).keyStream().map { it.value() }.toList().sorted()
-            }.getOrDefault([])
-            val bannerPatterns = runCatching {
-                access.getRegistry(RegistryKey.BANNER_PATTERN).keyStream().map { it.value() }.toList().sorted()
+            fun <T : Keyed> keys(key: RegistryKey<T>): List<String> = runCatching {
+                access.getRegistry(key).keyStream().map { it.value() }.toList().sorted()
             }.getOrDefault([])
             mapOf(
-                "materials" to materials,
-                "blocks" to blocks,
-                "sounds" to sounds,
-                "particles" to particles,
-                "enchantments" to enchantments,
-                "entities" to entities,
-                "potionEffects" to potionEffects,
-                "attributes" to attributes,
-                "bannerPatterns" to bannerPatterns,
+                "materials"      to Material.entries.filter { it.isItem && !it.isLegacy }.map { it.key.key }.sorted(),
+                "blocks"         to Material.entries.filter { it.isBlock && !it.isLegacy }.map { it.key.key }.sorted(),
+                "sounds"         to keys(RegistryKey.SOUND_EVENT),
+                "particles"      to Particle.entries.map { it.key.key }.sorted(),
+                "enchantments"   to keys(RegistryKey.ENCHANTMENT),
+                "entities"       to keys(RegistryKey.ENTITY_TYPE),
+                "potionEffects"  to keys(RegistryKey.MOB_EFFECT),
+                "attributes"     to keys(RegistryKey.ATTRIBUTE),
+                "bannerPatterns" to keys(RegistryKey.BANNER_PATTERN),
             ).also { cachedStaticRegistries = it }
         }
-
-        val worlds = runCatching { Bukkit.getWorlds().map { it.name }.sorted() }.getOrDefault([])
-        val menus = plugin.menuHook?.menus ?: []
-        val vouchers = runCatching { plugin.redeemHook?.vouchers?.sorted() ?: [] }.getOrDefault([])
-        val currencies = plugin.economyHook?.currencies() ?: []
-        val extensionAnimations = plugin.extensionRegistry.animationIds.toList()
-        val extensionEffects = plugin.extensionRegistry.effectIds.toList()
-        val extensionAmbientEffects = plugin.extensionRegistry.ambientEffectIds.toList()
-        val extensionBehaviors = plugin.extensionRegistry.behaviorIds.toList()
 
         return json(
             200,
             RegistriesReply(
                 staticRegs + mapOf(
-                    "worlds" to worlds,
-                    "menus" to menus,
-                    "vouchers" to vouchers,
-                    "currencies" to currencies,
-                    "extensionAnimations" to extensionAnimations,
-                    "extensionEffects" to extensionEffects,
-                    "extensionAmbientEffects" to extensionAmbientEffects,
-                    "extensionBehaviors" to extensionBehaviors,
-                ),
+                    "worlds"     to runCatching { Bukkit.getWorlds().map { it.name }.sorted() }.getOrDefault([]),
+                    "menus"      to plugin.menuHook.menus,
+                    "vouchers"   to runCatching { plugin.redeemHook?.vouchers?.sorted() ?: [] }.getOrDefault([]),
+                    "currencies" to (plugin.economyHook?.currencies() ?: []),
+
+                    "extensionAnimations"     to plugin.extensionRegistry.animationIds.toList(),
+                    "extensionEffects"        to plugin.extensionRegistry.effectIds.toList(),
+                    "extensionAmbientEffects" to plugin.extensionRegistry.ambientEffectIds.toList(),
+                    "extensionBehaviors"      to plugin.extensionRegistry.behaviorIds.toList(),
+                )
             ),
             cache = "private, max-age=60",
         )
@@ -262,9 +243,7 @@ internal class EditorApi(
                 headers = mapOf("Content-Range" to "bytes */$size"),
             )
         }
-        if (part == null) {
-            return Reply(status = 200, type = "application/zip", cache = "private, max-age=300", file = file)
-        }
+        if (part == null) return Reply(status = 200, type = "application/zip", cache = "private, max-age=300", file = file)
         val bytes = Files.newByteChannel(file).use { channel ->
             channel.position(part.first)
             ByteBuffer.allocate((part.last - part.first + 1).toInt()).also { buf ->
@@ -281,7 +260,15 @@ internal class EditorApi(
     }
 
     private fun handleSkin(call: Call): Reply {
-        val params = parseQuery(call.query) ?: return json(400, ErrorReply("Malformed query parameter"))
+        val params = LinkedHashMap<String, String>()
+        if (!call.query.isNullOrEmpty()) {
+            for (entry in call.query.split('&')) {
+                val eq = entry.indexOf('=').takeIf { it > 0 } ?: continue
+                val value = runCatching { URLDecoder.decode(entry.substring(eq + 1), Charsets.UTF_8) }.getOrNull()
+                    ?: return json(400, ErrorReply("Malformed query parameter"))
+                params[entry.substring(0, eq)] = value
+            }
+        }
         val raw = params["url"] ?: return json(400, ErrorReply("Missing url parameter"))
         val uri = skinAddress(raw) ?: return json(400, ErrorReply("Only skins on textures.minecraft.net can be fetched"))
         val bytes = runCatching {
@@ -297,11 +284,11 @@ internal class EditorApi(
 
         return when {
             call.method == "GET" && !isCheck -> {
-                val pair = runCatching { files.readCrate(id) }.getOrElse {
+                val [crateJson, yaml] = runCatching { files.readCrate(id) }.getOrElse {
                     plugin.logger.warning("Failed to read crate '$id' for editor: ${it.message}")
                     return json(500, ErrorReply("Failed to read crate '$id'"))
                 } ?: return json(404, ErrorReply("Crate '$id' does not exist"))
-                json(200, CrateDocumentReply(id, pair.first, pair.second))
+                json(200, CrateDocumentReply(id, crateJson, yaml))
             }
 
             call.method == "POST" && isCheck -> {
@@ -310,14 +297,13 @@ internal class EditorApi(
                 val crate = runCatching { files.decodeCrate(req.crate, req.yaml) }.getOrElse {
                     return json(422, ErrorReply(it.message ?: "Could not parse crate"))
                 }
-                val problems = files.validateCrate(id, crate).map { it.toDto() }
-                json(200, ProblemsReply(problems))
+                json(200, ProblemsReply(files.validateCrate(id, crate).map { it.toDto() }))
             }
 
             call.method == "PUT" && !isCheck -> {
                 val [decision, matched] = evaluateAccess(caller)
-                if (decision == EditorGuard.SaveDecision.ReadOnly) return json(403, ErrorReply("This link is read-only"))
-                if (decision == EditorGuard.SaveDecision.PermissionRevoked) {
+                if (decision == SaveDecision.ReadOnly) return json(403, ErrorReply("This link is read-only"))
+                if (decision == SaveDecision.PermissionRevoked) {
                     return json(403, ErrorReply("${caller.owner} no longer has permission to save crates"))
                 }
                 val req = Wire.read<CrateWriteRequest>(call.body.decodeToString())
@@ -327,14 +313,13 @@ internal class EditorApi(
                 }
                 val problems = files.validateCrate(id, crate)
                 val dtos = problems.map { it.toDto() }
-                if (problems.any { it.severity == ConfigProblem.Severity.ERROR }) {
-                    return json(422, ErrorReply(problems.first { it.severity == ConfigProblem.Severity.ERROR }.let { "${it.path}: ${it.message}" }))
+                problems.firstOrNull { it.severity == Severity.ERROR }?.let {
+                    return json(422, ErrorReply("${it.path}: ${it.message}"))
                 }
-                if (decision is EditorGuard.SaveDecision.Hold) {
-                    val senderLabel = matched?.name ?: caller.from
+                if (decision is SaveDecision.Hold) {
                     val scan = EditorGuard.scanPrivilegedCommands(crate)
                     val edit = pending.addCrate(
-                        from = senderLabel,
+                        from = matched?.name ?: caller.from,
                         name = id,
                         crate = crate,
                         problems = problems.map { "${it.path}: ${it.message}" },
@@ -348,26 +333,21 @@ internal class EditorApi(
                     return json(202, HeldReply(dtos, held = true, id = edit.id, reason = decision.reason))
                 }
                 files.saveCrate(id, crate)
-                var reloaded = false
                 if (caller.autoReload) {
                     plugin.runTask {
                         plugin.reload()
                         notifySaved("crate", id, "reloaded")
                     }
-                    reloaded = true
                 } else {
                     plugin.runTask { notifySaved("crate", id, "run /xcrates reload to apply") }
                 }
-                json(200, SavedReply(dtos, reloaded = reloaded))
+                json(200, SavedReply(dtos, reloaded = caller.autoReload))
             }
 
             call.method == "DELETE" && !isCheck -> {
                 val [decision, _] = evaluateAccess(caller)
-                if (decision != EditorGuard.SaveDecision.Allow) {
-                    return json(403, ErrorReply("Deleting files requires a verified admin session"))
-                }
-                val deleted = files.deleteCrate(id)
-                if (!deleted) return json(404, ErrorReply("Crate '$id' does not exist"))
+                if (decision != SaveDecision.Allow) return json(403, ErrorReply("Deleting files requires a verified admin session"))
+                if (!files.deleteCrate(id)) return json(404, ErrorReply("Crate '$id' does not exist"))
                 if (caller.autoReload) plugin.runTask { plugin.reload() }
                 json(200, SavedReply([], reloaded = caller.autoReload))
             }
@@ -383,11 +363,11 @@ internal class EditorApi(
 
         return when {
             call.method == "GET" && !isCheck -> {
-                val pair = runCatching { files.readAnimation(id) }.getOrElse {
+                val [animJson, yaml] = runCatching { files.readAnimation(id) }.getOrElse {
                     plugin.logger.warning("Failed to read animation '$id' for editor: ${it.message}")
                     return json(500, ErrorReply("Failed to read animation '$id'"))
                 } ?: return json(404, ErrorReply("Animation '$id' does not exist"))
-                json(200, AnimationDocumentReply(id, pair.first, pair.second))
+                json(200, AnimationDocumentReply(id, animJson, yaml))
             }
 
             call.method == "POST" && isCheck -> {
@@ -396,14 +376,13 @@ internal class EditorApi(
                 val anim = runCatching { files.decodeAnimation(req.animation, req.yaml) }.getOrElse {
                     return json(422, ErrorReply(it.message ?: "Could not parse animation"))
                 }
-                val problems = files.validateAnimation(id, anim).map { it.toDto() }
-                json(200, ProblemsReply(problems))
+                json(200, ProblemsReply(files.validateAnimation(id, anim).map { it.toDto() }))
             }
 
             call.method == "PUT" && !isCheck -> {
                 val [decision, matched] = evaluateAccess(caller)
-                if (decision == EditorGuard.SaveDecision.ReadOnly) return json(403, ErrorReply("This link is read-only"))
-                if (decision == EditorGuard.SaveDecision.PermissionRevoked) {
+                if (decision == SaveDecision.ReadOnly) return json(403, ErrorReply("This link is read-only"))
+                if (decision == SaveDecision.PermissionRevoked) {
                     return json(403, ErrorReply("${caller.owner} no longer has permission to save animations"))
                 }
                 val req = Wire.read<AnimationWriteRequest>(call.body.decodeToString())
@@ -413,13 +392,12 @@ internal class EditorApi(
                 }
                 val problems = files.validateAnimation(id, anim)
                 val dtos = problems.map { it.toDto() }
-                if (problems.any { it.severity == ConfigProblem.Severity.ERROR }) {
-                    return json(422, ErrorReply(problems.first { it.severity == ConfigProblem.Severity.ERROR }.let { "${it.path}: ${it.message}" }))
+                problems.firstOrNull { it.severity == Severity.ERROR }?.let {
+                    return json(422, ErrorReply("${it.path}: ${it.message}"))
                 }
-                if (decision is EditorGuard.SaveDecision.Hold) {
-                    val senderLabel = matched?.name ?: caller.from
+                if (decision is SaveDecision.Hold) {
                     val edit = pending.addAnimation(
-                        from = senderLabel,
+                        from = matched?.name ?: caller.from,
                         name = id,
                         animation = anim,
                         problems = problems.map { "${it.path}: ${it.message}" },
@@ -431,26 +409,21 @@ internal class EditorApi(
                     return json(202, HeldReply(dtos, held = true, id = edit.id, reason = decision.reason))
                 }
                 files.saveAnimation(id, anim)
-                var reloaded = false
                 if (caller.autoReload) {
                     plugin.runTask {
                         plugin.reload()
                         notifySaved("animation", id, "reloaded")
                     }
-                    reloaded = true
                 } else {
                     plugin.runTask { notifySaved("animation", id, "run /xcrates reload to apply") }
                 }
-                json(200, SavedReply(dtos, reloaded = reloaded))
+                json(200, SavedReply(dtos, reloaded = caller.autoReload))
             }
 
             call.method == "DELETE" && !isCheck -> {
                 val [decision, _] = evaluateAccess(caller)
-                if (decision != EditorGuard.SaveDecision.Allow) {
-                    return json(403, ErrorReply("Deleting files requires a verified admin session"))
-                }
-                val deleted = files.deleteAnimation(id)
-                if (!deleted) return json(404, ErrorReply("Animation '$id' does not exist"))
+                if (decision != SaveDecision.Allow) return json(403, ErrorReply("Deleting files requires a verified admin session"))
+                if (!files.deleteAnimation(id)) return json(404, ErrorReply("Animation '$id' does not exist"))
                 if (caller.autoReload) plugin.runTask { plugin.reload() }
                 json(200, SavedReply([], reloaded = caller.autoReload))
             }
@@ -463,15 +436,17 @@ internal class EditorApi(
         val label = "${edit.kind.name.lowercase()}/${edit.name}"
         val privSuffix = if (edit.privilegedTotal > 0) " &c[${edit.privilegedTotal} privileged cmd(s) — run /xcrates edits inspect ${edit.id}]" else ""
         val msg = plugin.messageConfig.data.editor.pendingHeld(plugin.filler, edit.id, label, edit.from) + privSuffix
-        plugin.runTask {
-            Bukkit.getOnlinePlayers().filter { it.hasPermission(Permissions.ADMIN_EDIT) }.forEach { it.send(msg) }
-            Bukkit.getConsoleSender().info(msg)
+        for (player in Bukkit.getOnlinePlayers()) {
+            player.runTask(plugin) { if (player.hasPermission(Permissions.ADMIN_EDIT)) player.send(msg) }
         }
+        plugin.runTask { Bukkit.getConsoleSender().info(msg) }
     }
 
     private fun notifySaved(kind: String, id: String, note: String) {
         val msg = plugin.messageConfig.data.editor.webSaved(plugin.filler, kind, id, note)
-        Bukkit.getOnlinePlayers().filter { it.hasPermission(Permissions.ADMIN_EDIT) }.forEach { it.send(msg) }
+        for (player in Bukkit.getOnlinePlayers()) {
+            player.runTask(plugin) { if (player.hasPermission(Permissions.ADMIN_EDIT)) player.send(msg) }
+        }
     }
 
     private fun ConfigProblem.toDto(): ProblemDto = ProblemDto(path, message, severity.name)
@@ -481,17 +456,6 @@ internal class EditorApi(
 
     private fun decodeSegment(segment: String): String =
         runCatching { URLDecoder.decode(segment, Charsets.UTF_8) }.getOrDefault(segment)
-
-    private fun parseQuery(query: String?): Map<String, String>? {
-        if (query.isNullOrEmpty()) return emptyMap()
-        val out = LinkedHashMap<String, String>()
-        for (entry in query.split('&')) {
-            val eq = entry.indexOf('=').takeIf { it > 0 } ?: continue
-            val value = runCatching { URLDecoder.decode(entry.substring(eq + 1), Charsets.UTF_8) }.getOrNull() ?: return null
-            out[entry.substring(0, eq)] = value
-        }
-        return out
-    }
 
     companion object {
         const val MAX_BODY = 2 * 1024 * 1024

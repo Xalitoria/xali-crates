@@ -40,10 +40,6 @@ internal object ApiSnapshots {
 
     fun crateInfo(plugin: XaliCrates, crateId: String, crate: CrateConfig, player: Player? = null, includeItems: Boolean = true): CrateInfo {
         val id = crateId.lowercase()
-        val rewards = crate.rewards.entries.map { [rId, r] ->
-            rewardInfo(plugin, id, crate, NamedReward(rId, r), player, includeItems)
-        }
-        val cdSec = runCatching { parseDuration("cooldown", crate.cooldown.duration).inWholeSeconds }.getOrDefault(0L)
         return CrateInfo(
             id = id,
             displayName = plugin.displayNameOf(id, crate),
@@ -52,25 +48,24 @@ internal object ApiSnapshots {
             requireKey = crate.key.required,
             animation = crate.opening.animation,
             cost = crate.cost.amount,
-            cooldownSeconds = cdSec,
-            rewards = rewards,
+            cooldownSeconds = runCatching { parseDuration("cooldown", crate.cooldown.duration).inWholeSeconds }.getOrDefault(0L),
+            rewards = crate.rewards.entries.map { [rId, r] ->
+                rewardInfo(plugin, id, crate, NamedReward(rId, r), player, includeItems)
+            },
         )
     }
 
-    fun placedInfo(record: PlacedCrateRecord, knownLocation: Location? = null): PlacedCrateInfo {
-        val loc = knownLocation ?: Bukkit.getWorld(record.world)?.let {
+    fun placedInfo(record: PlacedCrateRecord, knownLocation: Location? = null): PlacedCrateInfo = PlacedCrateInfo(
+        id = record.id,
+        crateId = record.crateId,
+        worldName = record.world,
+        x = record.x,
+        y = record.y,
+        z = record.z,
+        placedAt = record.placedAt,
+        expiresAt = record.expiresAt,
+        loc = knownLocation ?: Bukkit.getWorld(record.world)?.let {
             Location(it, record.x.toDouble(), record.y.toDouble(), record.z.toDouble())
-        }
-        return PlacedCrateInfo(
-            id = record.id,
-            crateId = record.crateId,
-            worldName = record.world,
-            x = record.x,
-            y = record.y,
-            z = record.z,
-            placedAt = record.placedAt,
-            expiresAt = record.expiresAt,
-            loc = loc,
-        )
-    }
+        },
+    )
 }

@@ -28,9 +28,8 @@ object DatabaseManager {
 
     fun tableName(name: String): String = tablePrefix + name
 
-    fun connect(plugin: XaliCrates, config: DatabaseConfig) {
+    fun connect(plugin: XaliCrates, config: DatabaseConfig) =
         attach(Databases.openPool("XaliCrates-DB", plugin.dataFolder, config), config)
-    }
 
     internal fun attach(source: HikariDataSource, config: DatabaseConfig) {
         dataSource = source

@@ -1,9 +1,10 @@
 package mc.xalitoria.crates.paper.service
 
-import com.xalitoria.util.bukkit.runTask
-import com.xalitoria.util.bukkit.runTaskTimer
+import com.xalitoria.util.paper.runTask
+import com.xalitoria.util.paper.runTaskTimer
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask
 import mc.xalitoria.crates.paper.XaliCrates
+import mc.xalitoria.crates.paper.data.model.CrateConfig
 import org.bukkit.Bukkit
 import org.bukkit.entity.Player
 import java.util.UUID
@@ -20,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
 class ProximityHider(private val plugin: XaliCrates) {
     private class SpotsSnapshot(
         val placedVersion: Long,
-        val cratesRef: Map<String, mc.xalitoria.crates.paper.data.model.CrateConfig>,
+        val cratesRef: Map<String, CrateConfig>,
         val byWorld: Map<String, List<ProximityRules.Spot>>,
     )
 
@@ -33,16 +34,26 @@ class ProximityHider(private val plugin: XaliCrates) {
 
     fun start() {
         task?.cancel()
-        task = plugin.runTaskTimer(INTERVAL_TICKS, INTERVAL_TICKS) { step() }
+        task = plugin.runTaskTimer(INTERVAL_TICKS, INTERVAL_TICKS) {
+            val spotsByWorld = spotsByWorld()
+            val hasAnySpots = spotsByWorld.isNotEmpty()
+            for (player in Bukkit.getOnlinePlayers()) {
+                if (!hasAnySpots && near[player.uniqueId].isNullOrEmpty() && hidden[player.uniqueId].isNullOrEmpty()) continue
+                player.runTask(plugin) { update(player, spotsByWorld) }
+            }
+        }
     }
 
     fun shutdown() {
         task?.cancel()
         task = null
         if (plugin.isEnabled) {
-            for (player in Bukkit.getOnlinePlayers()) {
-                runCatching { player.runTask(plugin) { release(player) } }
-            }
+            for (player in Bukkit.getOnlinePlayers()) try {
+                player.runTask(plugin) {
+                    val current = hidden.remove(player.uniqueId) ?: return@runTask
+                    for (id in current) Bukkit.getPlayer(id)?.let { player.showPlayer(plugin, it) }
+                }
+            } catch (_: Throwable) {}
         } else {
             hidden.clear()
         }
@@ -62,15 +73,6 @@ class ProximityHider(private val plugin: XaliCrates) {
             }
         }
         hidden.remove(uuid)
-    }
-
-    private fun step() {
-        val spotsByWorld = spotsByWorld()
-        val hasAnySpots = spotsByWorld.isNotEmpty()
-        for (player in Bukkit.getOnlinePlayers()) {
-            if (!hasAnySpots && near[player.uniqueId].isNullOrEmpty() && hidden[player.uniqueId].isNullOrEmpty()) continue
-            player.runTask(plugin) { update(player, spotsByWorld) }
-        }
     }
 
     private fun spotsByWorld(): Map<String, List<ProximityRules.Spot>> {
@@ -120,13 +122,9 @@ class ProximityHider(private val plugin: XaliCrates) {
         val wanted = HashSet<UUID>()
         for (crateKey in mine) {
             val others = byCrate[crateKey] ?: continue
-            for (otherId in others) {
-                if (otherId != viewerId) wanted.add(otherId)
-            }
+            for (otherId in others) if (otherId != viewerId) wanted.add(otherId)
         }
-        for (id in wanted) {
-            if (hiddenSet.add(id)) Bukkit.getPlayer(id)?.let { viewer.hidePlayer(plugin, it) } ?: hiddenSet.remove(id)
-        }
+        for (id in wanted) if (hiddenSet.add(id)) Bukkit.getPlayer(id)?.let { viewer.hidePlayer(plugin, it) } ?: hiddenSet.remove(id)
         val iterator = hiddenSet.iterator()
         while (iterator.hasNext()) {
             val id = iterator.next()
@@ -134,11 +132,6 @@ class ProximityHider(private val plugin: XaliCrates) {
             iterator.remove()
             Bukkit.getPlayer(id)?.let { viewer.showPlayer(plugin, it) }
         }
-    }
-
-    private fun release(viewer: Player) {
-        val current = hidden.remove(viewer.uniqueId) ?: return
-        for (id in current) Bukkit.getPlayer(id)?.let { viewer.showPlayer(plugin, it) }
     }
 
     private companion object {

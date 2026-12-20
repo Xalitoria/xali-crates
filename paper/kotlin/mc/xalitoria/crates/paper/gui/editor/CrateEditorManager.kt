@@ -1,17 +1,15 @@
 package mc.xalitoria.crates.paper.gui.editor
 
-import com.xalitoria.util.bukkit.runTask
-import com.xalitoria.util.bukkit.runTaskLater
-import com.xalitoria.util.kotlin.parseDuration
+import com.xalitoria.util.paper.runTask
+import com.xalitoria.util.paper.runTaskLater
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.pass
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
-import com.xalitoria.util.message.verbatim
+import com.xalitoria.util.strings.verbatim
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.model.CrateConfig
-import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FallbackRewardConfig
 import mc.xalitoria.crates.paper.data.model.FullInventoryPolicy
 import mc.xalitoria.crates.paper.data.model.GiveItemConfig
@@ -23,7 +21,6 @@ import mc.xalitoria.crates.paper.data.model.RedeemDeliveryMode
 import mc.xalitoria.crates.paper.data.model.RewardConfig
 import mc.xalitoria.crates.paper.data.model.Validation
 import mc.xalitoria.crates.paper.gui.GuiGuard
-import mc.xalitoria.crates.paper.service.CrateRegistry
 import mc.xalitoria.crates.paper.service.CrateSave
 import mc.xalitoria.crates.paper.service.ItemProtectionRules
 import mc.xalitoria.crates.paper.service.RewardRoller
@@ -84,15 +81,9 @@ class CrateEditorManager(private val plugin: XaliCrates) {
     fun handleChat(player: Player, message: String): Boolean {
         val handler = chatPrompts.remove(player.uniqueId) ?: return false
         player.runTask(plugin) {
-            if (!player.hasPermission(Permissions.ADMIN_EDIT)) {
-                player fail plugin.messageConfig.data.commands.noPermission
-                return@runTask
-            }
-            if (message.equals("cancel", ignoreCase = true)) {
-                player send plugin.messageConfig.data.editor.promptCancelled
-            } else {
-                handler(message)
-            }
+            if (!player.hasPermission(Permissions.ADMIN_EDIT)) return@runTask player fail plugin.messageConfig.data.commands.noPermission
+            if (message.equals("cancel", ignoreCase = true)) player send plugin.messageConfig.data.editor.promptCancelled
+            else handler(message)
         }
         return true
     }
@@ -118,18 +109,14 @@ class CrateEditorManager(private val plugin: XaliCrates) {
             if (event.clickedInventory === player.inventory &&
                 GuiGuard.allowBottomPassThrough(screen.takesItems, event.click, event.action) &&
                 !GuiGuard.hasMarkedInClick(event)
-            ) {
-                event.result = resultBefore
-            }
+            ) event.result = resultBefore
             return
         }
         if (!GuiGuard.isHandledClick(event.click)) return
 
         val button = screen.buttons[event.slot] ?: return
         val click = event.click
-        val cursor = if (screen.takesItems) {
-            player.itemOnCursor.takeUnless { it.isEmpty || GuiGuard.isGuiItem(it) }?.clone()
-        } else null
+        val cursor = if (screen.takesItems) player.itemOnCursor.takeUnless { it.isEmpty || GuiGuard.isGuiItem(it) }?.clone() else null
 
         // Defer screen transitions and inventory closes out of InventoryClickEvent so Paper finishes cancelling the click first.
         player.runTask(plugin) {
@@ -322,30 +309,32 @@ class CrateEditorManager(private val plugin: XaliCrates) {
             }
         }
         screen.put(43, button(Material.TNT, "&cDelete Crate", ["&7Asks first"])) { p, _, _ ->
-            confirm(p, "&cDelete crate $id?", ["&7Removes its file (kept as .bak)", "&7and its ${plugin.placed.countOf(id)} placed crate(s).", "&7Blocks stay in the world."], reopen) { q ->
+            val confirm = screen(27, "&cDelete crate $id?")
+            confirm.put(11, button(Material.LIME_CONCRETE, "&aKeep It")) { q, _, _ -> reopen(q) }
+            confirm.put(15, button(Material.RED_CONCRETE, "&cYes, Delete", [
+                "&7Removes its file (kept as .bak)",
+                "&7and its ${plugin.placed.countOf(id)} placed crate(s).",
+                "&7Blocks stay in the world.",
+            ])) { q, _, _ ->
                 if (plugin.crateStore.delete(id)) {
                     plugin.placed.removeAllOf(id, clearBlock = false)
                     q pass plugin.messageConfig.data.editor.deleted(plugin.filler, id)
                 }
                 openCrateList(q)
             }
+            p.openInventory(confirm.inv)
         }
 
         screen.put(45, button(Material.ARROW, "&eBack to Crates")) { p, _, _ -> openCrateList(p) }
-        val keyProt = plugin.itemProtection.effectiveKeyProtection(crate)
-        val crateProt = plugin.itemProtection.effectiveCrateProtection(crate)
-        screen.put(
-            47,
-            button(
-                Material.TOTEM_OF_UNDYING,
-                "&eGround Item Protection",
-                [
-                    "&7Key: &f${ItemProtectionRules.describe(keyProt)}",
-                    "&7Crate item: &f${ItemProtectionRules.describe(crateProt)}",
-                    "&7Click to configure invulnerable, no-despawn & void-rescue",
-                ],
-            ),
-        ) { p, _, _ -> openProtection(p, id) }
+        screen.put(47, button(
+            Material.TOTEM_OF_UNDYING,
+            "&eGround Item Protection",
+            [
+                "&7Key: &f${ItemProtectionRules.describe(plugin.itemProtection.effectiveKeyProtection(crate))}",
+                "&7Crate item: &f${ItemProtectionRules.describe(plugin.itemProtection.effectiveCrateProtection(crate))}",
+                "&7Click to configure invulnerable, no-despawn & void-rescue",
+            ],
+        )) { p, _, _ -> openProtection(p, id) }
         screen.put(49, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
         screen.put(53, button(Material.COMPASS, "&bEdit in Web Editor", ["&7Starts a /xcrates web $id session"])) { p, _, _ ->
             p.closeInventory()
@@ -373,8 +362,7 @@ class CrateEditorManager(private val plugin: XaliCrates) {
                 true -> "&aON"
                 false -> "&cOFF"
             }
-            val eff = if (effective) "&aON" else "&cOFF"
-            return button(material, "&e$label: $raw", ["&7Effective: $eff", note, "&7Click to cycle inherit / ON / OFF"])
+            return button(material, "&e$label: $raw", ["&7Effective: ${if (effective) "&aON" else "&cOFF"}", note, "&7Click to cycle inherit / ON / OFF"])
         }
 
         val keyEff = plugin.itemProtection.effectiveKeyProtection(crate)
@@ -382,43 +370,25 @@ class CrateEditorManager(private val plugin: XaliCrates) {
 
         // Row 1: Physical key protection
         screen.put(10, button(Material.TRIPWIRE_HOOK, "&dPhysical Key Protection", ["&7Overrides keys.protection in config.yml"]))
-        screen.put(
-            12,
-            protButton(Material.LAVA_BUCKET, "Key Invulnerable", crate.key.protection.invulnerable, keyEff.invulnerable, "&7Blocks lava, fire, cactus, explosions, lightning & mob pickup"),
-        ) { p, _, _ ->
+        screen.put(12, protButton(Material.LAVA_BUCKET, "Key Invulnerable", crate.key.protection.invulnerable, keyEff.invulnerable, "&7Blocks lava, fire, cactus, explosions, lightning & mob pickup")) { p, _, _ ->
             change(p) { it.copy(key = it.key.copy(protection = it.key.protection.copy(invulnerable = cycle(it.key.protection.invulnerable)))) }
         }
-        screen.put(
-            14,
-            protButton(Material.CLOCK, "Key No Despawn", crate.key.protection.noDespawn, keyEff.noDespawn, "&7Prevents dropped keys from despawning"),
-        ) { p, _, _ ->
+        screen.put(14, protButton(Material.CLOCK, "Key No Despawn", crate.key.protection.noDespawn, keyEff.noDespawn, "&7Prevents dropped keys from despawning")) { p, _, _ ->
             change(p) { it.copy(key = it.key.copy(protection = it.key.protection.copy(noDespawn = cycle(it.key.protection.noDespawn)))) }
         }
-        screen.put(
-            16,
-            protButton(Material.ENDER_PEARL, "Key Void Rescue", crate.key.protection.voidRescue, keyEff.voidRescue, "&7Teleports out of the void or converts to a virtual key"),
-        ) { p, _, _ ->
+        screen.put(16, protButton(Material.ENDER_PEARL, "Key Void Rescue", crate.key.protection.voidRescue, keyEff.voidRescue, "&7Teleports out of the void or converts to a virtual key")) { p, _, _ ->
             change(p) { it.copy(key = it.key.copy(protection = it.key.protection.copy(voidRescue = cycle(it.key.protection.voidRescue)))) }
         }
 
         // Row 2: Physical crate item protection
         screen.put(19, button(Material.CHEST, "&dPhysical Crate Item Protection", ["&7Overrides crates.protection in config.yml"]))
-        screen.put(
-            21,
-            protButton(Material.LAVA_BUCKET, "Crate Invulnerable", crate.crateProtection.invulnerable, crateEff.invulnerable, "&7Blocks lava, fire, cactus, explosions, lightning & mob pickup"),
-        ) { p, _, _ ->
+        screen.put(21, protButton(Material.LAVA_BUCKET, "Crate Invulnerable", crate.crateProtection.invulnerable, crateEff.invulnerable, "&7Blocks lava, fire, cactus, explosions, lightning & mob pickup")) { p, _, _ ->
             change(p) { it.copy(crateProtection = it.crateProtection.copy(invulnerable = cycle(it.crateProtection.invulnerable))) }
         }
-        screen.put(
-            23,
-            protButton(Material.CLOCK, "Crate No Despawn", crate.crateProtection.noDespawn, crateEff.noDespawn, "&7Prevents dropped crate items from despawning"),
-        ) { p, _, _ ->
+        screen.put(23, protButton(Material.CLOCK, "Crate No Despawn", crate.crateProtection.noDespawn, crateEff.noDespawn, "&7Prevents dropped crate items from despawning")) { p, _, _ ->
             change(p) { it.copy(crateProtection = it.crateProtection.copy(noDespawn = cycle(it.crateProtection.noDespawn))) }
         }
-        screen.put(
-            25,
-            protButton(Material.ENDER_PEARL, "Crate Void Rescue", crate.crateProtection.voidRescue, crateEff.voidRescue, "&7Teleports out of the void or converts to a virtual crate"),
-        ) { p, _, _ ->
+        screen.put(25, protButton(Material.ENDER_PEARL, "Crate Void Rescue", crate.crateProtection.voidRescue, crateEff.voidRescue, "&7Teleports out of the void or converts to a virtual crate")) { p, _, _ ->
             change(p) { it.copy(crateProtection = it.crateProtection.copy(voidRescue = cycle(it.crateProtection.voidRescue))) }
         }
 
@@ -441,16 +411,12 @@ class CrateEditorManager(private val plugin: XaliCrates) {
             val percent = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId))
             val stack = plugin.items.buildRewardPreviewItem(id, rewardId) ?: ItemStack(Material.DIAMOND)
             stack.editMeta { meta ->
-                meta.lore(
-                    meta.lore().orEmpty() + lines(
-                        listOf(
-                            "",
-                            "&8ID: &7$rewardId &8| Weight: &f${reward.weight} &8(&e$percent%&8)",
-                            "&eClick to edit",
-                            "&7Shift-left: earlier | Shift-right: later",
-                        ),
-                    ),
-                )
+                meta.lore(meta.lore().orEmpty() + lines([
+                    "",
+                    "&8ID: &7$rewardId &8| Weight: &f${reward.weight} &8(&e$percent%&8)",
+                    "&eClick to edit",
+                    "&7Shift-left: earlier | Shift-right: later",
+                ]))
             }
             screen.put(contentSlot(index), GuiGuard.mark(stack)) { p, click, _ ->
                 if (click.isShiftClick) edit(p, id, reopen) { move(it, rewardId, if (click.isLeftClick) -1 else 1) }
@@ -461,13 +427,10 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         if (page > 0) screen.put(45, button(Material.ARROW, "&aPrevious Page")) { p, _, _ -> openRewardsList(p, id, page - 1) }
         screen.put(48, button(Material.ARROW, "&eBack to Crate")) { p, _, _ -> openCrateDetail(p, id) }
         screen.put(49, button(Material.HOPPER, "&aDrop Item Here to Add Reward", ["&7Pick up an item and click here", "&7to make a reward that gives it"])) { p, _, cursor ->
-            if (cursor != null) {
-                val spec = plugin.items.fromItemStack(cursor)
-                var added = ""
-                edit(p, id, reopen) { latest ->
-                    added = freeRewardId(latest, cursor.type.key.key)
-                    latest.copy(rewards = latest.rewards + (added to RewardConfig(weight = 10.0, displayItem = spec, giveItem = GiveItemConfig(enabled = true))))
-                }
+            if (cursor == null) return@put
+            edit(p, id, reopen) { latest ->
+                val added = freeRewardId(latest, cursor.type.key.key)
+                latest.copy(rewards = latest.rewards + (added to RewardConfig(weight = 10.0, displayItem = plugin.items.fromItemStack(cursor), giveItem = GiveItemConfig(enabled = true))))
             }
         }
         screen.put(50, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
@@ -536,7 +499,8 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         screen.put(22, button(
             Material.CHEST,
             "&eExtra Items &7(${reward.items.size})",
-            reward.items.take(LIST_SHOWN).map { "&7- &f${it.amount}x ${describe(it)}" } + listOf("", "&aLeft-click: add the item in your main hand", "&cRight-click: remove the last | Shift-right: all"),
+            reward.items.take(LIST_SHOWN).map { "&7- &f${it.amount}x ${(it.name ?: it.material).take(40)}" } +
+                listOf("", "&aLeft-click: add the item in your main hand", "&cRight-click: remove the last | Shift-right: all"),
         )) { p, click, _ ->
             if (click.isRightClick) change(p) { it.copy(items = if (click.isShiftClick) [] else it.items.dropLast(1)) }
             else held(p)?.let { item -> change(p) { it.copy(items = it.items + plugin.items.fromItemStack(item)) } }
@@ -595,31 +559,25 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         player.openInventory(screen.inv)
     }
 
-    // ---- Placed crates and confirmation
+    // ---- Placed crates
 
     private fun openPlaced(player: Player, id: String, page: Int) {
         val screen = screen(54, "&8Placed: &d$id &7(Page ${page + 1})")
         val placed = plugin.placed.all().filter { it.crateId == id }.sortedWith(compareBy({ it.world }, { it.x }, { it.z }, { it.y }))
         for ([index, record] in placed.drop(page * PAGE).take(PAGE).withIndex()) {
-            val worldLoaded = Bukkit.getWorld(record.world) != null
-            val lore = if (worldLoaded) {
-                ["&eLeft-click to teleport", "&cShift-right-click to remove the crate"]
-            } else {
-                ["&7World is not currently loaded", "&cShift-right-click to remove the crate"]
-            }
+            val lore = [
+                if (Bukkit.getWorld(record.world) != null) "&eLeft-click to teleport" else "&7World is not currently loaded",
+                "&cShift-right-click to remove the crate",
+            ]
             screen.put(contentSlot(index), button(Material.LODESTONE, "&d${record.world} &f${record.x}, ${record.y}, ${record.z}", lore)) { p, click, _ ->
                 if (click == ClickType.SHIFT_RIGHT) {
                     plugin.placed.removeAt(record.blockKey, clearBlock = false, player = p, reason = CrateRemoveReason.COMMAND)
                     openPlaced(p, id, page)
                 } else if (click.isLeftClick) {
                     val world = Bukkit.getWorld(record.world)
-                    if (world == null) {
-                        p fail plugin.messageConfig.data.commands.unknownWorld(plugin.filler, record.world)
-                        return@put
-                    }
-                    val block = Location(world, record.x.toDouble(), record.y.toDouble(), record.z.toDouble())
+                        ?: return@put p fail plugin.messageConfig.data.commands.unknownWorld(plugin.filler, record.world)
                     p.closeInventory()
-                    p.teleportAsync(block.add(0.5, 1.0, 0.5))
+                    p.teleportAsync(Location(world, record.x + 0.5, record.y + 1.0, record.z + 0.5))
                 }
             }
         }
@@ -627,13 +585,6 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         screen.put(48, button(Material.ARROW, "&eBack to Crate")) { p, _, _ -> openCrateDetail(p, id) }
         screen.put(50, button(Material.BARRIER, "&cClose")) { p, _, _ -> p.closeInventory() }
         if ((page + 1) * PAGE < placed.size) screen.put(53, button(Material.ARROW, "&aNext Page")) { p, _, _ -> openPlaced(p, id, page + 1) }
-        player.openInventory(screen.inv)
-    }
-
-    private fun confirm(player: Player, title: String, lore: List<String>, no: (Player) -> Unit, yes: (Player) -> Unit) {
-        val screen = screen(27, title)
-        screen.put(11, button(Material.LIME_CONCRETE, "&aKeep It")) { p, _, _ -> no(p) }
-        screen.put(15, button(Material.RED_CONCRETE, "&cYes, Delete", lore)) { p, _, _ -> yes(p) }
         player.openInventory(screen.inv)
     }
 
@@ -671,14 +622,11 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         accept: (String) -> Boolean = { it.isNotEmpty() },
         write: (CrateConfig, List<String>) -> CrateConfig,
     ) {
-        if (click.isRightClick) {
-            edit(player, id, then) { write(it, if (click.isShiftClick) [] else read(it).dropLast(1)) }
-        } else {
-            prompt(player, what) { input ->
-                val entry = clean(input.trim())
-                if (!accept(entry)) refuse(player, input, then)
-                else edit(player, id, then) { write(it, read(it) + entry) }
-            }
+        if (click.isRightClick) return edit(player, id, then) { write(it, if (click.isShiftClick) [] else read(it).dropLast(1)) }
+        prompt(player, what) { input ->
+            val entry = clean(input.trim())
+            if (!accept(entry)) refuse(player, input, then)
+            else edit(player, id, then) { write(it, read(it) + entry) }
         }
     }
 
@@ -692,16 +640,12 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         val id = player.uniqueId
         chatPrompts[id] = onAnswer
         player send plugin.messageConfig.data.editor.promptChat(plugin.filler, what)
-        if (!current.isNullOrEmpty()) {
-            player.sendMessage(
-                plugin.messageConfig.data.editor.promptCurrent(plugin.filler, current).toComponent()
-                    .clickEvent(ClickEvent.suggestCommand(current.take(256))),
-            )
-        }
+        if (!current.isNullOrEmpty()) player.sendMessage(
+            plugin.messageConfig.data.editor.promptCurrent(plugin.filler, current).toComponent()
+                .clickEvent(ClickEvent.suggestCommand(current.take(256)))
+        )
         player.runTaskLater(plugin, 20L * 60L) {
-            if (chatPrompts.remove(id, onAnswer) && player.isOnline) {
-                player send plugin.messageConfig.data.editor.promptCancelled
-            }
+            if (chatPrompts.remove(id, onAnswer) && player.isOnline) player send plugin.messageConfig.data.editor.promptCancelled
         }
     }
 
@@ -731,9 +675,8 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         screen.inv = Bukkit.createInventory(screen, size, title.toComponent())
         val pane = button(Material.GRAY_STAINED_GLASS_PANE, " ")
         val rows = size / 9
-        for (slot in 0 until size) {
+        for (slot in 0 until size)
             if (slot / 9 == 0 || slot / 9 == rows - 1 || slot % 9 == 0 || slot % 9 == 8) screen.inv.setItem(slot, pane)
-        }
         return screen
     }
 
@@ -765,8 +708,6 @@ class CrateEditorManager(private val plugin: XaliCrates) {
         entries.takeLast(LIST_SHOWN).map { "&7- &f${it.take(60).verbatim()}" } +
             listOf("", "&aLeft-click: add | &cRight-click: remove last", "&cShift-right-click: remove all"),
     )
-
-    private fun describe(item: CrateItem): String = (item.name ?: item.material).take(40)
 
     internal companion object {
         /** Content slots of a 54 slot screen. */

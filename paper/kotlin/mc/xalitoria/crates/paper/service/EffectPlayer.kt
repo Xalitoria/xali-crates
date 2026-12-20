@@ -1,7 +1,7 @@
 package mc.xalitoria.crates.paper.service
 
-import com.xalitoria.util.bukkit.runConsoleCommand
-import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.paper.runConsoleCommand
+import com.xalitoria.util.paper.runTask
 import com.xalitoria.util.kotlin.parseDuration
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
@@ -35,6 +35,8 @@ import org.bukkit.entity.Player
 import org.bukkit.plugin.Plugin
 import java.time.Duration
 import java.util.Collections
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Level
 import kotlin.math.PI
 import kotlin.math.cos
@@ -45,6 +47,7 @@ import kotlin.math.sin
  * (messages, broadcasts, titles, actionbars, console/player commands) with tier override resolution.
  */
 class EffectPlayer(private val plugin: XaliCrates) {
+    private val dustOptionsCache = ConcurrentHashMap<String, Particle.DustOptions>()
     fun playPreOpen(
         player: Player,
         crateId: String,
@@ -73,12 +76,8 @@ class EffectPlayer(private val plugin: XaliCrates) {
             if (event.isCancelled) return
             effectiveSilent = event.silent
         }
-        if (!effectiveSilent && pre.isNotEmpty()) {
-            executeActions(player, crateId, crate, pre, [], silent = false)
-        }
-        if (customPre.isNotEmpty()) {
-            runCustomEffects(player, location, crateId, crate, [], "default", placed, effectiveSilent, preOpen = true, customPre)
-        }
+        if (!effectiveSilent && pre.isNotEmpty()) executeActions(player, crateId, crate, pre, [], silent = false)
+        if (customPre.isNotEmpty()) runCustomEffects(player, location, crateId, crate, [], "default", placed, effectiveSilent, preOpen = true, customPre)
     }
 
     fun playOpenEffects(
@@ -141,9 +140,7 @@ class EffectPlayer(private val plugin: XaliCrates) {
                 fireworks.forEach { launchFirework(location, it) }
             }
         }
-        if (custom.isNotEmpty()) {
-            runCustomEffects(player, location, crateId, crate, won, rarity, placed, effectiveSilent, preOpen = false, custom)
-        }
+        if (custom.isNotEmpty()) runCustomEffects(player, location, crateId, crate, won, rarity, placed, effectiveSilent, preOpen = false, custom)
     }
 
     private fun runCustomEffects(
@@ -194,33 +191,22 @@ class EffectPlayer(private val plugin: XaliCrates) {
         player.playSound(location, key, sound.volume.coerceAtLeast(0f), sound.pitch.coerceIn(0f, 2f))
     }
 
-    private val dustOptionsCache = java.util.concurrent.ConcurrentHashMap<String, Particle.DustOptions>()
-
     fun spawnParticle(blockLoc: Location, cfg: ParticleConfig, step: Long, checkNearby: Boolean = true) {
         val world = blockLoc.world ?: return
         val particle = resolveParticle(cfg.type)?.takeIf(::isSpawnable) ?: return
         val center = blockLoc.clone().add(0.5 + cfg.offsetX, 0.5 + cfg.offsetY, 0.5 + cfg.offsetZ)
 
-        if (checkNearby) {
-            val maxDist = plugin.config.data.particles.viewDistance
-            if (world.getNearbyPlayers(center, maxDist).isEmpty()) return
-        }
+        if (checkNearby && world.getNearbyPlayers(center, plugin.config.data.particles.viewDistance).isEmpty()) return
 
         val data: Any? = if (particle == Particle.DUST) {
-            val colorKey = cfg.color?.trim() ?: ""
-            dustOptionsCache.computeIfAbsent(colorKey) {
-                val c = if (it.isEmpty()) Color.RED else ItemFactory.parseColor(it) ?: Color.RED
-                Particle.DustOptions(c, 1.0f)
+            dustOptionsCache.computeIfAbsent(cfg.color?.trim() ?: "") {
+                Particle.DustOptions(if (it.isEmpty()) Color.RED else ItemFactory.parseColor(it) ?: Color.RED, 1.0f)
             }
         } else null
 
-        val points = computePatternPoints(center, cfg, step)
-        for (pt in points) {
-            if (cfg.animation == ParticleAnimation.NONE) {
-                world.spawnParticle(particle, pt, cfg.amount, cfg.rangeX, cfg.rangeY, cfg.rangeZ, cfg.speed, data)
-            } else {
-                world.spawnParticle(particle, pt, cfg.amount, 0.0, 0.0, 0.0, cfg.speed, data)
-            }
+        for (pt in computePatternPoints(center, cfg, step)) {
+            if (cfg.animation == ParticleAnimation.NONE) world.spawnParticle(particle, pt, cfg.amount, cfg.rangeX, cfg.rangeY, cfg.rangeZ, cfg.speed, data)
+            else world.spawnParticle(particle, pt, cfg.amount, 0.0, 0.0, 0.0, cfg.speed, data)
         }
     }
 
@@ -278,10 +264,10 @@ class EffectPlayer(private val plugin: XaliCrates) {
         val rollCtx = plugin.openService.rollContextFor(player, crateId)
         val wonValues = won.map { RewardPlaceholders.compute(crateId, crate, crateDisplay, it.id, it.config, rollCtx) }
         val primary = wonValues.firstOrNull()
-        val rewardNames = wonValues.joinToString(", ") { it.displayName }
-        val rewardIds = wonValues.joinToString(", ") { it.rewardId }
-        val chances = wonValues.joinToString(", ") { it.chance }
-        val baseChances = wonValues.joinToString(", ") { it.baseChance }
+        val rewardNames = wonValues.joinToString { it.displayName }
+        val rewardIds = wonValues.joinToString { it.rewardId }
+        val chances = wonValues.joinToString { it.chance }
+        val baseChances = wonValues.joinToString { it.baseChance }
         val rarityKey = primary?.rarityId ?: "default"
         val rarityDisplay = primary?.rarityDisplay ?: (crate.tiers[rarityKey]?.displayName ?: rarityKey)
         val keyName = crate.key.item.name ?: crate.key.item.material
@@ -325,42 +311,34 @@ class EffectPlayer(private val plugin: XaliCrates) {
             val height = cfg.rangeY.coerceAtLeast(1.0)
             val angle = (step % 40) * (2.0 * PI / 40.0)
             return when (cfg.animation) {
-                ParticleAnimation.NONE -> listOf(center)
-                ParticleAnimation.CIRCLE -> listOf(
-                    center.clone().add(cos(angle) * radius, 0.0, sin(angle) * radius),
-                )
+                ParticleAnimation.NONE -> [center]
+                ParticleAnimation.CIRCLE -> [center.clone().add(cos(angle) * radius, 0.0, sin(angle) * radius)]
                 ParticleAnimation.SPIRAL -> {
                     val y = ((step % 40) / 40.0) * height
-                    listOf(center.clone().add(cos(angle * 2) * radius, y, sin(angle * 2) * radius))
+                    [center.clone().add(cos(angle * 2) * radius, y, sin(angle * 2) * radius)]
                 }
                 ParticleAnimation.DOUBLE_SPIRAL -> {
                     val y = ((step % 40) / 40.0) * height
-                    listOf(
+                    [
                         center.clone().add(cos(angle * 2) * radius, y, sin(angle * 2) * radius),
                         center.clone().add(cos(angle * 2 + PI) * radius, y, sin(angle * 2 + PI) * radius),
-                    )
+                    ]
                 }
                 ParticleAnimation.GROWING_SPIRAL -> {
                     val frac = (step % 40) / 40.0
                     val r = radius * (0.2 + 0.8 * frac)
-                    listOf(center.clone().add(cos(angle * 2) * r, frac * height, sin(angle * 2) * r))
+                    [center.clone().add(cos(angle * 2) * r, frac * height, sin(angle * 2) * r)]
                 }
                 ParticleAnimation.TILTED_RINGS -> {
                     val tilt = PI / 4.0
-                    val x = cos(angle) * radius
-                    val y = sin(angle) * radius * sin(tilt)
-                    val z = sin(angle) * radius * cos(tilt)
-                    listOf(center.clone().add(x, y, z))
+                    [center.clone().add(cos(angle) * radius, sin(angle) * radius * sin(tilt), sin(angle) * radius * cos(tilt))]
                 }
                 ParticleAnimation.OFFSET_TILTED_RINGS -> {
                     val tilt = PI / 4.0
-                    val x1 = cos(angle) * radius
-                    val y1 = sin(angle) * radius * sin(tilt)
-                    val z1 = sin(angle) * radius * cos(tilt)
-                    val x2 = cos(angle + PI) * radius
-                    val y2 = -sin(angle + PI) * radius * sin(tilt)
-                    val z2 = sin(angle + PI) * radius * cos(tilt)
-                    listOf(center.clone().add(x1, y1, z1), center.clone().add(x2, y2, z2))
+                    [
+                        center.clone().add(cos(angle) * radius, sin(angle) * radius * sin(tilt), sin(angle) * radius * cos(tilt)),
+                        center.clone().add(cos(angle + PI) * radius, -sin(angle + PI) * radius * sin(tilt), sin(angle + PI) * radius * cos(tilt)),
+                    ]
                 }
             }
         }
@@ -369,25 +347,24 @@ class EffectPlayer(private val plugin: XaliCrates) {
         fun isSpawnable(particle: Particle): Boolean = particle == Particle.DUST || particle.dataType == Void::class.java
 
         private val LEGACY_PARTICLES = mapOf(
-            "villager_happy" to "happy_villager",
-            "villager_angry" to "angry_villager",
-            "smoke_normal" to "smoke",
-            "crit_magic" to "enchanted_hit",
-            "explosion_huge" to "explosion_emitter",
-            "spell_witch" to "witch",
-            "spell_instant" to "instant_effect",
+            "villager_happy"  to "happy_villager",
+            "villager_angry"  to "angry_villager",
+            "smoke_normal"    to "smoke",
+            "crit_magic"      to "enchanted_hit",
+            "explosion_huge"  to "explosion_emitter",
+            "spell_witch"     to "witch",
+            "spell_instant"   to "instant_effect",
             "fireworks_spark" to "firework",
-            "redstone" to "dust",
+            "redstone"        to "dust",
             "suspended_depth" to "underwater",
         )
-        private val PARTICLE_CACHE = java.util.concurrent.ConcurrentHashMap<String, java.util.Optional<Particle>>()
+        private val PARTICLE_CACHE = ConcurrentHashMap<String, Optional<Particle>>()
 
         fun resolveParticle(raw: String): Particle? {
             val normalized = raw.trim().lowercase().removePrefix("minecraft:")
             return PARTICLE_CACHE.computeIfAbsent(normalized) { keyName ->
                 val key = NamespacedKey.fromString(LEGACY_PARTICLES[keyName] ?: keyName)
-                val resolved = key?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.PARTICLE_TYPE).get(it) }
-                java.util.Optional.ofNullable(resolved)
+                Optional.ofNullable(key?.let { RegistryAccess.registryAccess().getRegistry(RegistryKey.PARTICLE_TYPE).get(it) })
             }.orElse(null)
         }
     }

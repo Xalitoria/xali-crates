@@ -1,7 +1,7 @@
 package mc.xalitoria.crates.paper.service
 
-import com.xalitoria.util.message.LocalizedPlaceholders
-import com.xalitoria.util.message.Placeholderable
+import com.xalitoria.util.strings.LocalizedPlaceholders
+import com.xalitoria.util.strings.Placeholderable
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.RewardConfig
@@ -37,25 +37,25 @@ data class RewardPlaceholderValues(
 ) : Placeholderable {
     private val baseLocalized: LocalizedPlaceholders by lazy {
         LocalizedPlaceholders().with(
-            "chance" to chance,
+            "chance"      to chance,
             "base_chance" to baseChance,
-            "weight" to weight,
-            "rarity" to rarityDisplay,
-            "rarity_id" to rarityId,
-            "reward" to rewardId,
+            "weight"      to weight,
+            "rarity"      to rarityDisplay,
+            "rarity_id"   to rarityId,
+            "reward"    to rewardId,
             "reward_id" to rewardId,
-            "crate" to crateId,
+            "crate"     to crateId,
             "cratename" to crateName,
-            "amount" to amount,
-            "guaranteed" to guaranteed,
-            "fallback_only" to fallbackOnly,
+            "amount"         to amount,
+            "guaranteed"     to guaranteed,
+            "fallback_only"  to fallbackOnly,
             "bonus_eligible" to bonusEligible,
-            "wins" to wins,
-            "max_wins" to maxWins,
-            "global_wins" to globalWins,
+            "wins"            to wins,
+            "max_wins"        to maxWins,
+            "global_wins"     to globalWins,
             "global_max_wins" to globalMaxWins,
-            "remaining_wins" to remainingWins,
-            "obtainable" to obtainable,
+            "remaining_wins"  to remainingWins,
+            "obtainable"      to obtainable,
         )
     }
 
@@ -65,14 +65,14 @@ data class RewardPlaceholderValues(
 
     private val legacyPercentVars: Map<String, String> by lazy {
         mapOf(
-            "%chance%" to chance,
-            "%base_chance%" to baseChance,
-            "%weight%" to weight,
+            "%chance%"        to chance,
+            "%base_chance%"   to baseChance,
+            "%weight%"        to weight,
             "%writtenchance%" to rawWeight,
-            "%rarity%" to rarityDisplay,
-            "%rewardname%" to rewardId,
-            "%crate%" to crateId,
-            "%cratename%" to crateName,
+            "%rarity%"        to rarityDisplay,
+            "%rewardname%"    to rewardId,
+            "%crate%"         to crateId,
+            "%cratename%"     to crateName,
         )
     }
 
@@ -109,7 +109,7 @@ object RewardPlaceholders {
     private val LEGACY_PERCENT_REGEX = Regex("""%[a-z_]+%""")
     private val COMBINED_TOKEN_REGEX = Regex("""\{[A-Za-z0-9_.]+(?:\|[a-z]+(?::[^}]*)?)?\}|%[a-z_]+%""")
 
-    private val PLAYER_DEPENDENT_TOKENS = listOf(
+    private val PLAYER_DEPENDENT_TOKENS = [
         "{wins}",
         "{wins|",
         "{remaining_wins}",
@@ -119,14 +119,14 @@ object RewardPlaceholders {
         "{reward_wins}",
         "{reward_remaining_wins}",
         "{reward_obtainable}",
-    )
+    ]
 
-    private val CHANCE_TOKENS = listOf(
+    private val CHANCE_TOKENS = [
         "{chance}",
         "{chance|",
         "{reward_chance}",
         "%chance%",
-    )
+    ]
 
     private val BUILTIN_PERCENT_TOKENS = setOf(
         "%chance%",
@@ -165,30 +165,19 @@ object RewardPlaceholders {
         rollCtx: RollContext = RollContext.DEFAULT,
     ): RewardPlaceholderValues {
         val chance = RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId, rollCtx))
-        val baseChance = if (rollCtx === RollContext.DEFAULT) {
-            chance
-        } else {
-            RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId, RollContext.DEFAULT))
-        }
-        val weight = formatWeight(reward.weight)
-        val rawWeight = reward.weight.toString()
-        val rarityDisplay = crate.tiers[reward.rarity]?.displayName ?: reward.rarity
         val pWins = rollCtx.playerWins[rewardId] ?: 0
         val gWins = rollCtx.globalWins[rewardId] ?: 0
-        val remaining = remainingWinsText(reward, pWins, gWins)
-        val obtainable = RewardRoller.isObtainable(crate, rewardId, rollCtx)
-
         val base = RewardPlaceholderValues(
             crateId = crateId,
             crateName = crateDisplayName,
             rewardId = rewardId,
             displayName = rewardId,
             chance = chance,
-            baseChance = baseChance,
-            weight = weight,
-            rawWeight = rawWeight,
+            baseChance = if (rollCtx === RollContext.DEFAULT) chance else RewardRoller.formatPercent(RewardRoller.probabilityPercent(crate, rewardId, RollContext.DEFAULT)),
+            weight = formatWeight(reward.weight),
+            rawWeight = reward.weight.toString(),
             rarityId = reward.rarity,
-            rarityDisplay = rarityDisplay,
+            rarityDisplay = crate.tiers[reward.rarity]?.displayName ?: reward.rarity,
             amount = reward.displayItem.amount,
             guaranteed = reward.guaranteed,
             fallbackOnly = reward.fallbackOnly,
@@ -197,13 +186,11 @@ object RewardPlaceholders {
             maxWins = reward.maxWins,
             globalWins = gWins,
             globalMaxWins = reward.globalMaxWins,
-            remainingWins = remaining,
-            obtainable = obtainable,
+            remainingWins = remainingWinsText(reward, pWins, gWins),
+            obtainable = RewardRoller.isObtainable(crate, rewardId, rollCtx),
         )
         // Resolve built-in tokens inside display-item.name once without `{displayname}` so a name cannot reference itself.
-        val rawName = reward.displayItem.name ?: rewardId
-        val resolvedName = base.setPlaceholders(rawName, "", includeDisplayName = false)
-        return base.copy(displayName = resolvedName)
+        return base.copy(displayName = base.setPlaceholders(reward.displayItem.name ?: rewardId, "", includeDisplayName = false))
     }
 
     /** Single-pass replacement for legacy `%token%` keys without re-scanning substituted values. */
@@ -224,14 +211,8 @@ object RewardPlaceholders {
 
     /** True when [spec] uses per-player reward tokens (such as `{wins}`) or external PlaceholderAPI tokens (`%...%`). */
     fun hasPerPlayerTokens(spec: CrateItem, checkPapi: Boolean): Boolean {
-        fun check(s: String): Boolean {
-            if (PLAYER_DEPENDENT_TOKENS.any { it in s }) return true
-            if (checkPapi && hasExternalPapiToken(s)) return true
-            return false
-        }
-        return check(spec.material) ||
-            (spec.name != null && check(spec.name)) ||
-            spec.lore.any(::check)
+        fun check(s: String): Boolean = PLAYER_DEPENDENT_TOKENS.any { it in s } || (checkPapi && hasExternalPapiToken(s))
+        return check(spec.material) || (spec.name != null && check(spec.name)) || spec.lore.any(::check)
     }
 
     /** True when [spec] references `{chance}` or `%chance%`, which vary per player when luck or win caps apply. */

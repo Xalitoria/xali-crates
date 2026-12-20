@@ -2,9 +2,8 @@ package mc.xalitoria.crates.paper
 
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
-import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.strings.SafeFiller
 import mc.xalitoria.crates.paper.data.config.ConfigFiles
-import mc.xalitoria.crates.paper.data.config.MainConfig
 import mc.xalitoria.crates.paper.data.config.MessageConfig
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.KeySource
@@ -35,7 +34,7 @@ class KeyRulesTest {
 
     @Test
     fun `selectSpendKey obeys all KeySource modes and accepted-keys order`() {
-        val ids = listOf("vote", "master")
+        val ids = ["vote", "master"]
 
         // PHYSICAL_FIRST: prefers physical (following accepted-keys order), falls back to virtual.
         assertEquals("vote" to false, KeyRules.selectSpendKey(KeySource.PHYSICAL_FIRST, ids, mapOf("vote" to 1, "master" to 2), mapOf("vote" to 5)))
@@ -58,7 +57,7 @@ class KeyRulesTest {
 
     @Test
     fun `planBatchKeys respects KeySource ordering, caps, and exclusions`() {
-        val ids = listOf("vote", "master")
+        val ids = ["vote", "master"]
         val phys = mapOf("vote" to 2, "master" to 3)
         val virt = mapOf("vote" to 4, "master" to 1)
 

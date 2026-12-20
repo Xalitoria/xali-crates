@@ -1,8 +1,8 @@
 // Resource Pack, Minecraft Version & Nexo/Oraxen/ItemsAdder Glyph Browser tab.
 
 import { el } from './form.js'
-import { assetSettings, configureRenderer, loadResourcePack, PACK_FORMATS, renderEnv } from './renderer.js'
-import { isSafeEndpoint } from './source.js'
+import { assetSettings, bumpPackGen, configureRenderer, currentPackGen, loadResourcePack, PACK_FORMATS, packLoadSignal, renderEnv } from './renderer.js'
+import { fetchSafePackBlob, validatePackUrl } from './shared/net.js'
 import { mcTextCanvas } from './shared/textpreview.js'
 
 export class PackTab {
@@ -14,6 +14,13 @@ export class PackTab {
     this.glyphFilter = ''
     this.packStatus = ''
     this.packUrlInput = ''
+    this._statusSeq = 0
+  }
+
+  /** Clears transient pack status and supersedes earlier in-flight status writes. */
+  clearStatus() {
+    this._statusSeq++
+    this.packStatus = ''
   }
 
   render() {
@@ -26,13 +33,17 @@ export class PackTab {
       onChange: async () => {
         const file = fileInput.files?.[0]
         if (!file) return
+        const seq = ++this._statusSeq
         this.packStatus = `Reading ${file.name}…`
         this.onUpdate()
+        const preLoadGen = currentPackGen()
         try {
-          await loadResourcePack(file, file.name)
-          this.packStatus = this.describeLoadedPack()
+          const loaded = await loadResourcePack(file, file.name)
+          if (!loaded || seq !== this._statusSeq) return
+          this.packStatus = ''
           this.onToast?.(`Loaded resource pack: ${file.name}`)
         } catch (err) {
+          if (seq !== this._statusSeq || currentPackGen() !== preLoadGen + 1) return
           this.packStatus = `Could not read pack: ${err.message}`
         }
         this.onUpdate()
@@ -43,26 +54,41 @@ export class PackTab {
       type: 'text',
       placeholder: 'https://…/pack.zip (host must send CORS headers)',
       value: this.packUrlInput,
+      'data-field-key': 'pack.url',
+      'data-transient': 'true',
       style: 'flex:1;min-width:220px',
       onInput: (e) => { this.packUrlInput = e.target.value },
     })
 
     const loadUrl = async () => {
+      const seq = ++this._statusSeq
       const url = this.packUrlInput.trim()
-      if (!isSafeEndpoint(url)) {
-        this.packStatus = 'URL must use https:// (or http://localhost).'
+      let target
+      try {
+        target = validatePackUrl(url)
+      } catch (err) {
+        this.packStatus = err.message
         this.onUpdate()
         return
       }
+      let startGen = bumpPackGen()
+      const signal = packLoadSignal()
+      let preLoadGen = null
       this.packStatus = 'Downloading resource pack…'
       this.onUpdate()
       try {
-        const res = await fetch(url)
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        await loadResourcePack(await res.blob(), new URL(url).host)
-        this.packStatus = this.describeLoadedPack()
+        const blob = await fetchSafePackBlob(target.href, { signal })
+        if (seq !== this._statusSeq || currentPackGen() !== startGen) return
+        preLoadGen = startGen
+        const loaded = await loadResourcePack(blob, target.host)
+        if (!loaded || seq !== this._statusSeq) return
+        this.packStatus = ''
         this.onToast?.('Loaded resource pack from URL')
       } catch (err) {
+        if (preLoadGen !== null && currentPackGen() === preLoadGen + 1) {
+          startGen = currentPackGen()
+        }
+        if (seq !== this._statusSeq || currentPackGen() !== startGen) return
         this.packStatus = `Download failed: ${err.message}`
       }
       this.onUpdate()
@@ -72,10 +98,12 @@ export class PackTab {
       this.hasServer() ? el('button', {
         class: 'small primary',
         onClick: async () => {
+          const seq = ++this._statusSeq
           this.packStatus = 'Fetching pack from server…'
           this.onUpdate()
           const msg = await this.reloadServerPack()
-          this.packStatus = msg || this.describeLoadedPack()
+          if (seq !== this._statusSeq) return
+          this.packStatus = msg || ''
           this.onUpdate()
         },
       }, 'Load from server') : null,
@@ -83,6 +111,7 @@ export class PackTab {
       renderEnv.pack ? el('button', {
         class: 'small danger',
         onClick: () => {
+          this._statusSeq++
           renderEnv.packLabel = ''
           renderEnv.packSummary = null
           renderEnv.fontIndex = null
@@ -129,6 +158,8 @@ export class PackTab {
       type: 'text',
       placeholder: 'Search glyphs by name or plugin…',
       value: this.glyphFilter,
+      'data-field-key': 'pack.glyph-filter',
+      'data-transient': 'true',
       style: 'max-width:300px',
     })
     const grid = el('div', { class: 'glyph-grid' })
@@ -176,7 +207,8 @@ export class PackTab {
   }
 
   describeLoadedPack() {
-    if (!renderEnv.pack || !renderEnv.packSummary) return ''
+    if (!renderEnv.pack) return ''
+    if (!renderEnv.packSummary) return renderEnv.packLabel || 'Pack'
     const s = renderEnv.packSummary
     const fmt = s.packFormat ? ` · pack_format ${s.packFormat}` : ''
     const ov = s.overlays ? ` · ${s.overlays} overlays` : ''

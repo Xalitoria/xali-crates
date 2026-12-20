@@ -25,7 +25,7 @@ class CrateEditingTest {
         CrateRegistry.yaml.decodeFromString(CrateConfig.serializer(), Files.readString(dir.resolve("$id.yml")))
 
     @Test
-    fun aChangeIsMadeToTheFileAsItIsNow(@TempDir dir: Path) {
+    fun `a change is made to the file as it is now`(@TempDir dir: Path) {
         val store = store(dir)
         store.create("a", CrateConfig(displayName = "first"))
         // Edited by hand after it was loaded.
@@ -38,7 +38,7 @@ class CrateEditingTest {
     }
 
     @Test
-    fun whatWouldNotLoadIsNotWritten(@TempDir dir: Path) {
+    fun `what would not load is not written`(@TempDir dir: Path) {
         val store = store(dir)
         store.create("a", CrateConfig())
         changes.clear()
@@ -51,7 +51,7 @@ class CrateEditingTest {
     }
 
     @Test
-    fun aBrokenFileIsNeverWrittenOver(@TempDir dir: Path) {
+    fun `a broken file is never written over`(@TempDir dir: Path) {
         val file = dir.resolve("a.yml")
         Files.writeString(file, "enabled: [oops\n")
         val store = store(dir)
@@ -62,7 +62,7 @@ class CrateEditingTest {
     }
 
     @Test
-    fun copyingAndDeleting(@TempDir dir: Path) {
+    fun `copying and deleting`(@TempDir dir: Path) {
         val store = store(dir)
         store.create("a", CrateConfig(displayName = "A"))
 
@@ -78,7 +78,7 @@ class CrateEditingTest {
     }
 
     @Test
-    fun rewardsAreReorderedAndNamedApart() {
+    fun `rewards are reordered and named apart`() {
         val crate = CrateConfig(rewards = linkedMapOf("a" to RewardConfig(), "b" to RewardConfig(), "c" to RewardConfig()))
 
         assertEquals(["b", "a", "c"], CrateEditorManager.move(crate, "a", 1).rewards.keys.toList())

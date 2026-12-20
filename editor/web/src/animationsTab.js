@@ -1,138 +1,39 @@
 // Interactive 9xN custom stage-based animation editor with live Minecraft item icons,
 // drag-painting, right-click erasing, stage reordering, quick grid tools, and live playback preview.
 
+import {
+  BUILTIN_ENGINE_META,
+  BUILTIN_SECTION_KEYS,
+  colorForSymbol,
+  normalizeStageGrid,
+  previewInventoryTitle,
+  previewItemForSymbol,
+  repeatStageOf,
+  stageRows,
+  symbolRoles,
+} from './animationHelpers.js'
+import { buildChestGrid, buildEngineCards } from './animationViews.js'
+import { isSafeId } from './check.js'
 import { el, renderObjectForm } from './form.js'
-import { confirmModal, promptModal } from './modal.js'
 import { renderEnv, renderItemCanvas, renderItemIcon } from './renderer.js'
 import { defaultObject, starterAnimation } from './schema.js'
+import { confirmModal, promptModal } from './shared/modal.js'
 import { renderMcTextCanvas } from './shared/textpreview.js'
+import { isPlainObject, isSafeKey, ownPlain, safeText } from './shared/util.js'
 
-const ID_RE = /^[a-z0-9_-]{1,64}$/
-
-const BUILTIN_ENGINE_META = {
-  OPEN_CHEST: { key: 'open-chest', typeName: 'OpenChestConfig', title: 'Open Chest Settings', desc: 'World-space chest lid opening with rising floating reward items.' },
-  ROULETTE: { key: 'roulette', typeName: 'RouletteConfig', title: 'Roulette Settings', desc: 'Cycling border panes with a spinning reward in the center slot.' },
-  CSGO: { key: 'csgo', typeName: 'CsgoConfig', title: 'CS:GO Reel Settings', desc: 'Horizontal scrolling reward reel across row 2 with winner indicators.' },
-  SLOT_MACHINE: { key: 'slot-machine', typeName: 'SlotMachineConfig', title: 'Slot Machine Settings', desc: 'Three-reel vertical spinner locking in sequentially.' },
-  MATCH: { key: 'match', typeName: 'MatchConfig', title: 'Match Scratch-Card Settings', desc: 'Interactive tile-matching grid where matching tiles wins.' },
-  CHOOSE: { key: 'choose', typeName: 'ChooseConfig', title: 'Choose Reward Settings', desc: 'Pick-your-own reward GUI displaying eligible rewards directly.' },
-  MENU: { key: 'menu', typeName: 'MenuAnimConfig', title: 'Menu Reveal Settings', desc: 'Instant chest menu revealing rolled rewards at once.' },
-  ENCLOSE: { key: 'enclose', typeName: 'EncloseConfig', title: 'Enclose Settings', desc: 'Progressively closes outer slots inward until final reward(s) remain.' },
-  DISCOVER: { key: 'discover', typeName: 'DiscoverConfig', title: 'Discover Settings', desc: 'Interactive pick-your-chests animation revealing selected rewards.' },
-  DISCOVER_EULA: { key: 'discover', typeName: 'DiscoverConfig', title: 'Discover (EULA) Settings', desc: 'Interactive pick-your-chests animation hiding unselected slots on reveal.' },
-  EXTENSION: { key: null, typeName: null, title: 'Extension Animation', desc: 'Delegates to a code extension animation (namespace:name) with optional settings.' },
-}
-const BUILTIN_SECTION_KEYS = ['extension', 'settings', 'open-chest', 'roulette', 'csgo', 'slot-machine', 'match', 'choose', 'menu', 'enclose', 'discover']
-
-const ROLE_COLORS = {
-  air: '#555a66',
-  reward: '#e2b453',
-  'random-filler': '#607d8b',
-  'closed-select': '#5fc27b',
-  'open-select': '#4dd0e1',
-  'reveal-reward': '#ff9800',
-  'selected-reward': '#f06292',
-  'next-stage': '#5b9dff',
-}
-
-const ROLE_PREVIEW_ITEMS = {
-  reward: { material: 'diamond' },
-  'closed-select': { material: 'ender_chest' },
-  'open-select': { material: 'chest' },
-  'reveal-reward': { material: 'nether_star' },
-  'selected-reward': { material: 'emerald' },
-  'next-stage': { material: 'arrow' },
-}
-
-function symbolRoles(anim) {
-  const s = anim?.symbols ?? {}
-  return {
-    air: s.air ?? 'A',
-    reward: s.reward ?? 'R',
-    'random-filler': s['random-filler'] ?? 'RF',
-    'closed-select': s['closed-select'] ?? 'RS',
-    'open-select': s['open-select'] ?? 'OS',
-    'reveal-reward': s['reveal-reward'] ?? 'RR',
-    'selected-reward': s['selected-reward'] ?? 'SR',
-    'next-stage': s['next-stage'] ?? 'NS',
-  }
-}
-
-function roleForSymbol(sym, anim) {
-  const roles = symbolRoles(anim)
-  for (const [role, code] of Object.entries(roles)) {
-    if (sym === code) return role
-  }
-  return null
-}
-
-function colorForSymbol(sym, anim) {
-  const role = roleForSymbol(sym, anim)
-  if (role && ROLE_COLORS[role]) return ROLE_COLORS[role]
-  const rewardSym = symbolRoles(anim).reward
-  if (sym.startsWith(rewardSym) && sym.length > rewardSym.length) return '#c89bff'
-  const mat = String(anim?.fillers?.[sym]?.material ?? '').toLowerCase()
-  if (mat.includes('purple')) return '#8e44ad'
-  if (mat.includes('magenta')) return '#c2185b'
-  if (mat.includes('red')) return '#c62828'
-  if (mat.includes('blue') || mat.includes('cyan')) return '#1976d2'
-  if (mat.includes('lime') || mat.includes('green')) return '#2e7d32'
-  if (mat.includes('yellow') || mat.includes('gold')) return '#f9a825'
-  if (mat.includes('orange')) return '#ef6c00'
-  if (mat.includes('black')) return '#22252c'
-  if (mat.includes('white')) return '#cfd8dc'
-  return '#5c6bc0'
-}
-
-function previewItemForSymbol(sym, anim) {
-  if (anim?.fillers?.[sym]) return anim.fillers[sym]
-  const role = roleForSymbol(sym, anim)
-  if (role === 'closed-select' && anim?.['closed-select-item']) return anim['closed-select-item']
-  if (role === 'reveal-reward' && anim?.['reveal-item']) return anim['reveal-item']
-  if (role === 'next-stage' && anim?.['next-stage-item']) return anim['next-stage-item']
-  if (role && ROLE_PREVIEW_ITEMS[role]) return ROLE_PREVIEW_ITEMS[role]
-  const rewardSym = symbolRoles(anim).reward
-  if (sym.startsWith(rewardSym) && sym.length > rewardSym.length) return { material: 'gold_ingot' }
-  return null
-}
-
-function normalizeStageGrid(stage, rows, air) {
-  return Array.from({ length: rows }, (_, r) => {
-    const line = stage?.grid?.[r] ?? Array(9).fill(air).join(',')
-    const cols = String(line).split(',').map((s) => s.trim())
-    while (cols.length < 9) cols.push(air)
-    return cols.slice(0, 9)
-  })
-}
-
-function previewInventoryTitle(stage, repeatTarget, anim, activeId, stageIndex, totalStages) {
-  const custom = stage?.['inventory-title']
-    ?? (repeatTarget ? repeatTarget['inventory-title'] : null)
-    ?? anim?.['inventory-title']
-    ?? null
-  if (custom === null || custom === undefined) {
-    const rep = Number(stage?.['repeat-stage'] ?? 0)
-    return rep > 0
-      ? `Stage ${stageIndex + 1} (↺#${rep}) · ${activeId}`
-      : `Stage ${stageIndex + 1} · ${activeId}`
-  }
-  return String(custom)
-    .replaceAll('%crate%', activeId)
-    .replaceAll('%cratename%', activeId)
-    .replaceAll('%crate_id%', activeId)
-    .replaceAll('%player%', 'Player')
-    .replaceAll('%name%', 'Player')
-    .replaceAll('%stage%', String(stageIndex + 1))
-    .replaceAll('%stages%', String(totalStages))
-}
+const getAnim = (store, id) => (id && isSafeKey(id) ? ownPlain(store.animations, id) : null)
 
 export class AnimationsTab {
-  constructor({ schema, store, getInfo, onDeleteRemote, onToast }) {
+  constructor({ schema, store, getInfo, onDeleteRemote, onToast, onCommitFields = null, getSessionToken = null, isSessionCurrent = null, isReservedId = null }) {
     this.schema = schema
     this.store = store
     this.getInfo = getInfo
     this.onDeleteRemote = onDeleteRemote
     this.onToast = onToast
+    this.onCommitFields = onCommitFields
+    this.getSessionToken = getSessionToken
+    this.isSessionCurrent = isSessionCurrent
+    this.isReservedId = isReservedId
     this.stageIndex = 0
     this.brush = 'R'
     this.paintSym = null
@@ -145,11 +46,13 @@ export class AnimationsTab {
   }
 
   jumpToPath(path) {
+    this.onCommitFields?.()
     this.stopPlayback()
     const m = String(path ?? '').match(/^stages\[(\d+)\]/)
     if (m) {
       const idx = Number(m[1])
-      const stages = this.store.activeDocument()?.stages ?? []
+      const rawStages = this.store.activeDocument()?.stages
+      const stages = Array.isArray(rawStages) ? rawStages : []
       if (idx >= 0 && idx < stages.length) this.stageIndex = idx
     }
     this.store.emit()
@@ -165,8 +68,10 @@ export class AnimationsTab {
 
   selectStage(index) {
     this.stopPlayback()
+    this.onCommitFields?.()
     const animId = this.live?.activeId ?? (this.store.active.kind === 'animation' ? this.store.active.id : null)
-    const stages = animId ? (this.store.animations[animId]?.stages ?? []) : []
+    const rawStages = getAnim(this.store, animId)?.stages
+    const stages = Array.isArray(rawStages) ? rawStages : []
     if (stages.length === 0) return
     this.stageIndex = Math.max(0, Math.min(index, stages.length - 1))
     this.syncLiveView({ syncForm: true })
@@ -185,11 +90,11 @@ export class AnimationsTab {
 
   paintSlot(activeId, r, c, sym, shiftKey, readOnly) {
     if (readOnly) return
-    const anim = this.store.animations[activeId]
-    const stage = anim?.stages?.[this.stageIndex]
-    if (!anim || !stage || Number(stage['repeat-stage'] ?? 0) > 0) return
-    const rows = Math.max(1, Math.min(6, Math.floor((anim['inventory-size'] ?? 27) / 9)))
-    const air = anim.symbols?.air || 'A'
+    const anim = getAnim(this.store, activeId)
+    const stage = Array.isArray(anim?.stages) ? anim.stages[this.stageIndex] : null
+    if (!anim || !isPlainObject(stage) || repeatStageOf(stage) > 0) return
+    const rows = stageRows(anim)
+    const air = symbolRoles(anim).air
     const normalizedGrid = normalizeStageGrid(stage, rows, air)
     if (this.playing) {
       this.stopPlayback()
@@ -206,7 +111,7 @@ export class AnimationsTab {
       const st = a.stages?.[targetIdx]
       if (!st) return
       if (shiftKey) {
-        const list = new Set(st['reward-slots'] ?? [])
+        const list = new Set(Array.isArray(st['reward-slots']) ? st['reward-slots'] : [])
         if (list.has(coord)) list.delete(coord)
         else list.add(coord)
         st['reward-slots'] = [...list]
@@ -223,9 +128,9 @@ export class AnimationsTab {
     const readOnly = Boolean(info?.readOnly)
     const ids = Object.keys(this.store.animations).sort()
     const activeId = this.store.active.kind === 'animation' ? this.store.active.id : ids[0]
-    const anim = activeId ? this.store.animations[activeId] : null
-    const animType = String(anim?.type ?? 'STAGES').toUpperCase()
-    const engineMeta = BUILTIN_ENGINE_META[animType] ?? null
+    const anim = getAnim(this.store, activeId)
+    const animType = safeText(anim?.type, 'STAGES').toUpperCase()
+    const engineMeta = Object.hasOwn(BUILTIN_ENGINE_META, animType) ? BUILTIN_ENGINE_META[animType] : null
     const root = el('div', { class: engineMeta ? 'workspace' : 'workspace three-col' })
     const paletteButtons = []
 
@@ -242,16 +147,16 @@ export class AnimationsTab {
       const a = this.store.animations[id]
       const active = this.store.active.kind === 'animation' && this.store.active.id === id
       const dirty = this.store.isDirty('animation', id)
-      const t = String(a?.type ?? 'STAGES').toUpperCase()
+      const t = safeText(a?.type, 'STAGES').toUpperCase()
       const metaText = t === 'STAGES'
-        ? `${a?.['inventory-size'] ?? 27} slots · ${(a?.stages ?? []).length} stages`
+        ? `${safeText(a?.['inventory-size'], '27')} slots · ${(Array.isArray(a?.stages) ? a.stages : []).length} stages`
         : t === 'EXTENSION'
-          ? (a?.extension ? `ext: ${a.extension}` : 'extension animation')
+          ? (safeText(a?.extension) ? `ext: ${safeText(a.extension)}` : 'extension animation')
           : `${t.toLowerCase().replaceAll('_', '-')} engine`
       const tagLabel = t === 'STAGES' ? 'STAGES' : (t === 'EXTENSION' ? 'EXT' : 'ENGINE')
       body.append(el('button', {
         class: `doc-row${active ? ' active' : ''}`,
-        onClick: () => { this.stopPlayback(); this.stageIndex = 0; this.store.select('animation', id) },
+        onClick: () => { this.onCommitFields?.(); this.stopPlayback(); this.stageIndex = 0; this.store.select('animation', id) },
       },
         el('div', { style: 'min-width:0;flex:1' },
           el('div', { style: 'font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, id, dirty ? el('span', { class: 'dirty' }, ' •') : ''),
@@ -262,31 +167,33 @@ export class AnimationsTab {
     }
 
     if (anim) {
-      if (this.store.active.kind !== 'animation' || this.store.active.id !== activeId) {
-        this.store.active = { kind: 'animation', id: activeId }
-      }
       if (!engineMeta) {
         body.append(el('div', { class: 'side-head', style: 'margin:8px -8px 4px;border-top:1px solid var(--line)' }, el('h3', {}, 'Symbol Brush')))
         const palette = el('div', { class: 'palette' })
-        const syms = anim.symbols ?? {}
+        const syms = isPlainObject(anim.symbols) ? anim.symbols : {}
+        const roles = symbolRoles(anim)
+        const rewardSyms = Array.isArray(syms['reward-symbols'])
+          ? syms['reward-symbols'].filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim())
+          : ['R1']
         const builtins = [
-          [syms.air || 'A', 'Empty (Air)'],
-          [syms['random-reward'] || 'R', 'Random Reward'],
-          ...(syms['reward-symbols'] ?? ['R1']).map((s) => [s, 'Persistent Reward']),
-          [syms['random-filler'] || 'RF', 'Random Filler'],
-          [syms['select-reward'] || 'RS', 'Select Mystery'],
-          [syms['open-selected-reward'] || 'OS', 'Open Selected'],
-          [syms['reveal-reward'] || 'RR', 'Reveal Click'],
-          [syms['selected-reveal-reward'] || 'SR', 'Revealed Slot'],
-          [syms['next-stage'] || 'NS', 'Next Stage Button'],
+          [roles.air, 'Empty (Air)'],
+          [roles['random-reward'], 'Random Reward'],
+          ...rewardSyms.map((s) => [s, 'Persistent Reward']),
+          [roles['random-filler'], 'Random Filler'],
+          [roles['select-reward'], 'Select Mystery'],
+          [roles['open-selected-reward'], 'Open Selected'],
+          [roles['reveal-reward'], 'Reveal Click'],
+          [roles['selected-reveal-reward'], 'Revealed Slot'],
+          [roles['next-stage'], 'Next Stage Button'],
         ]
         for (const [sym, label] of builtins) {
           const btn = this.paletteButton(sym, label, anim)
           paletteButtons.push({ sym, el: btn })
           palette.append(btn)
         }
-        for (const [sym, item] of Object.entries(anim.fillers ?? {})) {
-          const btn = this.paletteButton(sym, item?.material || 'filler', anim)
+        const fillers = isPlainObject(anim.fillers) ? anim.fillers : {}
+        for (const [sym, item] of Object.entries(fillers)) {
+          const btn = this.paletteButton(sym, safeText(item?.material) || 'filler', anim)
           paletteButtons.push({ sym, el: btn })
           palette.append(btn)
         }
@@ -317,17 +224,29 @@ export class AnimationsTab {
       ? el('button', {
           class: 'small danger',
           onClick: async () => {
+            this.onCommitFields?.()
+            if (!getAnim(this.store, activeId)) return
+            const curInfo = this.getInfo?.()
+            if (curInfo?.readOnly) return
+            const localOnly = Boolean(curInfo?.shared || curInfo?.ipVerified === false)
+            const session = this.getSessionToken?.() ?? null
             const ok = await confirmModal({
               title: `Delete animation '${activeId}'?`,
-              message: `This removes animations/${activeId}.yml (provided engine ids fall back to config.yml defaults and can be restored with /xalicrates animations reset).`,
-              confirmText: 'Delete Animation',
+              message: localOnly
+                ? `This removes animations/${activeId}.yml from your browser view only. Shared/unverified sessions cannot delete files on the server.`
+                : `This removes animations/${activeId}.yml (provided engine ids fall back to config.yml defaults and can be restored with /xalicrates animations reset).`,
+              confirmText: localOnly ? 'Remove Locally' : 'Delete Animation',
               danger: true,
             })
             if (!ok) return
+            if (session && this.isSessionCurrent && !this.isSessionCurrent(session)) return
             this.stopPlayback()
-            await this.onDeleteRemote?.('animation', activeId)
+            const outcome = this.onDeleteRemote ? await this.onDeleteRemote('animation', activeId, session) : 'standalone'
+            if (outcome === false) return
+            if (session && this.isSessionCurrent && !this.isSessionCurrent(session)) return
+            if (!Object.hasOwn(this.store.animations, activeId)) return
             this.store.deleteAnimation(activeId)
-            this.onToast?.(`Deleted animation '${activeId}'`)
+            this.onToast?.(outcome === 'local' ? `Removed animation '${activeId}' locally (server file unchanged)` : `Deleted animation '${activeId}'`)
           },
         }, 'Delete')
       : null
@@ -337,67 +256,14 @@ export class AnimationsTab {
 
     if (engineMeta) {
       this.live = null
-      center.append(el('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap' },
-        el('div', {},
-          el('div', { style: 'font-size:18px;font-weight:700' }, activeId),
-          el('div', { class: 'muted mono', style: 'font-size:12px' }, `animations/${activeId}.yml · ${engineMeta.desc}`),
-        ),
-        el('div', { style: 'flex:1' }),
-        duplicateBtn,
-        deleteBtn,
-      ))
-
-      const headerKeys = animType === 'EXTENSION' ? ['type', 'inventory-title', 'extension', 'settings'] : ['type', 'inventory-title']
-      center.append(el('div', { class: 'card' },
-        el('div', { class: 'card-head' }, el('h3', {}, animType === 'EXTENSION' ? 'Extension Animation' : 'Animation Engine & Title')),
-        renderObjectForm({
-          schema: this.schema,
-          typeName: 'AnimationConfig',
-          value: anim,
-          readOnly,
-          ctx: animCtx,
-          onlyKeys: headerKeys,
-          onChange: (next) => mutate((a) => {
-            const nextType = String(next.type ?? 'STAGES').toUpperCase()
-            a.type = nextType
-            a['inventory-title'] = next['inventory-title']
-            if (nextType === 'EXTENSION') {
-              a.extension = next.extension ?? a.extension ?? ''
-              a.settings = next.settings ?? a.settings ?? {}
-            } else if (nextType === 'STAGES' && (!Array.isArray(a.stages) || a.stages.length === 0)) {
-              const seed = starterAnimation()
-              a['inventory-size'] = a['inventory-size'] ?? seed['inventory-size']
-              a.fillers = a.fillers ?? seed.fillers
-              a.stages = seed.stages
-            } else if (BUILTIN_ENGINE_META[nextType]?.key) {
-              const m = BUILTIN_ENGINE_META[nextType]
-              if (!a[m.key]) a[m.key] = defaultObject(this.schema, m.typeName)
-            }
-          }),
-        }),
-      ))
-
-      if (engineMeta.key && engineMeta.typeName) {
-        center.append(el('div', { class: 'card' },
-          el('div', { class: 'card-head' }, el('h3', {}, engineMeta.title)),
-          renderObjectForm({
-            schema: this.schema,
-            typeName: engineMeta.typeName,
-            value: anim[engineMeta.key] ?? defaultObject(this.schema, engineMeta.typeName),
-            readOnly,
-            ctx: animCtx,
-            onChange: (nextCfg) => mutate((a) => { a[engineMeta.key] = nextCfg }),
-          }),
-        ))
-      }
-
+      center.append(...buildEngineCards({ schema: this.schema, anim, animType, activeId, engineMeta, animCtx, readOnly, duplicateBtn, deleteBtn, mutate }))
       root.append(center)
       return root
     }
 
-    const stages = anim.stages ?? []
+    const stages = Array.isArray(anim.stages) ? anim.stages : []
     if (this.stageIndex >= stages.length) this.stageIndex = Math.max(0, stages.length - 1)
-    const rows = Math.max(1, Math.min(6, Math.floor((anim['inventory-size'] ?? 27) / 9)))
+    const rows = stageRows(anim)
 
     // Header bar with playback controls
     const playBtn = el('button', {
@@ -423,12 +289,14 @@ export class AnimationsTab {
     const strip = el('div', { class: 'stage-strip' })
     const stagePills = []
     stages.forEach((st, i) => {
-      const rep = st?.['repeat-stage'] > 0 ? ` ↺${st['repeat-stage']}×${st['repeat-times'] ?? 1}` : ''
+      if (!isPlainObject(st)) return
+      const repNum = repeatStageOf(st)
+      const rep = repNum > 0 ? ` ↺${repNum}×${safeText(st['repeat-times'], '1')}` : ''
       const pill = el('button', {
         class: `stage-pill${i === this.stageIndex ? ' active' : ''}`,
         onClick: () => this.selectStage(i),
       }, `Stage ${i + 1}${rep}`)
-      stagePills.push(pill)
+      stagePills.push({ index: i, el: pill })
       strip.append(pill)
     })
 
@@ -439,14 +307,16 @@ export class AnimationsTab {
         class: 'small',
         onClick: () => {
           this.stopPlayback()
-          const currentAnim = this.store.animations[activeId]
+          this.onCommitFields?.()
+          const currentAnim = getAnim(this.store, activeId)
           if (!currentAnim) return
-          const currentRows = Math.max(1, Math.floor((currentAnim['inventory-size'] ?? 27) / 9))
-          const air = currentAnim.symbols?.air || 'A'
+          const currentRows = stageRows(currentAnim)
+          const air = symbolRoles(currentAnim).air
           const blankRow = Array(9).fill(air).join(',')
-          this.stageIndex = (currentAnim.stages ?? []).length
+          const curStages = Array.isArray(currentAnim.stages) ? currentAnim.stages : []
+          this.stageIndex = curStages.length
           mutate((a) => {
-            a.stages = a.stages ?? []
+            a.stages = Array.isArray(a.stages) ? a.stages : []
             a.stages.push({ grid: Array(currentRows).fill(blankRow), 'stay-ticks': a['default-frame-ticks'] ?? 4, 'reset-rewards': [], 'reward-slots': [] })
           })
         },
@@ -458,6 +328,7 @@ export class AnimationsTab {
           disabled: this.stageIndex <= 0,
           onClick: () => {
             this.stopPlayback()
+            this.onCommitFields?.()
             const idx = this.stageIndex
             if (idx <= 0) return
             this.stageIndex = idx - 1
@@ -471,8 +342,9 @@ export class AnimationsTab {
           disabled: this.stageIndex >= stages.length - 1,
           onClick: () => {
             this.stopPlayback()
+            this.onCommitFields?.()
             const idx = this.stageIndex
-            const count = this.store.animations[activeId]?.stages?.length ?? 0
+            const count = getAnim(this.store, activeId)?.stages?.length ?? 0
             if (idx >= count - 1) return
             this.stageIndex = idx + 1
             mutate((a) => { ;[a.stages[idx + 1], a.stages[idx]] = [a.stages[idx], a.stages[idx + 1]] })
@@ -483,8 +355,9 @@ export class AnimationsTab {
           class: 'small',
           onClick: () => {
             this.stopPlayback()
+            this.onCommitFields?.()
             const idx = this.stageIndex
-            const curStage = this.store.animations[activeId]?.stages?.[idx]
+            const curStage = getAnim(this.store, activeId)?.stages?.[idx]
             if (!curStage) return
             this.stageIndex = idx + 1
             mutate((a) => { a.stages.splice(idx + 1, 0, structuredClone(curStage)) })
@@ -495,8 +368,9 @@ export class AnimationsTab {
             class: 'small danger',
             onClick: () => {
               this.stopPlayback()
+              this.onCommitFields?.()
               const idx = this.stageIndex
-              const count = this.store.animations[activeId]?.stages?.length ?? 0
+              const count = getAnim(this.store, activeId)?.stages?.length ?? 0
               if (count <= 1) return
               this.stageIndex = Math.max(0, idx - 1)
               mutate((a) => { a.stages.splice(idx, 1) })
@@ -529,11 +403,11 @@ export class AnimationsTab {
             class: 'small',
             onClick: () => {
               this.stopPlayback()
-              const currentAnim = this.store.animations[activeId]
-              const st = currentAnim?.stages?.[this.stageIndex]
-              if (!currentAnim || !st) return
-              const currentRows = Math.max(1, Math.min(6, Math.floor((currentAnim['inventory-size'] ?? 27) / 9)))
-              const air = currentAnim.symbols?.air || 'A'
+              const currentAnim = getAnim(this.store, activeId)
+              const st = Array.isArray(currentAnim?.stages) ? currentAnim.stages[this.stageIndex] : null
+              if (!currentAnim || !isPlainObject(st)) return
+              const currentRows = stageRows(currentAnim)
+              const air = symbolRoles(currentAnim).air
               const g = normalizeStageGrid(st, currentRows, air)
               for (let r = 0; r < currentRows; r++) {
                 for (let c = 0; c < 9; c++) {
@@ -548,10 +422,10 @@ export class AnimationsTab {
             class: 'small',
             onClick: () => {
               this.stopPlayback()
-              const currentAnim = this.store.animations[activeId]
-              if (!currentAnim?.stages?.[this.stageIndex]) return
-              const currentRows = Math.max(1, Math.min(6, Math.floor((currentAnim['inventory-size'] ?? 27) / 9)))
-              const air = currentAnim.symbols?.air || 'A'
+              const currentAnim = getAnim(this.store, activeId)
+              if (!Array.isArray(currentAnim?.stages) || !isPlainObject(currentAnim.stages[this.stageIndex])) return
+              const currentRows = stageRows(currentAnim)
+              const air = symbolRoles(currentAnim).air
               const targetIdx = this.stageIndex
               mutate((a) => {
                 if (a.stages?.[targetIdx]) {
@@ -564,57 +438,14 @@ export class AnimationsTab {
         stageCard.append(gridTools)
       }
 
-      chestTitleWrap = el('span', { class: 'mc-canvas-wrap' })
-      chest = el('div', { class: 'mc-chest' },
-        el('div', { class: 'mc-chest-title' }, chestTitleWrap),
-      )
-      const gridEl = el('div', { class: 'mc-grid' })
-      slotCells = []
-
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < 9; c++) {
-          const idxEl = el('span', { class: 'slot-idx' }, String(r * 9 + c))
-          const iconCanvas = el('canvas', { class: 'pixel', width: 32, height: 32, style: 'width:32px;height:32px;image-rendering:pixelated' })
-          const fallbackHost = el('div', { hidden: true })
-          const iconHost = el('div', { class: 'mc-slot-icon', hidden: true }, iconCanvas, fallbackHost)
-          const symEl = el('span', { hidden: true })
-          const slot = el('div', {
-            class: 'mc-slot',
-            onContextmenu: (e) => e.preventDefault(),
-            onPointerdown: (e) => {
-              e.preventDefault()
-              const currentAnim = this.store.animations[activeId]
-              if (!currentAnim) return
-              const air = currentAnim.symbols?.air || 'A'
-              const chosen = e.button === 2 ? air : this.brush
-              if (!e.shiftKey) this.paintSym = chosen
-              this.paintSlot(activeId, r, c, chosen, e.shiftKey, readOnly)
-            },
-            onPointerenter: () => {
-              if (this.paintSym !== null) this.paintSlot(activeId, r, c, this.paintSym, false, readOnly)
-            },
-          }, idxEl, iconHost, symEl)
-          const ctx = typeof iconCanvas.getContext === 'function' ? iconCanvas.getContext('2d') : null
-          slotCells.push({
-            el: slot,
-            idxEl,
-            iconHost,
-            iconCanvas,
-            ctx,
-            fallbackHost,
-            symEl,
-            r,
-            c,
-            sym: null,
-            isWin: null,
-            bg: null,
-            hasIcon: null,
-            title: null,
-          })
-          gridEl.append(slot)
-        }
-      }
-      chest.append(gridEl)
+      ;({ chest, chestTitleWrap, slotCells } = buildChestGrid({
+        rows,
+        getCurrentAnim: () => getAnim(this.store, activeId),
+        getBrush: () => this.brush,
+        getPaintSym: () => this.paintSym,
+        setPaintSym: (sym) => { this.paintSym = sym },
+        onPaint: (r, c, sym, shiftKey) => this.paintSlot(activeId, r, c, sym, shiftKey, readOnly),
+      }))
       stageCard.append(chest)
 
       stageFormHost = el('div', { class: 'stage-form-host' })
@@ -638,8 +469,8 @@ export class AnimationsTab {
       onChange: (next) => mutate((a) => {
         const keepStages = a.stages
         Object.assign(a, next, { stages: keepStages })
-        const nextType = String(a.type ?? 'STAGES').toUpperCase()
-        const m = BUILTIN_ENGINE_META[nextType]
+        const nextType = safeText(a.type, 'STAGES').toUpperCase()
+        const m = Object.hasOwn(BUILTIN_ENGINE_META, nextType) ? BUILTIN_ENGINE_META[nextType] : null
         if (m?.key && !a[m.key]) a[m.key] = defaultObject(this.schema, m.typeName)
       }),
     }))
@@ -675,11 +506,13 @@ export class AnimationsTab {
 
   warmSymbolIcons(live, anim) {
     if (!live || !anim) return
-    const air = anim.symbols?.air || 'A'
+    const air = symbolRoles(anim).air
     const seen = new Set()
-    for (const st of anim.stages ?? []) {
-      for (const line of st?.grid ?? []) {
-        for (const raw of String(line).split(',')) {
+    for (const st of Array.isArray(anim.stages) ? anim.stages : []) {
+      if (!isPlainObject(st)) continue
+      for (const line of Array.isArray(st.grid) ? st.grid : []) {
+        if (typeof line !== 'string') continue
+        for (const raw of line.split(',')) {
           const sym = raw.trim()
           if (sym && sym !== air) seen.add(sym)
         }
@@ -732,9 +565,9 @@ export class AnimationsTab {
   syncLiveView({ syncForm = false } = {}) {
     const live = this.live
     if (!live) return
-    const anim = this.store.animations[live.activeId]
+    const anim = getAnim(this.store, live.activeId)
     if (!anim) return
-    const stages = anim.stages ?? []
+    const stages = Array.isArray(anim.stages) ? anim.stages : []
     if (stages.length === 0) {
       if (live.playBtn) {
         live.playBtn.className = 'small primary'
@@ -752,22 +585,22 @@ export class AnimationsTab {
       live.playBtn.disabled = false
     }
 
-    for (let i = 0; i < live.stagePills.length; i++) {
-      live.stagePills[i].classList.toggle('active', i === this.stageIndex)
+    for (const item of live.stagePills) {
+      item.el.classList.toggle('active', item.index === this.stageIndex)
     }
     if (live.moveLeftBtn) live.moveLeftBtn.disabled = this.stageIndex <= 0
     if (live.moveRightBtn) live.moveRightBtn.disabled = this.stageIndex >= stages.length - 1
 
-    const rep = Number(stage?.['repeat-stage'] ?? 0)
+    const rep = repeatStageOf(stage)
     const repTarget = rep > 0 ? stages[rep - 1] : null
     const displayStage = rep > 0
-      ? (this.playing && repTarget && !(Number(repTarget?.['repeat-stage'] ?? 0) > 0) ? repTarget : null)
+      ? (this.playing && isPlainObject(repTarget) && !(repeatStageOf(repTarget) > 0) ? repTarget : null)
       : stage
 
     if (live.repeatNotice) {
       if (rep > 0 && (!this.playing || !displayStage)) {
         live.repeatNotice.hidden = false
-        live.repeatNotice.textContent = `Repeats Stage #${rep} (${stage['repeat-times'] ?? 1}×). Clear repeat-stage to edit a custom grid.`
+        live.repeatNotice.textContent = `Repeats Stage #${rep} (${safeText(stage?.['repeat-times'], '1')}×). Clear repeat-stage to edit a custom grid.`
       } else {
         live.repeatNotice.hidden = true
       }
@@ -779,10 +612,10 @@ export class AnimationsTab {
       live.chest.hidden = !displayStage
     }
 
-    if (displayStage && live.slotCells) {
-      const air = anim.symbols?.air || 'A'
+    if (isPlainObject(displayStage) && live.slotCells) {
+      const air = symbolRoles(anim).air
       const normalizedGrid = normalizeStageGrid(displayStage, live.rows, air)
-      const winSet = new Set(displayStage['reward-slots'] ?? [])
+      const winSet = new Set(Array.isArray(displayStage['reward-slots']) ? displayStage['reward-slots'] : [])
       const chestTitle = previewInventoryTitle(
         stage,
         rep > 0 ? displayStage : null,
@@ -850,12 +683,13 @@ export class AnimationsTab {
         value: stage,
         readOnly: live.readOnly,
         ctx: { store: this.store, info: this.getInfo(), schema: this.schema, activeAnimationId: live.activeId },
+        pathPrefix: `animation.stages[${targetIdx}]`,
         excludeKeys: ['grid'],
         onChange: (nextStage) => {
           this.stopPlayback()
           this.stageIndex = targetIdx
           this.store.mutateActive((a) => {
-            if (!a.stages?.[targetIdx]) return
+            if (!Array.isArray(a.stages) || !isPlainObject(a.stages[targetIdx])) return
             a.stages[targetIdx] = { ...nextStage, grid: a.stages[targetIdx].grid }
           })
         },
@@ -864,15 +698,17 @@ export class AnimationsTab {
   }
 
   paletteButton(sym, label, anim) {
-    const item = previewItemForSymbol(sym, anim)
+    const cleanSym = safeText(sym)
+    const cleanLabel = safeText(label)
+    const item = previewItemForSymbol(cleanSym, anim)
     return el('button', {
-      class: `palette-btn${this.brush === sym ? ' active' : ''}`,
-      onClick: () => this.selectBrush(sym),
+      class: `palette-btn${this.brush === cleanSym ? ' active' : ''}`,
+      onClick: () => this.selectBrush(cleanSym),
     },
       item
         ? el('span', { class: 'palette-chip', style: 'background:#313643' }, renderItemIcon(item, 1.25, { contain: true }))
-        : el('span', { class: 'palette-chip', style: `background:${colorForSymbol(sym, anim)}` }, sym),
-      el('span', { style: 'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, `${sym} · ${label}`),
+        : el('span', { class: 'palette-chip', style: `background:${colorForSymbol(cleanSym, anim)}` }, cleanSym),
+      el('span', { style: 'font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, `${cleanSym} · ${cleanLabel}`),
     )
   }
 
@@ -886,8 +722,8 @@ export class AnimationsTab {
       ? animOrId
       : (this.store.active.kind === 'animation' ? this.store.active.id : null)
     const fallbackAnim = typeof animOrId === 'object' ? animOrId : null
-    const anim = (animId && this.store.animations[animId]) || fallbackAnim
-    const stages = anim?.stages ?? []
+    const anim = getAnim(this.store, animId) || fallbackAnim
+    const stages = Array.isArray(anim?.stages) ? anim.stages : []
     if (stages.length === 0) return
 
     this.playing = true
@@ -897,8 +733,8 @@ export class AnimationsTab {
         this.stopPlayback()
         return
       }
-      const currentAnim = (animId && this.store.animations[animId]) || anim
-      const currentStages = currentAnim?.stages ?? []
+      const currentAnim = getAnim(this.store, animId) || anim
+      const currentStages = Array.isArray(currentAnim?.stages) ? currentAnim.stages : []
       if (currentStages.length === 0) {
         this.stopPlayback()
         this.syncLiveView({ syncForm: true })
@@ -906,11 +742,14 @@ export class AnimationsTab {
       }
       if (this.stageIndex >= currentStages.length) this.stageIndex = 0
       const st = currentStages[this.stageIndex]
-      const ticks = Math.max(2, st?.['stay-ticks'] > 0 ? st['stay-ticks'] : (currentAnim['default-frame-ticks'] ?? 4))
+      const stay = st?.['stay-ticks']
+      const defTicks = currentAnim['default-frame-ticks']
+      const ticks = Math.max(2, typeof stay === 'number' && Number.isFinite(stay) && stay > 0 ? stay : (typeof defTicks === 'number' && Number.isFinite(defTicks) ? defTicks : 4))
       this.syncLiveView({ syncForm: false })
       this.playTimer = setTimeout(() => {
         if (!this.playing) return
-        const latestStages = ((animId && this.store.animations[animId]) || currentAnim)?.stages ?? currentStages
+        const rawLatest = (getAnim(this.store, animId) || currentAnim)?.stages
+        const latestStages = Array.isArray(rawLatest) ? rawLatest : currentStages
         this.stageIndex = latestStages.length > 0 ? (this.stageIndex + 1) % latestStages.length : 0
         step()
       }, ticks * 50)
@@ -919,6 +758,8 @@ export class AnimationsTab {
   }
 
   async createAnimation() {
+    this.onCommitFields?.()
+    const session = this.getSessionToken?.() ?? null
     const raw = await promptModal({
       title: 'Create New Animation',
       message: 'Choose a lowercase animation ID (letters, digits, - or _).',
@@ -927,21 +768,26 @@ export class AnimationsTab {
       confirmText: 'Create',
       validate: (v) => {
         const id = v.toLowerCase()
-        if (!ID_RE.test(id)) return 'Invalid animation ID. Use lowercase letters, digits, - or _.'
-        if (this.store.animations[id]) return `Animation '${id}' already exists.`
+        if (!isSafeId(id)) return 'Invalid animation ID. Use lowercase letters, digits, - or _ (reserved names are not allowed).'
+        if (Object.hasOwn(this.store.animations, id)) return `Animation '${id}' already exists.`
+        if (this.isReservedId?.('animation', id)) return `Animation '${id}' exists on the server but failed to load.`
         return null
       },
     })
     if (!raw) return
+    if (session && this.isSessionCurrent && !this.isSessionCurrent(session)) return
     const id = raw.toLowerCase()
+    if (!isSafeId(id) || Object.hasOwn(this.store.animations, id) || this.isReservedId?.('animation', id)) return
     this.stopPlayback()
     this.stageIndex = 0
-    this.store.setAnimation(id, starterAnimation())
+    this.store.setAnimation(id, starterAnimation(), { source: 'create' })
     this.store.select('animation', id)
     this.onToast?.(`Created animation '${id}'`)
   }
 
-  async duplicateAnimation(id, anim) {
+  async duplicateAnimation(id) {
+    this.onCommitFields?.()
+    const session = this.getSessionToken?.() ?? null
     const raw = await promptModal({
       title: `Duplicate '${id}'`,
       message: 'Choose a lowercase ID for the duplicated animation (great for custom per-crate variants like vip-csgo).',
@@ -950,16 +796,20 @@ export class AnimationsTab {
       confirmText: 'Duplicate',
       validate: (v) => {
         const nextId = v.toLowerCase()
-        if (!ID_RE.test(nextId)) return 'Invalid animation ID. Use lowercase letters, digits, - or _.'
-        if (this.store.animations[nextId]) return `Animation '${nextId}' already exists.`
+        if (!isSafeId(nextId)) return 'Invalid animation ID. Use lowercase letters, digits, - or _ (reserved names are not allowed).'
+        if (Object.hasOwn(this.store.animations, nextId)) return `Animation '${nextId}' already exists.`
+        if (this.isReservedId?.('animation', nextId)) return `Animation '${nextId}' exists on the server but failed to load.`
         return null
       },
     })
     if (!raw) return
+    if (session && this.isSessionCurrent && !this.isSessionCurrent(session)) return
     const nextId = raw.toLowerCase()
+    if (!isSafeId(nextId) || Object.hasOwn(this.store.animations, nextId) || this.isReservedId?.('animation', nextId)) return
+    if (!isSafeKey(id) || !Object.hasOwn(this.store.animations, id)) return
     this.stopPlayback()
     this.stageIndex = 0
-    this.store.setAnimation(nextId, structuredClone(anim))
+    this.store.setAnimation(nextId, structuredClone(this.store.animations[id]), { source: 'duplicate' })
     this.store.select('animation', nextId)
     this.onToast?.(`Duplicated animation as '${nextId}'`)
   }

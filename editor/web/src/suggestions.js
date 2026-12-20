@@ -3,6 +3,7 @@
 // animations, fillers, persistent symbols), and built-in offline Minecraft fallbacks.
 
 import { plain } from './shared/mctext.js'
+import { isPlainObject, safeText } from './shared/util.js'
 
 const liveRegistries = {
   materials: [],
@@ -261,8 +262,8 @@ function animationOptions(ctx) {
   for (const id of fileIds) {
     seen.add(id)
     const anim = ctx?.store?.animations?.[id]
-    const type = String(anim?.type ?? 'STAGES').toUpperCase()
-    const stages = anim?.stages?.length ?? 0
+    const type = safeText(anim?.type, 'STAGES').toUpperCase()
+    const stages = Array.isArray(anim?.stages) ? anim.stages.length : 0
     const meta = type === 'STAGES' ? (stages ? `${stages} stages` : '') : type.toLowerCase().replaceAll('_', '-')
     out.push({ value: id, meta, badge: isProvided(id) ? 'provided' : 'custom' })
   }
@@ -295,7 +296,7 @@ function activeAnimation(ctx) {
 
 function crateRewardOptions(ctx, { excludeSelf = true } = {}) {
   const { crate } = activeCrate(ctx)
-  if (!crate?.rewards) return []
+  if (!isPlainObject(crate?.rewards)) return []
   const selfId = excludeSelf ? ctx?.activeRewardId : null
   return Object.entries(crate.rewards)
     .filter(([rid]) => rid !== selfId)
@@ -303,14 +304,15 @@ function crateRewardOptions(ctx, { excludeSelf = true } = {}) {
     .map(([rid, r]) => ({
       value: rid,
       label: plain(r?.['display-item']?.name ?? ''),
-      badge: r?.rarity && r.rarity !== 'default' ? r.rarity : '',
+      badge: typeof r?.rarity === 'string' && r.rarity !== 'default' ? r.rarity : '',
     }))
 }
 
 function crateTierOptions(ctx) {
   const { crate } = activeCrate(ctx)
   const out = [{ value: 'default', label: 'Base crate effects', badge: 'built-in' }]
-  for (const [tid, tier] of Object.entries(crate?.tiers ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+  if (!isPlainObject(crate?.tiers)) return out
+  for (const [tid, tier] of Object.entries(crate.tiers).sort(([a], [b]) => a.localeCompare(b))) {
     if (tid === 'default') continue
     out.push({
       value: tid,
@@ -344,7 +346,8 @@ function allKnownRarityOptions(ctx) {
   }
   add('default', 'Base crate effects', 'built-in')
   for (const crate of Object.values(ctx?.store?.crates ?? {})) {
-    for (const [tid, tier] of Object.entries(crate?.tiers ?? {})) {
+    if (!isPlainObject(crate?.tiers)) continue
+    for (const [tid, tier] of Object.entries(crate.tiers)) {
       add(tid, plain(tier?.['display-name'] ?? ''), 'crate tier')
     }
   }
@@ -397,9 +400,10 @@ export function resolveSuggestions({ typeName, fieldKey, kind = 'field', ctx = n
     if (typeName === 'UnselectedItemConfig' && fieldKey === 'filler') {
       return () => {
         const { anim } = activeAnimation(ctx)
-        return Object.entries(anim?.fillers ?? {})
+        const fillers = isPlainObject(anim?.fillers) ? anim.fillers : {}
+        return Object.entries(fillers)
           .sort(([a], [b]) => a.localeCompare(b))
-          .map(([sym, item]) => ({ value: sym, label: item?.material ?? '', badge: 'filler' }))
+          .map(([sym, item]) => ({ value: sym, label: safeText(item?.material), badge: 'filler' }))
       }
     }
     if (fieldKey === 'material' || fieldKey === 'indicator-material' || fieldKey === 'cover-material' || fieldKey === 'picked-material' || fieldKey === 'fill-material' || fieldKey === 'filler-material') {
@@ -453,7 +457,8 @@ export function resolveSuggestions({ typeName, fieldKey, kind = 'field', ctx = n
     if (typeName === 'AnimationStage' && fieldKey === 'reset-rewards') {
       return () => {
         const { anim } = activeAnimation(ctx)
-        const syms = anim?.symbols?.['reward-symbols'] ?? ['R1']
+        const raw = anim?.symbols?.['reward-symbols']
+        const syms = Array.isArray(raw) ? raw.filter((s) => typeof s === 'string' && s) : ['R1']
         return syms.map((s) => ({ value: s, label: 'Persistent reward symbol', badge: 'symbol' }))
       }
     }

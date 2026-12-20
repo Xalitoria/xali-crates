@@ -33,16 +33,16 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
-import java.util.Base64
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 import java.util.UUID
 
 class Phase3FeaturesTest {
     @Test
-    fun rerollCostScalingExponentialAndLinear() {
+    fun `reroll cost scaling exponential and linear`() {
         val exp = RerollConfig(enabled = true, maxRerolls = 4, cost = 100.0, costScale = 2.0, costStep = 0.0)
         assertEquals(100.0, exp.costForAttempt(0), 1e-6)
         assertEquals(200.0, exp.costForAttempt(1), 1e-6)
@@ -65,8 +65,8 @@ class Phase3FeaturesTest {
     }
 
     @Test
-    fun validationRecognizesNewAnimationsRerollAndAcceptedKeys() {
-        for (anim in listOf("slot-machine", "match", "choose")) {
+    fun `validation recognizes new animations reroll and accepted keys`() {
+        for (anim in ["slot-machine", "match", "choose"]) {
             assertTrue(anim in Validation.BUILTIN_ANIMATIONS, "$anim should be built-in")
             val crate = CrateConfig(
                 opening = OpeningConfig(animation = anim),
@@ -94,7 +94,7 @@ class Phase3FeaturesTest {
     }
 
     @Test
-    fun crazyCratesMigratorImportsCratesLocationsAndVirtualKeys(@TempDir dir: Path) = runBlocking<Unit> {
+    fun `CrazyCrates migrator imports crates locations and virtual keys`(@TempDir dir: Path) = runBlocking<Unit> {
         val source = dir.resolve("CrazyCrates")
         val target = dir.resolve("XaliCrates")
         Files.createDirectories(source.resolve("crates"))
@@ -223,7 +223,7 @@ class Phase3FeaturesTest {
     }
 
     @Test
-    fun excellentCratesMigratorImportsKeysSharedKeysTiersAndLocations(@TempDir dir: Path) = runBlocking<Unit> {
+    fun `ExcellentCrates migrator imports keys shared keys tiers and locations`(@TempDir dir: Path) = runBlocking<Unit> {
         val source = dir.resolve("ExcellentCrates")
         val target = dir.resolve("XaliCrates")
         Files.createDirectories(source.resolve("crates"))
@@ -349,7 +349,7 @@ class Phase3FeaturesTest {
     }
 
     @Test
-    fun exploitHardeningCoversDecodeLimitEditorAuditAndConcurrentPendingTakeAll(@TempDir dir: Path) = runBlocking<Unit> {
+    fun `exploit hardening covers decode limit editor audit and concurrent pending take all`(@TempDir dir: Path) = runBlocking<Unit> {
         // 1. Oversized item.data Base64 blob (> 64 KiB) is rejected before deserialization.
         val oversized = Base64.getEncoder().encodeToString(ByteArray(70_000) { 0x41 })
         assertNull(ItemFactory.decodeItem(oversized))

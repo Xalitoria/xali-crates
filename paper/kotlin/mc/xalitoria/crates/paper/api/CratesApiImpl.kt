@@ -31,10 +31,8 @@ class CratesApiImpl(private val plugin: XaliCrates) : XaliCratesApi {
 
     override fun getPlacedCrates(): List<PlacedCrateInfo> = plugin.placed.all().map { ApiSnapshots.placedInfo(it) }
 
-    override fun getPlacedCrateAt(location: Location): PlacedCrateInfo? {
-        val rec = plugin.placed.at(location) ?: return null
-        return ApiSnapshots.placedInfo(rec, location)
-    }
+    override fun getPlacedCrateAt(location: Location): PlacedCrateInfo? =
+        plugin.placed.at(location)?.let { ApiSnapshots.placedInfo(it, location) }
 
     override fun getVirtualKeys(player: UUID, crateId: String): CompletableFuture<Int> = future {
         VirtualBalanceRepository.get(player, crateId.lowercase()).keys
@@ -79,25 +77,17 @@ class CratesApiImpl(private val plugin: XaliCrates) : XaliCratesApi {
 
     override fun isInAnimation(playerId: UUID): Boolean = plugin.animations.isInAnimation(playerId)
 
-    override fun registerAnimation(owner: Plugin, name: String, factory: CrateAnimationFactory) {
-        val qualified = ExtensionRegistry.qualifyForPlugin(owner.name, name)
-        plugin.extensionRegistry.addAnimation(owner, qualified, factory)
-    }
+    override fun registerAnimation(owner: Plugin, name: String, factory: CrateAnimationFactory) =
+        plugin.extensionRegistry.addAnimation(owner, ExtensionRegistry.qualifyForPlugin(owner.name, name), factory)
 
-    override fun registerEffect(owner: Plugin, name: String, effect: CrateEffect) {
-        val qualified = ExtensionRegistry.qualifyForPlugin(owner.name, name)
-        plugin.extensionRegistry.addEffect(owner, qualified, effect)
-    }
+    override fun registerEffect(owner: Plugin, name: String, effect: CrateEffect) =
+        plugin.extensionRegistry.addEffect(owner, ExtensionRegistry.qualifyForPlugin(owner.name, name), effect)
 
-    override fun registerAmbientEffect(owner: Plugin, name: String, effect: AmbientCrateEffect) {
-        val qualified = ExtensionRegistry.qualifyForPlugin(owner.name, name)
-        plugin.extensionRegistry.addAmbientEffect(owner, qualified, effect)
-    }
+    override fun registerAmbientEffect(owner: Plugin, name: String, effect: AmbientCrateEffect) =
+        plugin.extensionRegistry.addAmbientEffect(owner, ExtensionRegistry.qualifyForPlugin(owner.name, name), effect)
 
-    override fun registerBehavior(owner: Plugin, name: String, behavior: CrateBehavior) {
-        val qualified = ExtensionRegistry.qualifyForPlugin(owner.name, name)
-        plugin.extensionRegistry.addBehavior(owner, qualified, behavior)
-    }
+    override fun registerBehavior(owner: Plugin, name: String, behavior: CrateBehavior) =
+        plugin.extensionRegistry.addBehavior(owner, ExtensionRegistry.qualifyForPlugin(owner.name, name), behavior)
 
     override fun unregisterAll(owner: Plugin) {
         plugin.extensionRegistry.removeAll(owner)

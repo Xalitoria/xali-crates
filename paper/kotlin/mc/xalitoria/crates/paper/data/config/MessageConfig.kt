@@ -1,13 +1,15 @@
 package mc.xalitoria.crates.paper.data.config
 
 import com.charleskorn.kaml.YamlComment
-import com.xalitoria.util.message.TimeWords
-import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.strings.TimeWords
+import com.xalitoria.util.strings.SafeFiller
 import com.xalitoria.util.serial.message.State
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import com.xalitoria.util.strings.CommandMessages
+import com.xalitoria.util.strings.Heading
 
-private const val HEAD = "{#a0a>}&lXALI{#fff<}&f&lCRATES &7>"
+private const val HEAD = "${Heading.PREFIX}CRATES${Heading.SUFFIX}"
 private const val PREFIX = "$HEAD "
 
 /**
@@ -32,12 +34,12 @@ data class MessageConfig(
     @Serializable
     data class Commands(
         @SerialName("no-permission")
-        val noPermission: String = "You don't have permission to use this command.",
+        val noPermission: String = CommandMessages.NO_PERMISSION,
         @SerialName("player-only")
-        val playerOnly: String = "You must be a player to use this command.",
+        val playerOnly: String = CommandMessages.PLAYER_ONLY,
         @YamlComment("Placeholders: {player}")
         @SerialName("player-not-found")
-        private val playerNotFound: String = "No player called {player} has joined.",
+        private val playerNotFound: String = CommandMessages.PLAYER_NOT_FOUND,
         @SerialName("no-online-players")
         val noOnlinePlayers: String = "There are no online players.",
         @YamlComment("Placeholders: {crate}")
@@ -110,12 +112,12 @@ data class MessageConfig(
         private val reloadProblems: String = "Found problems in {files|number} {files|plural:file,files}. Run /{label} errors for details.",
         @YamlComment("Placeholders: {menus}")
         @SerialName("menus-reset")
-        private val menusReset: String = "Reset to the shipped version: {menus}. A file that was there is kept beside it as .conf.bak.",
+        private val menusReset: String = CommandMessages.MENUS_RESET,
         @SerialName("menus-current")
-        val menusCurrent: String = "Nothing to reset: that is already the shipped version.",
+        val menusCurrent: String = CommandMessages.MENUS_CURRENT,
         @YamlComment("Placeholders: {menu}, {available}")
         @SerialName("menus-unknown")
-        private val menusUnknown: String = "There is no menu {menu}. The menus: {available}.",
+        private val menusUnknown: String = CommandMessages.MENUS_UNKNOWN,
         @YamlComment("Placeholders: {animations}")
         @SerialName("animations-reset")
         private val animationsReset: String = "Restored default animation files: {animations}. Any previous file is kept beside it as .yml.bak.",
@@ -127,10 +129,10 @@ data class MessageConfig(
         @YamlComment("Placeholders: {reason}")
         @SerialName("reload-failed")
         private val reloadFailed: String = "Configuration could not be reloaded: {reason}",
-        val debug: State = State("Debug logging is on.", "Debug logging is off."),
+        val debug: State = State(CommandMessages.DEBUG_ON, CommandMessages.DEBUG_OFF),
         val particles: State = State("Ambient crate particles are on.", "Ambient crate particles are off."),
         @SerialName("unexpected-error")
-        val unexpectedError: String = "An unexpected error occurred. Please try again.",
+        val unexpectedError: String = CommandMessages.UNEXPECTED_ERROR,
     ) {
         fun playerNotFound(filler: SafeFiller, name: String): String =
             filler.fill(playerNotFound, "player" to name)
@@ -232,7 +234,7 @@ data class MessageConfig(
         @SerialName("pending-delivered")
         private val pendingDelivered: String = "$PREFIX&aDelivered &f{count|number} &apending crate {count|plural:reward,rewards}.",
         @SerialName("cannot-break-crate")
-        val cannotBreakCrate: String = "$PREFIX&eThis block is a placed crate. Sneak-break or run &f/xcrates remove &eto remove it.",
+        val cannotBreakCrate: String = "$PREFIX&eThis block is a placed crate. Sneak-break or run &f/xcrates unset &eto remove it.",
         @YamlComment("Placeholders: {crate}")
         @SerialName("all-rewards-won")
         private val allRewardsWon: String = "&cYou have already won every available reward in {crate}&c.",
@@ -584,11 +586,25 @@ data class MessageConfig(
         fun failedFor(filler: SafeFiller, players: Int): String = filler.fill(failedFor, "players" to players)
         fun tooManyPhysical(filler: SafeFiller, max: Int): String = filler.fill(tooManyPhysical, "max" to max)
         fun gaveKey(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
-            filler.fillExcept(gaveKey, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
+            filler.fillExcept(
+                gaveKey,
+                setOf("crate"),
+                "player" to player,
+                "amount" to amount,
+                "crate"  to crate,
+                "kind"   to kind,
+            ) + if (silent) silentTag else ""
         fun gaveKeySelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
             filler.fillExcept(gaveKeySelf, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
         fun tookKey(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
-            filler.fillExcept(tookKey, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
+            filler.fillExcept(
+                tookKey,
+                setOf("crate"),
+                "player" to player,
+                "amount" to amount,
+                "crate"  to crate,
+                "kind"   to kind,
+            ) + if (silent) silentTag else ""
         fun tookKeySelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
             filler.fillExcept(tookKeySelf, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
         fun receivedKey(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
@@ -596,11 +612,25 @@ data class MessageConfig(
         fun takenKey(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
             filler.fillExcept(takenKey, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
         fun gaveCrate(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
-            filler.fillExcept(gaveCrate, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
+            filler.fillExcept(
+                gaveCrate,
+                setOf("crate"),
+                "player" to player,
+                "amount" to amount,
+                "crate"  to crate,
+                "kind"   to kind,
+            ) + if (silent) silentTag else ""
         fun gaveCrateSelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
             filler.fillExcept(gaveCrateSelf, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
         fun tookCrate(filler: SafeFiller, player: String, amount: Int, crate: String, kind: String, silent: Boolean = false): String =
-            filler.fillExcept(tookCrate, setOf("crate"), "player" to player, "amount" to amount, "crate" to crate, "kind" to kind) + if (silent) silentTag else ""
+            filler.fillExcept(
+                tookCrate,
+                setOf("crate"),
+                "player" to player,
+                "amount" to amount,
+                "crate"  to crate,
+                "kind"   to kind,
+            ) + if (silent) silentTag else ""
         fun tookCrateSelf(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
             filler.fillExcept(tookCrateSelf, setOf("crate"), "amount" to amount, "crate" to crate, "kind" to kind)
         fun receivedCrate(filler: SafeFiller, amount: Int, crate: String, kind: String): String =
@@ -635,20 +665,44 @@ data class MessageConfig(
             filler.fillExcept(historyEntry, setOf("crate", "rewards"), "time" to time, "crate" to crate, "rewards" to rewards)
         fun gaveAll(filler: SafeFiller, amount: Int, crate: String, kind: String, isCrate: Boolean, players: Int, silent: Boolean = false): String =
             filler.fillExcept(
-                if (isCrate) gaveAllCrates else gaveAllKeys, setOf("crate"),
-                "amount" to amount, "crate" to crate, "kind" to kind, "players" to players,
+                if (isCrate) gaveAllCrates else gaveAllKeys,
+                setOf("crate"),
+                "amount"  to amount,
+                "crate"   to crate,
+                "kind"    to kind,
+                "players" to players,
             ) + if (silent) silentTag else ""
         fun tookAll(filler: SafeFiller, totalTaken: Int, crate: String, kind: String, isCrate: Boolean, players: Int, silent: Boolean = false): String =
             filler.fillExcept(
-                if (isCrate) tookAllCrates else tookAllKeys, setOf("crate"),
-                "amount" to totalTaken, "crate" to crate, "kind" to kind, "players" to players,
+                if (isCrate) tookAllCrates else tookAllKeys,
+                setOf("crate"),
+                "amount"  to totalTaken,
+                "crate"   to crate,
+                "kind"    to kind,
+                "players" to players,
             ) + if (silent) silentTag else ""
         fun nothingToTake(filler: SafeFiller, player: String, crate: String, kind: String, isCrate: Boolean): String =
-            filler.fillExcept(if (isCrate) nothingToTakeCrates else nothingToTakeKeys, setOf("crate"), "player" to player, "crate" to crate, "kind" to kind)
+            filler.fillExcept(
+                if (isCrate) nothingToTakeCrates else nothingToTakeKeys,
+                setOf("crate"),
+                "player" to player,
+                "crate"  to crate,
+                "kind"   to kind,
+            )
         fun nothingToTakeSelf(filler: SafeFiller, crate: String, kind: String, isCrate: Boolean): String =
-            filler.fillExcept(if (isCrate) nothingToTakeSelfCrates else nothingToTakeSelfKeys, setOf("crate"), "crate" to crate, "kind" to kind)
+            filler.fillExcept(
+                if (isCrate) nothingToTakeSelfCrates else nothingToTakeSelfKeys,
+                setOf("crate"),
+                "crate" to crate,
+                "kind"  to kind,
+            )
         fun nothingToTakeAll(filler: SafeFiller, crate: String, kind: String, isCrate: Boolean): String =
-            filler.fillExcept(if (isCrate) nothingToTakeAllCrates else nothingToTakeAllKeys, setOf("crate"), "crate" to crate, "kind" to kind)
+            filler.fillExcept(
+                if (isCrate) nothingToTakeAllCrates else nothingToTakeAllKeys,
+                setOf("crate"),
+                "crate" to crate,
+                "kind"  to kind,
+            )
     }
 
     /** Web editor link, share, and pending-edit review templates. */
@@ -895,14 +949,20 @@ data class MessageConfig(
         ): String = filler.fillExcept(
             testStats,
             setOf("rarity"),
-            "chance" to chance,
+            "chance"      to chance,
             "base_chance" to baseChance,
-            "weight" to weight,
-            "rarity" to rarity,
-            "obtainable" to obtainable,
+            "weight"      to weight,
+            "rarity"      to rarity,
+            "obtainable"  to obtainable,
         )
         fun testWins(filler: SafeFiller, wins: Int, maxWins: String, globalWins: Int, globalMaxWins: String): String =
-            filler.fill(testWins, "wins" to wins, "max_wins" to maxWins, "global_wins" to globalWins, "global_max_wins" to globalMaxWins)
+            filler.fill(
+                testWins,
+                "wins"            to wins,
+                "max_wins"        to maxWins,
+                "global_wins"     to globalWins,
+                "global_max_wins" to globalMaxWins,
+            )
         fun testDelivery(filler: SafeFiller, items: Int, commands: Int, linked: String, effects: String): String =
             filler.fill(testDelivery, "items" to items, "commands" to commands, "linked" to linked, "effects" to effects)
         fun testCommand(filler: SafeFiller, kind: String, command: String): String =
@@ -928,7 +988,14 @@ data class MessageConfig(
         fun winsResetPlayer(filler: SafeFiller, count: Int, player: String): String = filler.fill(winsResetPlayer, "count" to count, "player" to player)
         fun winsResetAll(filler: SafeFiller, count: Int): String = filler.fill(winsResetAll, "count" to count)
         fun topHeader(filler: SafeFiller, target: String, period: String, page: Int, pages: Int): String =
-            filler.fillExcept(topHeader, setOf("target"), "target" to target, "period" to period, "page" to page, "pages" to pages)
+            filler.fillExcept(
+                topHeader,
+                setOf("target"),
+                "target" to target,
+                "period" to period,
+                "page"   to page,
+                "pages"  to pages,
+            )
         fun topEntry(filler: SafeFiller, rank: Int, player: String, opens: Long): String =
             filler.fill(topEntry, "rank" to rank, "player" to player, "opens" to opens)
         fun unknownPeriod(filler: SafeFiller, period: String): String = filler.fill(unknownPeriod, "period" to period)
@@ -964,7 +1031,15 @@ data class MessageConfig(
         fun startedFrom(filler: SafeFiller, source: String, path: String): String =
             filler.fill(startedFrom, "source" to source, "path" to path)
         fun finished(filler: SafeFiller, mode: String, crates: Int, anims: Int, menus: Int, placed: Int, players: Int): String =
-            filler.fill(finished, "mode" to mode, "crates" to crates, "animations" to anims, "menus" to menus, "placed" to placed, "players" to players)
+            filler.fill(
+                finished,
+                "mode"       to mode,
+                "crates"     to crates,
+                "animations" to anims,
+                "menus"      to menus,
+                "placed"     to placed,
+                "players"    to players,
+            )
         fun warningCount(filler: SafeFiller, count: Int): String =
             filler.fill(warningCount, "count" to count)
         fun sourceMissing(filler: SafeFiller, path: String): String =

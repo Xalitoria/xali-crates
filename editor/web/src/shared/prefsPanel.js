@@ -2,6 +2,7 @@
 
 import { h } from './dom.js'
 import { availableLocales, getLocaleInfo, t } from './i18n.js'
+import { openModal } from './modal.js'
 import { PREFS_COOKIE } from './prefs.js'
 
 /**
@@ -10,10 +11,7 @@ import { PREFS_COOKIE } from './prefs.js'
  */
 export function openCookieConsentModal(prefsStore, { onNotice = null } = {}) {
   if (!prefsStore.needsConsent) return null
-  const existing = document.querySelector('.prefs-backdrop')
-  if (existing) existing.remove()
 
-  const backdrop = h('div', { class: 'prefs-backdrop', role: 'presentation' })
   const card = h('div', {
     class: 'prefs-dialog prefs-consent',
     role: 'dialog',
@@ -22,32 +20,19 @@ export function openCookieConsentModal(prefsStore, { onNotice = null } = {}) {
     'aria-describedby': 'consent-dialog-body',
   })
 
-  const close = () => {
-    document.removeEventListener('keydown', onKey)
-    backdrop.remove()
-  }
-
+  let closeFn = () => {}
   const accept = () => {
     prefsStore.acceptCookies()
-    close()
+    closeFn()
     onNotice?.(t('prefs.cookies.accepted'))
   }
-
   const decline = () => {
     prefsStore.declineCookies()
-    close()
+    closeFn()
     onNotice?.(t('prefs.cookies.cleared'))
   }
 
-  // Pressing Escape declines (session-only) so users are never forced into accepting.
-  const onKey = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      decline()
-    }
-  }
-  document.addEventListener('keydown', onKey)
-
+  const acceptBtn = h('button', { type: 'button', class: 'small primary', onclick: accept }, t('consent.accept'))
   card.replaceChildren(
     h('div', { class: 'prefs-head' },
       h('h3', { id: 'consent-dialog-title' }, t('consent.title')),
@@ -59,32 +44,31 @@ export function openCookieConsentModal(prefsStore, { onNotice = null } = {}) {
         type: 'button',
         class: 'small',
         onclick: () => {
-          close()
           openPrefsDialog(prefsStore, { onNotice })
         },
       }, t('consent.customize')),
       h('div', { class: 'prefs-consent-choices' },
         h('button', { type: 'button', class: 'small', onclick: decline }, t('consent.decline')),
-        h('button', { type: 'button', class: 'small primary', onclick: accept }, t('consent.accept')),
+        acceptBtn,
       ),
     ),
   )
 
-  backdrop.append(card)
-  document.body.append(backdrop)
-  card.querySelector('button.primary')?.focus()
-  return { close }
+  const modal = openModal(card, {
+    backdropClass: 'prefs-backdrop',
+    closeOnBackdrop: false,
+    onEscape: () => decline(),
+    initialFocus: acceptBtn,
+  })
+  closeFn = modal.close
+  return { close: modal.close }
 }
 
 /**
  * Opens the shared Preferences dialog bound to [prefsStore].
- * Clicking the backdrop, pressing Escape, or clicking Close dismisses it.
+ * Clicking the backdrop, pressing Escape, or clicking Close dismisses it and restores focus.
  */
 export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
-  const existing = document.querySelector('.prefs-backdrop')
-  if (existing) existing.remove()
-
-  const backdrop = h('div', { class: 'prefs-backdrop', role: 'presentation' })
   const card = h('div', {
     class: 'prefs-dialog',
     role: 'dialog',
@@ -92,54 +76,55 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
     'aria-labelledby': 'prefs-dialog-title',
   })
 
-  const close = () => {
-    unsubscribe()
-    document.removeEventListener('keydown', onKey)
-    backdrop.remove()
-  }
-
-  const onKey = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      close()
-    }
-  }
-
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close()
-  })
-  document.addEventListener('keydown', onKey)
+  let closeFn = () => {}
 
   const render = () => {
+    const active = document.activeElement
+    const focusKey = card.contains?.(active) ? active?.getAttribute?.('data-pref-focus') ?? null : null
     const st = prefsStore.state
     const resolvedThemeLabel = st.resolvedTheme === 'light' ? t('prefs.theme.light') : t('prefs.theme.dark')
+    const locales = availableLocales()
     const resolvedLocaleInfo = getLocaleInfo(st.resolvedLocale)
 
-    const segGroup = (groupLabel, options, current, onPick) => h(
-      'div',
-      { class: 'prefs-seg', role: 'radiogroup', 'aria-label': groupLabel },
-      options.map(([value, label]) => h('button', {
+    const segGroup = (groupKey, groupLabel, options, current, onPick) => {
+      const buttons = options.map(([value, label], idx) => h('button', {
         type: 'button',
         role: 'radio',
         'aria-checked': String(current === value),
+        tabIndex: current === value ? 0 : -1,
+        'data-pref-focus': `${groupKey}:${value}`,
         class: `prefs-seg-btn${current === value ? ' active' : ''}`,
         onclick: () => onPick(value),
-      }, label)),
-    )
+        onkeydown: (event) => {
+          if (event.key !== 'ArrowRight' && event.key !== 'ArrowDown' && event.key !== 'ArrowLeft' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1
+          const nextIdx = (idx + step + options.length) % options.length
+          const nextVal = options[nextIdx][0]
+          onPick(nextVal)
+          queueMicrotask(() => card.querySelector?.(`[data-pref-focus="${groupKey}:${nextVal}"]`)?.focus?.())
+        },
+      }, label))
+      return h('div', { class: 'prefs-seg', role: 'radiogroup', 'aria-label': groupLabel }, buttons)
+    }
 
-    const localeSelect = h(
-      'select',
-      {
-        class: 'prefs-select',
-        'aria-label': t('prefs.locale.label'),
-        onchange: (e) => prefsStore.update({ locale: e.target.value }),
-      },
-      h('option', { value: 'auto', selected: st.locale === 'auto' }, t('prefs.locale.auto', { resolved: resolvedLocaleInfo.nativeName })),
-      availableLocales().map((loc) => h('option', {
-        value: loc.code,
-        selected: st.locale === loc.code,
-      }, loc.nativeName === loc.name ? `${loc.name} (${loc.code})` : `${loc.nativeName} — ${loc.name} (${loc.code})`)),
-    )
+    const localeSection = locales.length > 1
+      ? h('div', { class: 'prefs-section' },
+          h('div', { class: 'prefs-label' }, t('prefs.locale.label')),
+          h('select', {
+            class: 'prefs-select',
+            'aria-label': t('prefs.locale.label'),
+            'data-pref-focus': 'locale',
+            onchange: (e) => prefsStore.update({ locale: e.target.value }),
+          },
+          h('option', { value: 'auto', selected: st.locale === 'auto' }, t('prefs.locale.auto', { resolved: resolvedLocaleInfo.nativeName })),
+          locales.map((loc) => h('option', {
+            value: loc.code,
+            selected: st.locale === loc.code,
+          }, loc.nativeName === loc.name ? `${loc.name} (${loc.code})` : `${loc.nativeName} — ${loc.name} (${loc.code})`))),
+          h('div', { class: 'prefs-hint' }, t('prefs.locale.hint')),
+        )
+      : null
 
     const cookieStatus = st.consent === 'accepted'
       ? t('prefs.cookies.statusAccepted', { cookie: PREFS_COOKIE })
@@ -151,6 +136,7 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
       ? h('button', {
           type: 'button',
           class: 'small danger',
+          'data-pref-focus': 'cookie-action',
           onclick: () => {
             prefsStore.declineCookies()
             onNotice?.(t('prefs.cookies.cleared'))
@@ -159,6 +145,7 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
       : h('button', {
           type: 'button',
           class: 'small primary',
+          'data-pref-focus': 'cookie-action',
           onclick: () => {
             prefsStore.acceptCookies()
             onNotice?.(t('prefs.cookies.accepted'))
@@ -168,11 +155,12 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
     card.replaceChildren(
       h('div', { class: 'prefs-head' },
         h('h3', { id: 'prefs-dialog-title' }, t('prefs.title')),
-        h('button', { type: 'button', class: 'small', 'aria-label': t('prefs.close'), onclick: close }, '×'),
+        h('button', { type: 'button', class: 'small', 'aria-label': t('prefs.close'), 'data-pref-focus': 'close-x', onclick: () => closeFn() }, '×'),
       ),
       h('div', { class: 'prefs-section' },
         h('div', { class: 'prefs-label' }, t('prefs.theme.label')),
         segGroup(
+          'theme',
           t('prefs.theme.label'),
           [
             ['system', st.theme === 'system' ? t('prefs.theme.systemResolved', { mode: resolvedThemeLabel }) : t('prefs.theme.system')],
@@ -187,6 +175,7 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
       h('div', { class: 'prefs-section' },
         h('div', { class: 'prefs-label' }, t('prefs.contrast.label')),
         segGroup(
+          'contrast',
           t('prefs.contrast.label'),
           [
             ['standard', t('prefs.contrast.standard')],
@@ -201,6 +190,7 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
       h('div', { class: 'prefs-section' },
         h('div', { class: 'prefs-label' }, t('prefs.font.label')),
         segGroup(
+          'font',
           t('prefs.font.label'),
           [
             ['mono', t('prefs.font.mono')],
@@ -211,11 +201,7 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
         ),
         h('div', { class: 'prefs-hint' }, t('prefs.font.hint')),
       ),
-      h('div', { class: 'prefs-section' },
-        h('div', { class: 'prefs-label' }, t('prefs.locale.label')),
-        localeSelect,
-        h('div', { class: 'prefs-hint' }, t('prefs.locale.hint')),
-      ),
+      localeSection,
       h('div', { class: 'prefs-cookie-box' },
         h('div', { class: 'prefs-cookie-head' },
           h('div', { class: 'prefs-label' }, t('prefs.cookies.label')),
@@ -228,20 +214,28 @@ export function openPrefsDialog(prefsStore, { onNotice = null } = {}) {
         h('button', {
           type: 'button',
           class: 'small',
+          'data-pref-focus': 'reset',
           onclick: () => {
             prefsStore.reset()
             onNotice?.(t('prefs.cookies.resetDone'))
           },
         }, t('prefs.reset')),
-        h('button', { type: 'button', class: 'small primary', onclick: close }, t('prefs.close')),
+        h('button', { type: 'button', class: 'small primary', 'data-pref-focus': 'close', onclick: () => closeFn() }, t('prefs.close')),
       ),
     )
+
+    if (focusKey) {
+      card.querySelector?.(`[data-pref-focus="${focusKey}"]`)?.focus?.({ preventScroll: true })
+    }
   }
 
   const unsubscribe = prefsStore.onChange(render)
   render()
-  backdrop.append(card)
-  document.body.append(backdrop)
-  card.querySelector('button, select')?.focus()
-  return { close }
+  const modal = openModal(card, {
+    backdropClass: 'prefs-backdrop',
+    onClose: unsubscribe,
+    initialFocus: (c) => c.querySelector?.('button[data-pref-focus="close-x"], button, select'),
+  })
+  closeFn = modal.close
+  return { close: modal.close }
 }

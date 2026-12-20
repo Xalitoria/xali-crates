@@ -21,7 +21,7 @@ internal class CmiHologramsHook : HologramBackend {
     private val manager get() = CMI.getInstance().hologramManager
 
     override fun create(name: String, location: Location, lines: List<Component>): Hologram? {
-        manager.getByName(name)?.let { runCatching { manager.remove(it) } }
+        manager.getByName(name)?.let { try { manager.remove(it) } catch (_: Throwable) {} }
         val hologram = CMIHologram(name, location.topOfLines(lines.size))
         hologram.pages.setLines(HologramText.legacy(lines))
         manager.add(hologram)
@@ -33,13 +33,13 @@ internal class CmiHologramsHook : HologramBackend {
             }
 
             override fun remove() {
-                runCatching { manager.remove(hologram) }
+                try { manager.remove(hologram) } catch (_: Throwable) {}
             }
         }
     }
 
     override fun purge() {
-        val stale = manager.holograms.keys.filter { it.startsWith(HologramProviders.NAME_PREFIX) }
-        for (name in stale) manager.getByName(name)?.let { runCatching { manager.remove(it) } }
+        for (name in manager.holograms.keys.filter { it.startsWith(HologramProviders.NAME_PREFIX) })
+            manager.getByName(name)?.let { try { manager.remove(it) } catch (_: Throwable) {} }
     }
 }

@@ -16,12 +16,10 @@ object TitleTags {
         if (text.isEmpty()) return text
         var result = text
         val pm = runCatching { Bukkit.getPluginManager() }.getOrNull() ?: return result
-        if (pm.isPluginEnabled("Nexo") && '<' in result) {
+        if (pm.isPluginEnabled("Nexo") && '<' in result)
             result = runCatching { NexoTitleBridge.expand(result) }.getOrDefault(result)
-        }
-        if (pm.isPluginEnabled("ItemsAdder") && (':' in result || '<' in result || '%' in result)) {
+        if (pm.isPluginEnabled("ItemsAdder") && (':' in result || '<' in result || '%' in result))
             result = runCatching { ItemsAdderTitleBridge.expand(result) }.getOrDefault(result)
-        }
         return result
     }
 }
@@ -59,35 +57,22 @@ private object ItemsAdderTitleBridge {
     fun expand(text: String): String = try {
         var result = text
         val replaceShift: (MatchResult) -> CharSequence = { match ->
-            val pixels = match.groupValues[1].toIntOrNull()
-            if (pixels != null) offsetString(pixels) ?: match.value else match.value
+            match.groupValues[1].toIntOrNull()
+                ?.let { runCatching { FontImageWrapper.applyPixelsOffsetToString("", it)?.takeIf(String::isNotEmpty) }.getOrNull() }
+                ?: match.value
         }
         if ('<' in result) result = SHIFT_TAG.replace(result, replaceShift)
         if ('%' in result) result = IMG_OFFSET.replace(result, replaceShift)
         if (':' in result) result = COLON_OFFSET.replace(result, replaceShift)
-        if ('<' in result) {
-            result = GLYPH_TAG.replace(result) { match ->
-                glyphString(match.groupValues[1].trim()) ?: match.value
-            }
-        }
-        if ('%' in result) {
-            result = IMG_PLACEHOLDER.replace(result) { match ->
-                glyphString(match.groupValues[1].trim()) ?: match.value
-            }
-        }
-        if (':' in result && COLON_GLYPH.containsMatchIn(result)) {
-            result = FontImageWrapper.replaceFontImages(result)
-        }
+        if ('<' in result) result = GLYPH_TAG.replace(result) { glyphString(it.groupValues[1].trim()) ?: it.value }
+        if ('%' in result) result = IMG_PLACEHOLDER.replace(result) { glyphString(it.groupValues[1].trim()) ?: it.value }
+        if (':' in result && COLON_GLYPH.containsMatchIn(result)) result = FontImageWrapper.replaceFontImages(result)
         result
     } catch (_: LinkageError) {
         text
     } catch (_: RuntimeException) {
         text
     }
-
-    private fun offsetString(pixels: Int): String? = runCatching {
-        FontImageWrapper.applyPixelsOffsetToString("", pixels)?.takeIf { it.isNotEmpty() }
-    }.getOrNull()
 
     private fun glyphString(id: String): String? = runCatching {
         val wrapper = FontImageWrapper(id)

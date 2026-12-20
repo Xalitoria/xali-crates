@@ -61,7 +61,8 @@ export function renderItem(layers, texture, scale = 3, align = 1, clipToSlot = f
     for (const quad of layer.quads) {
       const normal = apply(matrix, quad.normal)
       if (normal[2] <= 1e-6) continue
-      const lit = layer.brightness ?? (flat ? 1 : sideLight(apply(matrix, DIRECTIONS[quad.direction])))
+      const dir = Object.hasOwn(DIRECTIONS, quad.direction) ? DIRECTIONS[quad.direction] : DIRECTIONS.up
+      const lit = layer.brightness ?? (flat ? 1 : sideLight(apply(matrix, dir)))
       const tex = quad.texture ? texture(quad.texture) : null
       const tint = layer.tints?.[quad.tintIndex]
       const vertices = quad.positions.map((p, i) => {

@@ -153,15 +153,11 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
     override fun removeAt(location: Location): Boolean {
         if (location.world == null) return false
         return runCatching {
-            val furniture = furnitureAt(location)
-            if (furniture != null) {
-                furniture.remove(false)
+            furnitureAt(location)?.let {
+                it.remove(false)
                 return@runCatching true
             }
-            val block = CustomBlock.byAlreadyPlaced(location.block)
-            if (block != null) {
-                return@runCatching block.remove()
-            }
+            CustomBlock.byAlreadyPlaced(location.block)?.let { return@runCatching it.remove() }
             false
         }.getOrDefault(false)
     }
@@ -186,16 +182,11 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
             event.isCancelled = true
             return
         }
-        if (action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) {
-            // Allow ItemsAdder's break pipeline to fire FurnitureBreakEvent so a sneaking admin can remove the crate.
-            return
-        }
+        // Allow ItemsAdder's break pipeline to fire FurnitureBreakEvent so a sneaking admin can remove the crate.
+        if (action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) return
         event.isCancelled = true
-        if (action == Action.RIGHT_CLICK_BLOCK) {
-            plugin.listeners.handlePlacedRightClick(player, placed)
-        } else {
-            plugin.listeners.handlePlacedLeftClick(player, placed)
-        }
+        if (action == Action.RIGHT_CLICK_BLOCK) plugin.listeners.handlePlacedRightClick(player, placed)
+        else plugin.listeners.handlePlacedLeftClick(player, placed)
     }
 
     /** Handles right-clicks on both solid and non-solid ItemsAdder furniture crates and cancels furniture actions. */
@@ -225,14 +216,14 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
         if (entity is Player || (entity is LivingEntity && entity !is ArmorStand)) return
         val furniture = runCatching { CustomFurniture.byAlreadySpawned(entity) }.getOrNull() ?: return
         val placed = findPlacedForFurniture(furniture, entity) ?: return
-        if (event is EntityDamageByEntityEvent) {
-            val player = event.damager as? Player
-            if (player != null && player.isSneaking && player.hasPermission(Permissions.ADMIN)) return
+        if (event !is EntityDamageByEntityEvent) {
             event.isCancelled = true
-            if (player != null) plugin.listeners.handlePlacedLeftClick(player, placed)
-        } else {
-            event.isCancelled = true
+            return
         }
+        val player = event.damager as? Player
+        if (player != null && player.isSneaking && player.hasPermission(Permissions.ADMIN)) return
+        event.isCancelled = true
+        if (player != null) plugin.listeners.handlePlacedLeftClick(player, placed)
     }
 
     /**
@@ -242,6 +233,7 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onFurniturePlace(event: FurniturePlaceEvent) {
         val player = event.player
+        pendingPlaces.remove(player.uniqueId)
         val item = findMatchingHandItem(player, event.namespacedID) ?: return
         if (GuiGuard.isGuiItem(item)) {
             event.isCancelled = true
@@ -260,6 +252,11 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
         pendingPlaces[player.uniqueId] = PendingFurniturePlace(crateId, event.namespacedID, System.currentTimeMillis())
     }
 
+    @EventHandler(priority = EventPriority.MONITOR)
+    fun onFurniturePlaceMonitor(event: FurniturePlaceEvent) {
+        if (event.isCancelled) pendingPlaces.remove(event.player.uniqueId)
+    }
+
     /**
      * Registers placed physical crate items anchored at the newly spawned ItemsAdder furniture's base entity, and
      * removes any newly spawned furniture whose hitbox overlaps an already placed crate.
@@ -267,23 +264,18 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
     @EventHandler(priority = EventPriority.HIGHEST)
     fun onFurniturePlaceSuccess(event: FurniturePlaceSuccessEvent) {
         val player = event.player
-        val pending = takePendingPlace(player.uniqueId, event.namespacedID)
-        val crateId = pending?.crateId
-            ?: findMatchingHandItem(player, event.namespacedID)?.let { plugin.items.crateIdOf(it) }
+        val crateId = pendingPlaces.remove(player.uniqueId)?.takeIf { pending ->
+            System.currentTimeMillis() - pending.createdAt <= PENDING_PLACE_TTL_MS &&
+                (pending.namespacedId == null || event.namespacedID == null || pending.namespacedId.equals(event.namespacedID, ignoreCase = true))
+        }?.crateId
         val base = baseEntityOf(event.furniture) ?: event.bukkitEntity
         if (findPlacedForFurniture(event.furniture, base) != null) {
-            runCatching {
-                val furniture = event.furniture
-                if (furniture != null) furniture.remove(false) else CustomFurniture.remove(base, false)
-            }
+            try { event.furniture?.let { it.remove(false) } ?: CustomFurniture.remove(base, false) } catch (_: Throwable) {}
             return
         }
         if (crateId == null) return
         if (!plugin.listeners.placeCrateFromItem(player, crateId, base.location, checkHeadroom = false)) {
-            runCatching {
-                val furniture = event.furniture
-                if (furniture != null) furniture.remove(false) else CustomFurniture.remove(base, false)
-            }
+            try { event.furniture?.let { it.remove(false) } ?: CustomFurniture.remove(base, false) } catch (_: Throwable) {}
         }
     }
 
@@ -303,14 +295,12 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
             event.isCancelled = true
             return
         }
-        if (event.action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) {
-            return
-        }
+        if (event.action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) return
         event.isCancelled = true
-        if (event.action == Action.RIGHT_CLICK_BLOCK) {
-            plugin.listeners.handlePlacedRightClick(player, placed)
-        } else if (event.action == Action.LEFT_CLICK_BLOCK) {
-            plugin.listeners.handlePlacedLeftClick(player, placed)
+        when (event.action) {
+            Action.RIGHT_CLICK_BLOCK -> plugin.listeners.handlePlacedRightClick(player, placed)
+            Action.LEFT_CLICK_BLOCK -> plugin.listeners.handlePlacedLeftClick(player, placed)
+            else -> {}
         }
     }
 
@@ -322,7 +312,7 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
         plugin.listeners.handlePlacedBreak(event.player, placed)
     }
 
-    /** Registers physical crate items whose material is an ItemsAdder custom block and blocks key/GUI/overlap placement. */
+    /** Pre-validates physical crate items whose material is an ItemsAdder custom block and blocks key/GUI/overlap placement. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onCustomBlockPlace(event: CustomBlockPlaceEvent) {
         val player = event.player
@@ -332,18 +322,19 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
             plugin.listeners.scheduleResync(player, sweep = true)
             return
         }
-        if (plugin.items.keyCrateIdOf(item) != null) {
-            event.isCancelled = true
-            return
-        }
-        if (plugin.placed.at(event.block.location) != null) {
+        if (plugin.items.keyCrateIdOf(item) != null || plugin.placed.at(event.block.location) != null) {
             event.isCancelled = true
             return
         }
         val crateId = plugin.items.crateIdOf(item) ?: return
-        if (!plugin.listeners.placeCrateFromItem(player, crateId, event.block.location, checkHeadroom = true)) {
-            event.isCancelled = true
-        }
+        if (!plugin.listeners.canPlaceCrateAt(player, crateId, event.block.location, checkHeadroom = true)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onCustomBlockPlaceMonitor(event: CustomBlockPlaceEvent) {
+        val crateId = plugin.items.crateIdOf(event.itemInHand) ?: return
+        if (plugin.placed.at(event.block.location) != null) return
+        plugin.listeners.registerPlacedCrateFromItem(event.player, crateId, event.block.location)
     }
 
     // ---- Helpers
@@ -415,17 +406,6 @@ class ItemsAdderHook(private val plugin: XaliCrates) : WorldObjectBridge, Listen
     private fun matchesNamespacedId(item: ItemStack, namespacedId: String): Boolean = runCatching {
         CustomStack.byItemStack(item)?.namespacedID.equals(namespacedId, ignoreCase = true)
     }.getOrDefault(false)
-
-    private fun takePendingPlace(uuid: UUID, namespacedId: String?): PendingFurniturePlace? {
-        val pending = pendingPlaces.remove(uuid) ?: return null
-        if (System.currentTimeMillis() - pending.createdAt > PENDING_PLACE_TTL_MS) return null
-        if (pending.namespacedId != null && namespacedId != null &&
-            !pending.namespacedId.equals(namespacedId, ignoreCase = true)
-        ) {
-            return null
-        }
-        return pending
-    }
 
     private companion object {
         const val PENDING_PLACE_TTL_MS = 2_000L

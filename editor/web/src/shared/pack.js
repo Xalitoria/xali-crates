@@ -2,10 +2,20 @@
 // fonts (to draw titles with glyphs), and item models/textures. Everything stays in the browser.
 
 import { Zip } from './zip.js'
-import { DEFAULT_FONT, readFonts, flatten, cells, spaces } from './fonts.js'
+import { DEFAULT_FONT, readFonts, flatten, cells, spaces, validProviders } from './fonts.js'
 import { split, pickModel, modelTexture } from './models.js'
 import { UnihexSet } from './unihex.js'
+import { isPlainObject } from './util.js'
 import { activeOverlays, parsePackMeta } from './versions.js'
+
+/** Renderable bounds for bitmap font provider metrics (prevents Infinity advances and oversized tint canvases). */
+const MAX_BITMAP_HEIGHT = 512
+const MAX_BITMAP_ASCENT = 512
+const MAX_BITMAP_CANVAS = 4096
+
+function isBitmapProvider(provider) {
+  return Boolean(provider && provider.type === 'bitmap' && typeof provider.file === 'string' && provider.file && Array.isArray(provider.chars) && provider.chars.length > 0)
+}
 
 /** Classic 16x16 `ascii.png` character table used by Minecraft 1.8 – 1.12.2 before `font/default.json` existed. */
 export const CLASSIC_ASCII_PROVIDER = {
@@ -56,14 +66,15 @@ export class Font {
     if (!glyph) return null
     const width = glyph.sw * glyph.scale * scale
     const height = glyph.sh * glyph.scale * scale
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
     const top = lineTop + (7 - glyph.ascent) * scale
     if (!color || color.toLowerCase() === '#ffffff') {
       ctx.imageSmoothingEnabled = false
       ctx.drawImage(glyph.image, glyph.sx, glyph.sy, glyph.sw, glyph.sh, x, top, width, height)
       return glyph.advance
     }
-    const cw = Math.max(1, Math.ceil(width))
-    const ch = Math.max(1, Math.ceil(height))
+    const cw = Math.max(1, Math.min(MAX_BITMAP_CANVAS, Math.ceil(width)))
+    const ch = Math.max(1, Math.min(MAX_BITMAP_CANVAS, Math.ceil(height)))
     if (!this._scratch) this._scratch = new OffscreenCanvas(cw, ch)
     const layer = this._scratch
     if (layer.width < cw) layer.width = cw
@@ -97,17 +108,20 @@ export class Pack {
     this._overlayCache = new Map()
     this._glyphFontIndex = null
     this._disposed = false
+    this._formatSeq = 0
+    this.formatGen = 0
     this.namespaces = [...new Set(zip.list().map((p) => p.match(/^(?:[^/]+\/)?assets\/([^/]+)\//)?.[1]).filter(Boolean))].sort()
   }
 
   /** Re-evaluates version overlays and font providers for a new [targetPackFormat], releasing previous cached bitmaps/URLs. */
   async setPackFormat(targetPackFormat) {
     if (this._disposed) return false
+    const seq = ++this._formatSeq
     const effectiveFormat = targetPackFormat ?? this.meta.packFormat
     if (effectiveFormat === this.packFormat) return false
     const overlays = activeOverlays(this.meta, effectiveFormat)
     const fonts = await readFontsWithOverlays(this.zip, overlays)
-    if (this._disposed) return false
+    if (this._disposed || seq !== this._formatSeq) return false
     this._releaseCaches()
     this.packFormat = effectiveFormat
     this.fontProviders = fonts
@@ -167,8 +181,9 @@ export class Pack {
     const keys = [...this.fontProviders.keys()].sort((a, b) => (b === DEFAULT_FONT) - (a === DEFAULT_FONT) || (a < b ? -1 : a > b ? 1 : 0))
     for (const key of keys) {
       for (const provider of flatten(this.fontProviders, key)) {
-        if (provider.type !== 'bitmap' || !Array.isArray(provider.chars)) continue
+        if (!isBitmapProvider(provider)) continue
         for (const row of provider.chars) {
+          if (typeof row !== 'string') continue
           for (const ch of cells(row)) {
             if (ch !== '\u0000' && !found.has(ch)) found.set(ch, key)
           }
@@ -262,7 +277,7 @@ export class Pack {
     return {
       namespaces: this.namespaces,
       fonts: this.fontProviders.size,
-      bitmaps: providers.filter((p) => p.type === 'bitmap').length,
+      bitmaps: providers.filter(isBitmapProvider).length,
       packFormat: this.packFormat,
       overlays: this.meta.overlays.length,
     }
@@ -289,6 +304,7 @@ export class Pack {
     this.fontCache.clear()
     this._overlayCache.clear()
     this._glyphFontIndex = null
+    this.formatGen++
   }
 
   dispose() {
@@ -310,8 +326,10 @@ async function readFontsWithOverlays(zip, overlays) {
       const match = path.slice(dir.length + 1).match(/^assets\/([^/]+)\/font\/(.+)\.json$/)
       if (!match) continue
       try {
+        const data = await zip.json(path)
+        if (!isPlainObject(data)) continue
         const key = `${match[1]}:${match[2]}`
-        const providers = (await zip.json(path)).providers ?? []
+        const providers = validProviders(data.providers)
         merged.set(key, [...(merged.get(key) ?? []), ...providers])
       } catch { /* ignore invalid font json */ }
     }
@@ -323,7 +341,8 @@ async function readFontsWithOverlays(zip, overlays) {
 }
 
 export async function buildFont(providers, load, loadBytes = null) {
-  const bitmapProviders = providers.filter((p) => p.type === 'bitmap' && p.file && Array.isArray(p.chars) && p.chars.length > 0)
+  const list = Array.isArray(providers) ? providers : []
+  const bitmapProviders = list.filter(isBitmapProvider)
   const loadedByIndex = new Array(bitmapProviders.length)
   // Decode bitmap sheets concurrently (bounded to 8 in-flight) while applying glyphs in exact provider priority order.
   const concurrency = Math.min(8, bitmapProviders.length)
@@ -341,18 +360,24 @@ export async function buildFont(providers, load, loadBytes = null) {
     const provider = bitmapProviders[i]
     const loaded = loadedByIndex[i]
     if (!loaded) continue
-    const rows = provider.chars.map(cells)
+    const rows = provider.chars.map((row) => (typeof row === 'string' ? cells(row) : []))
     const columns = Math.max(0, ...rows.map((r) => r.length))
     if (columns <= 0 || rows.length <= 0) continue
-    const sw = Math.floor(loaded.width / columns)
-    const sh = Math.floor(loaded.height / rows.length)
-    if (sw <= 0 || sh <= 0) continue
-    const height = provider.height ?? 8
+    const imgWidth = loaded.width ?? loaded.image?.width
+    const imgHeight = loaded.height ?? loaded.image?.height
+    const sw = Math.floor(imgWidth / columns)
+    const sh = Math.floor(imgHeight / rows.length)
+    if (!Number.isFinite(sw) || !Number.isFinite(sh) || sw <= 0 || sh <= 0) continue
+    const height = typeof provider.height === 'number' && Number.isFinite(provider.height) && provider.height > 0 && provider.height <= MAX_BITMAP_HEIGHT ? provider.height : 8
+    const ascent = typeof provider.ascent === 'number' && Number.isFinite(provider.ascent) && Math.abs(provider.ascent) <= MAX_BITMAP_ASCENT ? provider.ascent : 0
     const scale = height / sh
+    if (!Number.isFinite(scale) || scale <= 0) continue
     rows.forEach((row, r) => row.forEach((character, c) => {
       if (character === '\u0000' || glyphs.has(character)) return
-      const width = visibleWidth(loaded.pixels, loaded.width, c * sw, r * sh, sw, sh)
-      glyphs.set(character, new Glyph(loaded.image, c * sw, r * sh, sw, sh, provider.ascent ?? 0, height, Math.round(width * scale) + 1))
+      const width = visibleWidth(loaded.pixels, imgWidth, c * sw, r * sh, sw, sh)
+      const advance = Math.round(width * scale) + 1
+      if (!Number.isFinite(advance) || advance < 0) return
+      glyphs.set(character, new Glyph(loaded.image, c * sw, r * sh, sw, sh, ascent, height, advance))
       usedImages.add(loaded.image)
     }))
   }
@@ -363,13 +388,13 @@ export async function buildFont(providers, load, loadBytes = null) {
       try { img.close() } catch { /* already closed */ }
     }
   }
-  const hex = providers.filter((p) => p.type === 'unihex' && p.hex_file)
+  const hex = list.filter((p) => p && p.type === 'unihex' && typeof p.hex_file === 'string' && p.hex_file)
   const late = hex.length && loadBytes ? new UnihexSet(hex, loadBytes, (picture, advance) => {
     const canvas = new OffscreenCanvas(picture.width, picture.height)
     canvas.getContext('2d').putImageData(new ImageData(picture.data, picture.width, picture.height), 0, 0)
     return new Glyph(canvas, 0, 0, picture.width, picture.height, 7, 8, advance)
   }) : null
-  return new Font(glyphs, spaces(providers), late)
+  return new Font(glyphs, spaces(list), late)
 }
 
 let _pixelCanvas = null

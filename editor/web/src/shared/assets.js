@@ -214,8 +214,13 @@ export class Assets {
     return null
   }
 
-  paletteOf(key) {
+  async paletteOf(key) {
     const { ns, path } = split(key)
+    // Minecraft 26.3+ stores palettes under `textures/palettes/`; 1.20–26.2 stores them directly under `textures/`.
+    if (!path.startsWith('palettes/')) {
+      const modern = await this.texture(ns, `palettes/${path}`)
+      if (modern) return modern
+    }
     return this.texture(ns, path)
   }
 

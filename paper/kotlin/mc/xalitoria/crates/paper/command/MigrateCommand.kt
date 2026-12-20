@@ -2,13 +2,17 @@ package mc.xalitoria.crates.paper.command
 
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.info
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.warn
+import com.xalitoria.util.paper.runTask
+import com.xalitoria.util.paper.suggestLastToken
+import com.xalitoria.util.strings.verbatim
 import io.papermc.paper.command.brigadier.CommandSourceStack
-import io.papermc.paper.command.brigadier.Commands
+import io.papermc.paper.command.brigadier.Commands.argument
+import io.papermc.paper.command.brigadier.Commands.literal
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
@@ -16,7 +20,6 @@ import mc.xalitoria.crates.paper.migrate.CrazyCratesMigrator
 import mc.xalitoria.crates.paper.migrate.ExcellentCratesMigrator
 import mc.xalitoria.crates.paper.migrate.SpecializedCratesMigrator
 import org.bukkit.command.CommandSender
-import java.nio.file.Path
 
 /** Supported third-party crate plugins for `/xalicrates migrate`. */
 internal enum class MigrateSource(val literal: String, val displayName: String, val defaultFolder: String) {
@@ -53,21 +56,19 @@ internal data class MigrateOptions(
 /** `/xalicrates migrate <specializedcrates|crazycrates|excellentcrates>`, importing configs and data from other crate plugins. */
 internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
     fun node(): LiteralArgumentBuilder<CommandSourceStack> {
-        val root = Commands.literal("migrate").permission(Permissions.ADMIN_MIGRATE)
+        val root = literal("migrate").permission(Permissions.ADMIN_MIGRATE)
         for (source in MigrateSource.entries) {
-            root.then(
-                Commands.literal(source.literal)
-                    .executes { run(it) { sender -> runMigrate(sender, source, MigrateOptions()) } }
-                    .then(
-                        Commands.argument("options", StringArgumentType.greedyString())
-                            .suggests { _, b ->
-                                b.suggestLastToken { prior ->
-                                    val used = prior.map { it.lowercase() }.toSet()
-                                    MigrateOptions.FLAGS.filter { it !in used }
-                                }
-                            }
-                            .executes { run(it) { sender -> runMigrate(sender, source, MigrateOptions.parse(str(it, "options"))) } },
-                    ),
+            root.then(literal(source.literal)
+                .executor { runMigrate(it, source, MigrateOptions()) }
+                .then(argument("options", StringArgumentType.greedyString())
+                    .suggests { _, b ->
+                        b.suggestLastToken { prior ->
+                            val used = prior.map { it.lowercase() }.toSet()
+                            MigrateOptions.FLAGS.filter { it !in used }
+                        }
+                    }
+                    .executor { runMigrate(it, source, MigrateOptions.parse(str("options"))) }
+                )
             )
         }
         return root
@@ -77,18 +78,12 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
         val pluginsDir = plugin.dataPath.parent.toAbsolutePath().normalize()
         val source = if (options.path != null) {
             val resolved = pluginsDir.resolve(options.path).toAbsolutePath().normalize()
-            if (!resolved.startsWith(pluginsDir)) {
-                sender send msg.migrate.sourceMissing(plugin.filler, options.path)
-                return
-            }
+            if (!resolved.startsWith(pluginsDir)) return sender send msg.migrate.sourceMissing(plugin.filler, options.path)
             resolved
         } else {
             pluginsDir.resolve(sourceKind.defaultFolder)
         }
-        if (!source.toFile().isDirectory) {
-            sender send msg.migrate.sourceMissing(plugin.filler, source.toAbsolutePath().toString())
-            return
-        }
+        if (!source.toFile().isDirectory) return sender send msg.migrate.sourceMissing(plugin.filler, source.toAbsolutePath().toString())
         val menuDir = plugin.server.pluginManager.getPlugin("XaliMenu")?.dataPath?.resolve("menus")
             ?: pluginsDir.resolve("XaliMenu/menus")
 
@@ -96,7 +91,7 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
         plugin.scope.launch {
             try {
                 val report = when (sourceKind) {
-                    MigrateSource.SPECIALIZED -> SpecializedCratesMigrator.migrate(
+                    SPECIALIZED -> SpecializedCratesMigrator.migrate(
                         sourceDir = source,
                         targetDataDir = plugin.dataPath,
                         xaliMenuDir = menuDir,
@@ -104,14 +99,14 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                         overwrite = options.overwrite,
                         skipData = options.skipData,
                     )
-                    MigrateSource.CRAZY -> CrazyCratesMigrator.migrate(
+                    CRAZY -> CrazyCratesMigrator.migrate(
                         sourceDir = source,
                         targetDataDir = plugin.dataPath,
                         dryRun = options.dryRun,
                         overwrite = options.overwrite,
                         skipData = options.skipData,
                     )
-                    MigrateSource.EXCELLENT -> ExcellentCratesMigrator.migrate(
+                    EXCELLENT -> ExcellentCratesMigrator.migrate(
                         sourceDir = source,
                         targetDataDir = plugin.dataPath,
                         dryRun = options.dryRun,
@@ -122,11 +117,11 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                 plugin.runTask {
                     if (!options.dryRun) {
                         plugin.reload()
-                        plugin.scope.launch { runCatching { plugin.placed.loadAllFromDb() } }
+                        plugin.scope.launch { try { plugin.placed.loadAllFromDb() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
                     }
-                    val mode = if (options.dryRun) "dry-run" else "applied"
-                    sender send msg.migrate.finished(plugin.filler,
-                        mode,
+                    sender send msg.migrate.finished(
+                        plugin.filler,
+                        if (options.dryRun) "dry-run" else "applied",
                         report.cratesMigrated,
                         report.animationsMigrated,
                         report.menusGenerated,
@@ -137,15 +132,11 @@ internal class MigrateCommand(plugin: XaliCrates) : CommandGroup(plugin) {
                         sender send msg.migrate.warningCount(plugin.filler, report.warnings.size)
                         report.warnings.take(10).forEach { w ->
                             plugin.logger.warning("[Migrate] $w")
-                            sender warn w
+                            sender warn w.verbatim()
                         }
-                        if (report.warnings.size > 10) {
-                            report.warnings.drop(10).forEach { plugin.logger.warning("[Migrate] $it") }
-                        }
+                        if (report.warnings.size > 10) report.warnings.drop(10).forEach { plugin.logger.warning("[Migrate] $it") }
                     }
-                    if (!options.dryRun && report.menusGenerated > 0) {
-                        sender info msg.migrate.menusReloadHint(plugin.filler, report.menusGenerated)
-                    }
+                    if (!options.dryRun && report.menusGenerated > 0) sender info msg.migrate.menusReloadHint(plugin.filler, report.menusGenerated)
                 }
             } catch (e: Exception) {
                 plugin.logger.warning("${sourceKind.displayName} migration failed: ${e.message}")

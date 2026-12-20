@@ -35,14 +35,21 @@ class HologramService(private val plugin: XaliCrates) {
         var preferred = plugin.config.data.holograms.provider
         while (true) {
             val choice = HologramProviders.choose(preferred, installed)
-            choice.from?.let {
-                plugin.logger.warning("Hologram provider $it is not installed; using ${choice.provider} instead.")
+            choice.from?.let { plugin.logger.warning("Hologram provider $it is not installed; using ${choice.provider} instead.") }
+            val opened = if (choice.provider == HologramProvider.NATIVE) NativeBackend(plugin) else runCatching {
+                when (choice.provider) {
+                    HologramProvider.DECENTHOLOGRAMS -> DecentHologramsHook()
+                    HologramProvider.CMI -> CmiHologramsHook()
+                    HologramProvider.HOLOGRAPHICDISPLAYS -> HolographicDisplaysHook(plugin)
+                    HologramProvider.PACKETEVENTS -> PacketBackend(plugin, PacketEventsSender())
+                    HologramProvider.PROTOCOLLIB -> PacketBackend(plugin, ProtocolLibSender())
+                    HologramProvider.NATIVE, HologramProvider.AUTO -> NativeBackend(plugin)
+                }
             }
-            val opened = if (choice.provider == HologramProvider.NATIVE) NativeBackend(plugin) else runCatching { build(choice.provider) }
                 .onFailure { plugin.logger.warning("Hologram provider ${choice.provider} could not start: ${it.message}") }
                 .getOrNull()
             if (opened != null) {
-                runCatching { opened.purge() }
+                try { opened.purge() } catch (_: Throwable) {}
                 backend = opened
                 plugin.logger.info("Crate holograms: ${opened.provider}")
                 return
@@ -61,15 +68,6 @@ class HologramService(private val plugin: XaliCrates) {
             .getOrNull()
 
     fun close() {
-        runCatching { backend.close() }
-    }
-
-    private fun build(provider: HologramProvider): HologramBackend = when (provider) {
-        HologramProvider.DECENTHOLOGRAMS -> DecentHologramsHook()
-        HologramProvider.CMI -> CmiHologramsHook()
-        HologramProvider.HOLOGRAPHICDISPLAYS -> HolographicDisplaysHook(plugin)
-        HologramProvider.PACKETEVENTS -> PacketBackend(plugin, PacketEventsSender())
-        HologramProvider.PROTOCOLLIB -> PacketBackend(plugin, ProtocolLibSender())
-        HologramProvider.NATIVE, HologramProvider.AUTO -> NativeBackend(plugin)
+        try { backend.close() } catch (_: Throwable) {}
     }
 }

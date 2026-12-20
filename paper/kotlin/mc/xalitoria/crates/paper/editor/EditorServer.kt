@@ -71,9 +71,13 @@ internal class EditorServer(
     private fun handle(exchange: HttpExchange) {
         try {
             val editorCfg = plugin.config.data.editor
-            if (!allowedHost(exchange.requestHeaders.getFirst("Host"), editorCfg)) {
-                return reply(exchange, 403, Wire.write(ErrorReply("Host header is not allowed")))
+            val hostAllowed = !EditorGuard.isLoopback(editorCfg.host) || editorCfg.trustProxy || run {
+                val raw = exchange.requestHeaders.getFirst("Host")?.trim()?.takeIf { it.isNotEmpty() } ?: return@run false
+                val hostOnly = if (raw.startsWith("[")) raw.substringBefore("]").removePrefix("[") else raw.substringBefore(":")
+                EditorGuard.isLoopback(hostOnly) ||
+                    runCatching { URI(editorCfg.publicUrl.trim()).host }.getOrNull()?.equals(hostOnly, ignoreCase = true) == true
             }
+            if (!hostAllowed) return reply(exchange, 403, Wire.write(ErrorReply("Host header is not allowed")))
             val origin = exchange.requestHeaders.getFirst("Origin")
             exchange.responseHeaders.add("Access-Control-Expose-Headers", "Content-Range")
             if (origin != null && !allowed(origin)) {
@@ -93,8 +97,8 @@ internal class EditorServer(
                 return reply(exchange, 204, null)
             }
 
-            val auth = exchange.requestHeaders.getFirst("Authorization")
-            val token = auth?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
+            val token = exchange.requestHeaders.getFirst("Authorization")
+                ?.takeIf { it.startsWith("Bearer ") }?.removePrefix("Bearer ")?.trim()
             val session = sessions.session(token) ?: return reply(exchange, 401, Wire.write(ErrorReply("The editor link has expired")))
             val contentLength = exchange.requestHeaders.getFirst("Content-Length")?.trim()?.toLongOrNull()
             if (contentLength != null && contentLength > EditorApi.MAX_BODY) {
@@ -103,41 +107,40 @@ internal class EditorServer(
             val bytes = readBodyWithTimeout(exchange, EditorApi.MAX_BODY, READ_TIMEOUT_MS)
                 ?: return reply(exchange, 413, Wire.write(ErrorReply("Request body too large or timed out")))
 
-            val path = exchange.requestURI.path.removePrefix("/v1")
             val from = if (session.shared) EditorRelay.clean(exchange.requestHeaders.getFirst("X-Editor-From") ?: session.owner) else session.owner
-            val forwardedFor = exchange.requestHeaders["X-Forwarded-For"]?.joinToString(",")
             val clientIp = EditorGuard.resolveClientIp(
                 remoteIp = exchange.remoteAddress?.address?.hostAddress,
                 cfConnectingIp = exchange.requestHeaders.getFirst("CF-Connecting-IP"),
-                forwardedFor = forwardedFor,
+                forwardedFor = exchange.requestHeaders["X-Forwarded-For"]?.joinToString(","),
                 trustProxy = editorCfg.trustProxy,
                 trustCloudflare = editorCfg.trustCloudflare,
             )
-            val caller = EditorApi.Caller(
-                owner = session.owner,
-                shared = session.shared,
-                from = from,
-                readOnly = session.readOnly,
-                autoReload = session.autoReload,
-                initialCrate = session.initialCrate,
-                ownerIp = session.ownerIp,
-                ownerUuid = session.ownerUuid,
-                clientIp = clientIp,
-            )
-            val result = api.handle(
-                EditorApi.Call(
-                    method = exchange.requestMethod,
-                    path = path,
-                    query = exchange.requestURI.rawQuery,
-                    body = bytes,
-                    range = exchange.requestHeaders.getFirst("Range"),
+            send(
+                exchange,
+                api.handle(
+                    EditorApi.Call(
+                        method = exchange.requestMethod,
+                        path = exchange.requestURI.path.removePrefix("/v1"),
+                        query = exchange.requestURI.rawQuery,
+                        body = bytes,
+                        range = exchange.requestHeaders.getFirst("Range"),
+                    ),
+                    EditorApi.Caller(
+                        owner = session.owner,
+                        shared = session.shared,
+                        from = from,
+                        readOnly = session.readOnly,
+                        autoReload = session.autoReload,
+                        initialCrate = session.initialCrate,
+                        ownerIp = session.ownerIp,
+                        ownerUuid = session.ownerUuid,
+                        clientIp = clientIp,
+                    ),
                 ),
-                caller,
             )
-            send(exchange, result)
         } catch (e: Exception) {
             plugin.logger.warning("Web editor HTTP request failed on ${exchange.requestURI}: ${e.message}")
-            runCatching { reply(exchange, 500, Wire.write(ErrorReply("The server could not answer"))) }
+            try { reply(exchange, 500, Wire.write(ErrorReply("The server could not answer"))) } catch (_: Throwable) {}
         } finally {
             exchange.close()
         }
@@ -174,7 +177,7 @@ internal class EditorServer(
     private fun readBodyWithTimeout(exchange: HttpExchange, maxBytes: Int, timeoutMs: Long): ByteArray? {
         val worker = Thread.currentThread()
         val cancel = watchdog?.schedule({
-            runCatching { exchange.requestBody.close() }
+            try { exchange.requestBody.close() } catch (_: Throwable) {}
             worker.interrupt()
         }, timeoutMs, TimeUnit.MILLISECONDS)
         return try {
@@ -195,16 +198,6 @@ internal class EditorServer(
             cancel?.cancel(false)
             Thread.interrupted()
         }
-    }
-
-    /** Rejects DNS rebinding against loopback listeners when `Host` does not match loopback or the configured public URL. */
-    private fun allowedHost(hostHeader: String?, cfg: mc.xalitoria.crates.paper.data.config.MainConfig.EditorSettings): Boolean {
-        if (!EditorGuard.isLoopback(cfg.host) || cfg.trustProxy) return true
-        val raw = hostHeader?.trim()?.takeIf { it.isNotEmpty() } ?: return false
-        val hostOnly = if (raw.startsWith("[")) raw.substringBefore("]").removePrefix("[") else raw.substringBefore(":")
-        if (EditorGuard.isLoopback(hostOnly)) return true
-        val pubHost = runCatching { URI(cfg.publicUrl.trim()).host }.getOrNull()
-        return pubHost != null && hostOnly.equals(pubHost, ignoreCase = true)
     }
 
     /** The configured editor site, plus localhost only when listening on a loopback address. */

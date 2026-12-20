@@ -1,19 +1,19 @@
 package mc.xalitoria.crates.paper
 
-import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.strings.SafeFiller
 import mc.xalitoria.crates.paper.data.config.ConfigFiles
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 
 class ConfigFilesTest {
-    private val filler = SafeFiller(java.util.Locale.US)
-
+    private val filler = SafeFiller(Locale.US)
 
     @Test
-    fun firstStartWritesConfigAndLanguageFile(@TempDir dir: Path) {
+    fun `first start writes config and language file`(@TempDir dir: Path) {
         val config = ConfigFiles.main(dir)
         ConfigFiles.messages(dir, config.data.language)
 
@@ -22,7 +22,7 @@ class ConfigFilesTest {
     }
 
     @Test
-    fun editedLanguageFileIsReadBack(@TempDir dir: Path) {
+    fun `edited language file is read back`(@TempDir dir: Path) {
         ConfigFiles.messages(dir, "en-us")
         val file = dir.resolve("language/en-us.yml")
         val original = Files.readString(file)

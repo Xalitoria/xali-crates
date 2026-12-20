@@ -1,16 +1,18 @@
 package mc.xalitoria.crates.paper
 
-import com.xalitoria.util.message.SafeFiller
-import com.xalitoria.util.message.localeOf
-import com.xalitoria.util.bukkit.coroutineScope
-import com.xalitoria.util.bukkit.register
-import com.xalitoria.util.bukkit.runTask
-import com.xalitoria.util.bukkit.runTaskTimer
 import com.xalitoria.util.config.YamlFile
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
 import com.xalitoria.util.message.toComponent
+import com.xalitoria.util.paper.coroutineScope
+import com.xalitoria.util.paper.runTask
+import com.xalitoria.util.paper.runTaskTimer
+import com.xalitoria.util.strings.SafeFiller
+import com.xalitoria.util.strings.formatArgs
+import com.xalitoria.util.strings.localeOf
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -26,8 +28,10 @@ import mc.xalitoria.crates.paper.data.config.MainConfig
 import mc.xalitoria.crates.paper.data.config.MessageConfig
 import mc.xalitoria.crates.paper.data.constants.Permissions
 import mc.xalitoria.crates.paper.data.db.DatabaseManager
+import mc.xalitoria.crates.paper.data.db.repository.CooldownRepository
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
+import mc.xalitoria.crates.paper.data.model.ConfigProblem.Severity
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.Validation
 import mc.xalitoria.crates.paper.editor.EditorFiles
@@ -67,11 +71,11 @@ import net.kyori.adventure.text.event.HoverEvent
 import net.xalitoria.crates.CrateReloadEvent
 import net.xalitoria.crates.XaliCratesApi
 import org.bukkit.command.CommandSender
+import org.bukkit.entity.Player
 import org.bukkit.permissions.Permission
 import org.bukkit.plugin.ServicePriority
 import org.bukkit.plugin.java.JavaPlugin
 import java.net.URLEncoder
-import java.text.MessageFormat
 import kotlin.io.path.readText
 
 /**
@@ -92,7 +96,7 @@ class XaliCrates : JavaPlugin() {
     lateinit var filler: SafeFiller
         private set
 
-    private var cooldownPurgeTask: io.papermc.paper.threadedregions.scheduler.ScheduledTask? = null
+    private var cooldownPurgeTask: ScheduledTask? = null
 
     lateinit var scope: CoroutineScope
         private set
@@ -222,7 +226,9 @@ class XaliCrates : JavaPlugin() {
             return
         }
 
-        registerPermissions()
+        for ([node, default] in Permissions.DEFAULTS) {
+            if (pm.getPermission(node) == null) pm.addPermission(Permission(node, default))
+        }
 
         items = ItemFactory(this)
         effects = EffectPlayer(this)
@@ -245,19 +251,13 @@ class XaliCrates : JavaPlugin() {
         loadCatalog()
 
         hasPlaceholders = pm.isPluginEnabled("PlaceholderAPI")
-        if (pm.isPluginEnabled("XaliRedeem")) {
-            redeemHook = runCatching { RedeemHook(this) }.getOrNull()
-        }
-        if (pm.isPluginEnabled("Vault") || pm.isPluginEnabled("VaultUnlocked")) {
-            economyHook = runCatching { EconomyHook.create(this) }.getOrNull()
-        }
+        if (pm.isPluginEnabled("XaliRedeem")) redeemHook = runCatching { RedeemHook(this) }.getOrNull()
+        if (pm.isPluginEnabled("Vault") || pm.isPluginEnabled("VaultUnlocked")) economyHook = runCatching { EconomyHook.create(this) }.getOrNull()
 
         menuHook = MenuHook(this)
         if (config.data.menus.writeDefaults) {
             val written = menuHook.writeDefaultMenus()
-            if (written.isNotEmpty()) {
-                logger.info("Wrote the missing menus ${written.joinToString(", ")} into plugins/XaliCrates/menus.")
-            }
+            if (written.isNotEmpty()) logger.info("Wrote the missing menus ${written.joinToString()} into plugins/XaliCrates/menus.")
         }
         val namespace = menuHook.registerMenus()
         for (left in menuHook.leftovers()) {
@@ -272,22 +272,18 @@ class XaliCrates : JavaPlugin() {
                 } else {
                     "$file was written by an earlier XaliCrates and is not used any more: the menu opened is $shipped. " +
                         if (left.oldDefault) "It is an old default that XaliMenu cannot draw (layout and legend became matrix): delete it." else "Delete it, or keep it as your own menu and set menus.${left.menu} to \"${left.file}\"."
-                },
+                }
             )
         }
 
-        if (hasPlaceholders) {
-            expansion = CratesExpansion(this).also { it.register() }
-        }
+        if (hasPlaceholders) expansion = CratesExpansion(this).also { it.register() }
 
         editorSessions = EditorSessions({ config.data.editor.sessionMinutes })
         pendingEdits = PendingEdits()
         editorServer = EditorServer(this, editorSessions, pendingEdits)
         editorFiles = editorServer.files
         editorRelay = EditorRelay(this, editorServer.api)
-        if (config.data.editor.enabled) {
-            editorServer.start()?.let { err -> logger.warning("Could not start web editor HTTP endpoint: $err") }
-        }
+        if (config.data.editor.enabled) editorServer.start()?.let { err -> logger.warning("Could not start web editor HTTP endpoint: $err") }
 
         server.servicesManager.register(XaliCratesApi::class.java, api, this, ServicePriority.Normal)
         listeners = CrateListeners(this)
@@ -316,23 +312,25 @@ class XaliCrates : JavaPlugin() {
         }
 
         scope.launch {
-            runCatching { mc.xalitoria.crates.paper.data.db.repository.CooldownRepository.purgeExpired() }
+            try { CooldownRepository.purgeExpired() } catch (_: Throwable) {}
             runCatching { placed.loadAllFromDb() }
                 .onFailure { logger.warning("Failed to load placed crates: ${it.message}") }
             runCatching { openService.warmupLastOpened() }
                 .onFailure { logger.warning("Failed to warm up last-opened placeholders: ${it.message}") }
             leaderboards.start()
             for (player in server.onlinePlayers) {
-                runCatching {
+                try {
                     keys.load(player.uniqueId)
                     openService.loadPlayer(player.uniqueId)
                     leaderboards.loadPlayer(player.uniqueId)
-                }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
                 openService.deliverPending(player)
             }
         }
         cooldownPurgeTask = runTaskTimer(20L * 60 * 30, 20L * 60 * 30) {
-            scope.launch { runCatching { mc.xalitoria.crates.paper.data.db.repository.CooldownRepository.purgeExpired() } }
+            scope.launch { try { CooldownRepository.purgeExpired() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
         }
 
         val cmd = CratesCommand(this)
@@ -342,7 +340,7 @@ class XaliCrates : JavaPlugin() {
 
         logger.info(
             "Enabled XaliCrates: ${crates.size} crate(s), ${animationConfigs.size} custom animation(s), " +
-                "redeem=${redeemHook != null}, economy=${economyHook != null}, placeholders=$hasPlaceholders",
+                "redeem=${redeemHook != null}, economy=${economyHook != null}, placeholders=$hasPlaceholders"
         )
     }
 
@@ -364,7 +362,7 @@ class XaliCrates : JavaPlugin() {
             runBlocking {
                 withTimeoutOrNull(3_000L) {
                     val children = scope.coroutineContext[Job]?.children?.toList().orEmpty()
-                    for (child in children) runCatching { child.join() }
+                    for (child in children) try { child.join() } catch (_: Throwable) {}
                 }
             }
             scope.cancel("XaliCrates disabling")
@@ -436,7 +434,7 @@ class XaliCrates : JavaPlugin() {
         }
         val found = Validation.validateCrate(cleanId, updated, animationConfigs.keys, crates.keys + cleanId, BukkitNames, extensionRegistry.knownExtensions(extensions.isLoaded))
         problems = if (found.isEmpty()) problems - source else problems + (source to found)
-        if (found.any { it.severity == ConfigProblem.Severity.ERROR }) return
+        if (found.any { it.severity == Severity.ERROR }) return
         crates = crates + (cleanId to updated)
         placed.refreshVisuals(cleanId)
         itemProtection.refreshAll()
@@ -452,19 +450,14 @@ class XaliCrates : JavaPlugin() {
     fun displayNameOf(id: String, crate: CrateConfig): String =
         crate.displayName?.takeIf { it.isNotBlank() } ?: crate.crateItem.name?.takeIf { it.isNotBlank() } ?: id
 
-    fun startWebEditor(sender: CommandSender, initialCrate: String?, autoReload: Boolean) {
+    fun startWebEditor(sender: CommandSender, initialCrate: String?, autoReload: Boolean) =
         startWebSession(sender, initialCrate, shared = false, readOnly = false, autoReload = autoReload)
-    }
 
-    fun startSharedWebEditor(sender: CommandSender, initialCrate: String?, readOnly: Boolean) {
+    fun startSharedWebEditor(sender: CommandSender, initialCrate: String?, readOnly: Boolean) =
         startWebSession(sender, initialCrate, shared = true, readOnly = readOnly, autoReload = false)
-    }
 
-    fun stopWebSessions(owner: String?, shared: Boolean): Int {
-        val direct = editorSessions.clearMatching(owner = owner, shared = shared)
-        val relayed = editorRelay.stop(owner = owner, shared = shared)
-        return direct + relayed
-    }
+    fun stopWebSessions(owner: String?, shared: Boolean): Int =
+        editorSessions.clearMatching(owner = owner, shared = shared) + editorRelay.stop(owner = owner, shared = shared)
 
     private fun startWebSession(
         sender: CommandSender,
@@ -475,13 +468,10 @@ class XaliCrates : JavaPlugin() {
     ) {
         val settings = config.data.editor
         val cleanCrate = initialCrate?.lowercase()?.also { id ->
-            if (id !in crates) {
-                sender fail messageConfig.data.commands.unknownCrate(filler, initialCrate)
-                return
-            }
+            if (id !in crates) return sender fail messageConfig.data.commands.unknownCrate(filler, initialCrate)
         }
         val owner = sender.name
-        val player = sender as? org.bukkit.entity.Player
+        val player = sender as? Player
         val ownerIp = player?.let { runCatching { it.address?.address?.hostAddress }.getOrNull() }
         val ownerUuid = player?.uniqueId
 
@@ -496,9 +486,8 @@ class XaliCrates : JavaPlugin() {
                 ownerUuid = ownerUuid,
             )
             val apiUrl = settings.publicUrl.trim().trimEnd('/').ifEmpty { "http://${settings.host}:${settings.port}" }
-            val site = settings.site.trimEnd('/')
             val link = buildString {
-                append("$site/#api=").append(URLEncoder.encode(apiUrl, Charsets.UTF_8))
+                append("${settings.site.trimEnd('/')}/#api=").append(URLEncoder.encode(apiUrl, Charsets.UTF_8))
                 append("&token=").append(token)
                 if (cleanCrate != null) append("&crate=").append(URLEncoder.encode(cleanCrate, Charsets.UTF_8))
             }
@@ -526,11 +515,11 @@ class XaliCrates : JavaPlugin() {
     }
 
     private fun sendClickableLink(sender: CommandSender, url: String) {
-        val text = messageConfig.data.editor.webLink(filler, url)
-        val component = text.toComponent()
-            .clickEvent(ClickEvent.openUrl(url))
-            .hoverEvent(HoverEvent.showText("&aClick to open the XaliCrates web editor".toComponent()))
-        sender.sendMessage(component)
+        sender.sendMessage(
+            messageConfig.data.editor.webLink(filler, url).toComponent()
+                .clickEvent(ClickEvent.openUrl(url))
+                .hoverEvent(HoverEvent.showText("&aClick to open the XaliCrates web editor".toComponent()))
+        )
     }
 
     private fun loadCatalog() {
@@ -543,7 +532,7 @@ class XaliCrates : JavaPlugin() {
                 next[id] = crate
                 val source = "crates/$id"
                 found[source] = found[source].orEmpty() +
-                    ConfigProblem("file", "has errors, so the version loaded before is still in use", ConfigProblem.Severity.WARNING)
+                    ConfigProblem("file", "has errors, so the version loaded before is still in use", Severity.WARNING)
             }
         }
         val settings = config.data.warnings() +
@@ -553,8 +542,9 @@ class XaliCrates : JavaPlugin() {
         animationConfigs = loaded.animations
         problems = found
         if (problems.isNotEmpty()) {
-            val errs = problems.values.flatten().count { it.severity == ConfigProblem.Severity.ERROR }
-            val warns = problems.values.flatten().count { it.severity == ConfigProblem.Severity.WARNING }
+            val all = problems.values.flatten()
+            val errs = all.count { it.severity == Severity.ERROR }
+            val warns = all.count { it.severity == Severity.WARNING }
             logger.warning("Loaded crates with $errs error(s) and $warns warning(s). Run /xalicrates errors for details.")
         }
     }
@@ -562,13 +552,6 @@ class XaliCrates : JavaPlugin() {
     private fun loadMainConfig(): YamlFile<MainConfig> = ConfigFiles.main(dataPath)
 
     private fun loadMessages(cfg: MainConfig): YamlFile<MessageConfig> = ConfigFiles.messages(dataPath, cfg.language)
-
-    private fun registerPermissions() {
-        val pm = server.pluginManager
-        for ([node, default] in Permissions.DEFAULTS) {
-            if (pm.getPermission(node) == null) pm.addPermission(Permission(node, default))
-        }
-    }
 
     companion object {
         @Volatile
@@ -579,7 +562,7 @@ class XaliCrates : JavaPlugin() {
 
         fun debug(message: String, vararg args: Any?) {
             if (!debugEnabled) return
-            val formatted = if (args.isEmpty()) message else runCatching { MessageFormat.format(message, *args) }.getOrDefault(message)
+            val formatted = if (args.isEmpty()) message else message.formatArgs(*args)
             instance?.logger?.info("[DEBUG] $formatted")
         }
     }

@@ -1,57 +1,94 @@
 // Moving a picture glyph in a title: supports both raw space characters and Nexo `<shift:N>` tags.
 
 import { shift, DEFAULT_FONT } from './fonts.js'
+import { parseSafeNumber, safeText } from './util.js'
 
 export function wrap(glyph, font) {
   return font && font !== DEFAULT_FONT ? `<font:${font}>${glyph}</font>` : glyph
 }
 
+const SHIFT_TAG_RE = /<(?:shift|s):(-?\d+)>/iy
+
 /**
  * Reads the start of [text]: space characters or `<shift:N>` tags, the first picture glyph, and trailing shifts.
  */
 export function parseHead(text, spaces, widthOf) {
-  const characters = [...String(text ?? '')]
+  const src = safeText(text)
+  const len = src.length
   let i = 0
   let offset = 0
 
-  const readShiftTag = () => {
-    const rest = characters.slice(i).join('')
-    const match = rest.match(/^<(?:shift|s):(-?\d+)>/i)
-    if (!match) return null
-    i += [...match[0]].length
-    return parseInt(match[1], 10)
+  const peekCodePoint = () => {
+    if (i >= len) return null
+    const ch = String.fromCodePoint(src.codePointAt(i))
+    return { ch, size: ch.length }
   }
 
-  while (i < characters.length) {
-    if (spaces.has(characters[i])) { offset += spaces.get(characters[i++]); continue }
+  const readShiftTag = () => {
+    if (i >= len || src.charCodeAt(i) !== 60 /* '<' */) return null
+    SHIFT_TAG_RE.lastIndex = i
+    const match = SHIFT_TAG_RE.exec(src)
+    if (!match) return null
+    const parsed = parseSafeNumber(match[1], true)
+    if (parsed === null) return null
+    i += match[0].length
+    return parsed
+  }
+
+  while (i < len) {
+    const cp = peekCodePoint()
+    if (cp && spaces.has(cp.ch)) {
+      const next = offset + spaces.get(cp.ch)
+      if (!Number.isSafeInteger(next)) return null
+      offset = next
+      i += cp.size
+      continue
+    }
     const tagShift = readShiftTag()
-    if (tagShift !== null) { offset += tagShift; continue }
+    if (tagShift !== null) {
+      if (!Number.isSafeInteger(offset + tagShift)) return null
+      offset += tagShift
+      continue
+    }
     break
   }
-  if (i >= characters.length) return null
+  if (i >= len) return null
   let font = null
-  if (characters.slice(i, i + 6).join('') === '<font:') {
-    const close = characters.indexOf('>', i)
+  if (src.startsWith('<font:', i)) {
+    const close = src.indexOf('>', i + 6)
     if (close < 0) return null
-    font = characters.slice(i + 6, close).join('')
+    font = src.slice(i + 6, close)
     i = close + 1
   }
-  const glyph = characters[i]
+  const glyphCp = peekCodePoint()
+  const glyph = glyphCp ? glyphCp.ch : undefined
   const width = glyph === undefined ? null : widthOf(glyph, font)
   if (width === null || width === undefined) return null
-  i++
+  i += glyphCp.size
   if (font !== null) {
-    if (characters.slice(i, i + 7).join('') !== '</font>') return null
+    if (!src.startsWith('</font>', i)) return null
     i += 7
   }
   let net = offset + width
-  while (i < characters.length) {
-    if (spaces.has(characters[i])) { net += spaces.get(characters[i++]); continue }
+  if (!Number.isSafeInteger(net)) return null
+  while (i < len) {
+    const cp = peekCodePoint()
+    if (cp && spaces.has(cp.ch)) {
+      const next = net + spaces.get(cp.ch)
+      if (!Number.isSafeInteger(next)) return null
+      net = next
+      i += cp.size
+      continue
+    }
     const tagShift = readShiftTag()
-    if (tagShift !== null) { net += tagShift; continue }
+    if (tagShift !== null) {
+      if (!Number.isSafeInteger(net + tagShift)) return null
+      net += tagShift
+      continue
+    }
     break
   }
-  return { glyph, font, offset, width, net, rest: characters.slice(i).join('') }
+  return { glyph, font, offset, width, net, rest: src.slice(i) }
 }
 
 export function realign(head, offset, spaces) {

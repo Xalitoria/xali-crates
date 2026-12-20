@@ -1,6 +1,6 @@
 package mc.xalitoria.crates.paper
 
-import com.xalitoria.util.message.Placeholderable
+import com.xalitoria.util.strings.Placeholderable
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.RewardConfig
@@ -144,9 +144,7 @@ class RewardPlaceholdersTest {
         assertEquals("wrapped(wrapped(%xcrates_reward_name_starter_a%))", out)
 
         // Exceptions still clean up thread-local state so subsequent calls succeed.
-        assertThrows(IllegalStateException::class.java) {
-            PlaceholderGuard.guardRequest("boom") { throw IllegalStateException("fail") }
-        }
+        assertThrows(IllegalStateException::class.java) { PlaceholderGuard.guardRequest("boom") { throw IllegalStateException("fail") } }
         assertEquals("ok", PlaceholderGuard.guardRequest("boom") { "ok" })
     }
 
@@ -157,22 +155,24 @@ class RewardPlaceholdersTest {
         val values = RewardPlaceholders.compute("starter", crate, "&dStarter Crate", "hero_blade", reward, ctx)
 
         val cases = mapOf(
-            "reward_name_starter_hero_blade" to "&bHero Blade (25%)",
-            "reward_chance_starter_hero_blade" to "25",
+            "reward_name_starter_hero_blade"        to "&bHero Blade (25%)",
+            "reward_chance_starter_hero_blade"      to "25",
             "reward_base_chance_starter_hero_blade" to "25",
-            "reward_weight_starter_hero_blade" to "25",
-            "reward_rarity_starter_hero_blade" to "rare",
-            "reward_rarity_name_starter_hero_blade" to "&bRare Tier",
-            "reward_amount_starter_hero_blade" to "1",
-            "reward_guaranteed_starter_hero_blade" to "false",
-            "reward_fallback_only_starter_hero_blade" to "false",
+            "reward_weight_starter_hero_blade"      to "25",
+            "reward_amount_starter_hero_blade"      to "1",
+
+            "reward_rarity_starter_hero_blade"         to "rare",
+            "reward_rarity_name_starter_hero_blade"    to "&bRare Tier",
+            "reward_guaranteed_starter_hero_blade"     to "false",
+            "reward_fallback_only_starter_hero_blade"  to "false",
             "reward_bonus_eligible_starter_hero_blade" to "false",
-            "reward_wins_starter_hero_blade" to "1",
-            "reward_max_wins_starter_hero_blade" to "3",
-            "reward_remaining_wins_starter_hero_blade" to "2",
-            "reward_global_wins_starter_hero_blade" to "4",
+
+            "reward_wins_starter_hero_blade"            to "1",
+            "reward_max_wins_starter_hero_blade"        to "3",
+            "reward_remaining_wins_starter_hero_blade"  to "2",
+            "reward_global_wins_starter_hero_blade"     to "4",
             "reward_global_max_wins_starter_hero_blade" to "10",
-            "reward_obtainable_starter_hero_blade" to "true",
+            "reward_obtainable_starter_hero_blade"      to "true",
         )
         for ([raw, expected] in cases) {
             val split = splitRewardField(raw)

@@ -67,22 +67,15 @@ internal class EditorFiles(private val plugin: XaliCrates) {
     fun validateAnimation(id: String, anim: AnimationConfig): List<ConfigProblem> =
         Validation.validateAnimation(id, anim, BukkitNames, plugin.extensionRegistry.knownExtensions(plugin.extensions.isLoaded))
 
-    fun saveCrate(id: String, crate: CrateConfig) {
-        CrateRegistry.saveCrate(cratesDir, id, crate)
-    }
+    fun saveCrate(id: String, crate: CrateConfig) = CrateRegistry.saveCrate(cratesDir, id, crate)
 
-    fun saveAnimation(id: String, anim: AnimationConfig) {
-        CrateRegistry.saveAnimation(animsDir, id, anim)
-    }
+    fun saveAnimation(id: String, anim: AnimationConfig) = CrateRegistry.saveAnimation(animsDir, id, anim)
 
     fun deleteCrate(id: String): Boolean = cleanId(id)?.let { CrateRegistry.deleteCrateFile(cratesDir, it) } ?: false
 
     fun deleteAnimation(id: String): Boolean = cleanId(id)?.let { CrateRegistry.deleteAnimationFile(animsDir, it) } ?: false
 
-    fun cleanId(raw: String): String? {
-        val id = raw.trim().lowercase()
-        return id.takeIf { Validation.ID_PATTERN.matches(it) }
-    }
+    fun cleanId(raw: String): String? = raw.trim().lowercase().takeIf { Validation.ID_PATTERN.matches(it) }
 
     private fun listIds(dir: Path): List<String> {
         if (!dir.exists()) return []

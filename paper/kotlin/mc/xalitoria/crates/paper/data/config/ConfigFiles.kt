@@ -22,9 +22,17 @@ object ConfigFiles {
             .also { it.load() }
             .also { it.data.validate() }
 
-    fun messages(dataPath: Path, language: String): YamlFile<MessageConfig> =
-        YamlFile(dataPath.resolve("language/$language.yml"), MessageConfig.serializer(), default = { MessageConfig() })
-            .also { it.load() }
+    fun messages(dataPath: Path, language: String): YamlFile<MessageConfig> {
+        require(language.isNotBlank() && '/' !in language && '\\' !in language && ".." !in language) {
+            "language must be a simple filename inside language/ (got '$language')"
+        }
+        val dir = dataPath.resolve("language").toAbsolutePath().normalize()
+        val file = dir.resolve("$language.yml").normalize()
+        require(file.startsWith(dir) && file.parent == dir) {
+            "language path must stay inside language/ (got '$language')"
+        }
+        return YamlFile(file, MessageConfig.serializer(), default = { MessageConfig() }).also { it.load() }
+    }
 }
 
 /**
@@ -36,19 +44,15 @@ internal object MainConfigCompatSerializer : KSerializer<MainConfig> {
 
     override val descriptor: SerialDescriptor = delegate.descriptor
 
-    override fun serialize(encoder: Encoder, value: MainConfig) {
-        delegate.serialize(encoder, value)
-    }
+    override fun serialize(encoder: Encoder, value: MainConfig) = delegate.serialize(encoder, value)
 
     override fun deserialize(decoder: Decoder): MainConfig {
         val yamlInput = decoder as? YamlInput ?: return delegate.deserialize(decoder)
         val root = yamlInput.node
         val decoded = yamlInput.yaml.decodeFromYamlNode(delegate, root)
         val keysNode = (root as? YamlMap)?.get<YamlNode>("keys") as? YamlMap ?: return decoded
-        val hasSource = keysNode.get<YamlNode>("source").let { it != null && it !is YamlNull }
-        if (hasSource) return decoded
-        val legacyPrioritizePhysical = runCatching { keysNode.getScalar("prioritize-physical")?.toBoolean() }.getOrNull()
-        return if (legacyPrioritizePhysical == false) {
+        if (keysNode.get<YamlNode>("source").let { it != null && it !is YamlNull }) return decoded
+        return if (runCatching { keysNode.getScalar("prioritize-physical")?.toBoolean() }.getOrNull() == false) {
             decoded.copy(keys = decoded.keys.copy(source = KeySource.VIRTUAL_FIRST))
         } else {
             decoded

@@ -47,7 +47,7 @@ class KeyLedgerTest {
     private suspend fun virtual(user: KeyUser) = VirtualBalanceRepository.get(user.id, "starter").keys
 
     @Test
-    fun aSerialIsUsedOnceWhoeverHoldsTheCopy() = runBlocking<Unit> {
+    fun `a serial is used once whoever holds the copy`() = runBlocking<Unit> {
         val serial = PhysicalKeyRepository.issue("starter", steve, "test", 1).single()
 
         val tries = (1..20).map { async(Dispatchers.Default) { PhysicalKeyRepository.spend([serial], "starter", if (it % 2 == 0) steve else alex) } }.awaitAll()
@@ -57,7 +57,7 @@ class KeyLedgerTest {
     }
 
     @Test
-    fun twoCopiesInOneBatchAreOneKey() = runBlocking<Unit> {
+    fun `two copies in one batch are one key`() = runBlocking<Unit> {
         val [first, second] = PhysicalKeyRepository.issue("starter", steve, "test", 2)
 
         val result = PhysicalKeyRepository.spend([first, first, second], "starter", steve)
@@ -67,7 +67,7 @@ class KeyLedgerTest {
     }
 
     @Test
-    fun forgedEditedAndRevokedKeysAreRefused() = runBlocking<Unit> {
+    fun `forged edited and revoked keys are refused`() = runBlocking<Unit> {
         val [edited, revoked] = PhysicalKeyRepository.issue("starter", steve, "test", 2)
         assertTrue(PhysicalKeyRepository.revoke(revoked, "Admin"))
         assertFalse(PhysicalKeyRepository.revoke(revoked, "Admin"))
@@ -81,7 +81,7 @@ class KeyLedgerTest {
     }
 
     @Test
-    fun onlyWhoUsedAKeyCanGetItBack() = runBlocking<Unit> {
+    fun `only who used a key can get it back`() = runBlocking<Unit> {
         val serial = PhysicalKeyRepository.issue("starter", steve, "test", 1).single()
         PhysicalKeyRepository.spend([serial], "starter", steve)
 
@@ -91,7 +91,7 @@ class KeyLedgerTest {
     }
 
     @Test
-    fun depositingMovesTheGoodKeysAndNothingElse() = runBlocking<Unit> {
+    fun `depositing moves the good keys and nothing else`() = runBlocking<Unit> {
         val [good, used] = PhysicalKeyRepository.issue("starter", steve, "test", 2)
         PhysicalKeyRepository.spend([used], "starter", steve)
 
@@ -103,7 +103,7 @@ class KeyLedgerTest {
     }
 
     @Test
-    fun claimingTurnsOnlyHeldVirtualKeysIntoSerials() = runBlocking<Unit> {
+    fun `claiming turns only held virtual keys into serials`() = runBlocking<Unit> {
         VirtualBalanceRepository.giveKeys(steve.id, "starter", 3)
 
         val serials = PhysicalKeyRepository.claim(steve, "starter", 10)
@@ -115,7 +115,7 @@ class KeyLedgerTest {
     }
 
     @Test
-    fun aKeyBecomesAVirtualKeyAtMostOnce() = runBlocking<Unit> {
+    fun `a key becomes a virtual key at most once`() = runBlocking<Unit> {
         val [unplaced, spent, elsewhere] = PhysicalKeyRepository.issue("starter", steve, "test", 3)
         PhysicalKeyRepository.spend([spent], "starter", steve)
         PhysicalKeyRepository.spend([elsewhere], "starter", alex)
@@ -127,7 +127,7 @@ class KeyLedgerTest {
     }
 
     @Test
-    fun clearingCooldownsOfOneCrateOrAll() = runBlocking<Unit> {
+    fun `clearing cooldowns of one crate or all`() = runBlocking<Unit> {
         val later = System.currentTimeMillis() + 60_000
         CooldownRepository.set(steve.id, "starter", "", later)
         CooldownRepository.set(steve.id, "starter", "world:1:2:3", later)
@@ -140,7 +140,7 @@ class KeyLedgerTest {
     }
 
     @Test
-    fun issuingGivesTheRestAsVirtualKeys() = runBlocking<Unit> {
+    fun `issuing gives the rest as virtual keys`() = runBlocking<Unit> {
         val serials = PhysicalKeyRepository.issue("starter", steve, "test", 2, virtual = 5)
 
         assertEquals(2, serials.size)
@@ -148,5 +148,51 @@ class KeyLedgerTest {
         assertEquals(2, PhysicalKeyRepository.issuedTo(steve.id).size)
         assertEquals(serials.first(), PhysicalKeyRepository.findByPrefix(serials.first().toString().take(8)).single().serial)
         assertEquals(emptyList<Any>(), PhysicalKeyRepository.findByPrefix("nothex"))
+    }
+
+    @Test
+    fun `restore and convert scoped by used at and active only`() = runBlocking<Unit> {
+        val [openedNow, openedOther, activeOnly] = PhysicalKeyRepository.issue("starter", steve, "test", 3)
+        val t1 = 100_000L
+        val t2 = 200_000L
+        PhysicalKeyRepository.spend([openedNow], "starter", steve, KeyState.OPENED, now = t1)
+        PhysicalKeyRepository.spend([openedOther], "starter", steve, KeyState.OPENED, now = t2)
+
+        // Mismatched timestamp or ACTIVE_ONLY refuses restoring an OPENED key.
+        assertEquals(0, PhysicalKeyRepository.restore([openedNow], steve.id, expectedUsedAt = PhysicalKeyRepository.ACTIVE_ONLY))
+        assertEquals(0, PhysicalKeyRepository.restore([openedNow], steve.id, expectedUsedAt = t2))
+        assertEquals(KeyState.OPENED, PhysicalKeyRepository.find(openedNow)!!.state)
+
+        // ACTIVE_ONLY converts only ACTIVE serials and leaves OPENED/TAKEN untouched.
+        assertEquals(
+            1,
+            PhysicalKeyRepository.convertToVirtual(
+                steve.id,
+                "starter",
+                [openedNow, openedOther, activeOnly],
+                expectedUsedAt = PhysicalKeyRepository.ACTIVE_ONLY,
+            ),
+        )
+        assertEquals(1, virtual(steve))
+        assertEquals(KeyState.CONVERTED, PhysicalKeyRepository.find(activeOnly)!!.state)
+        assertEquals(KeyState.OPENED, PhysicalKeyRepository.find(openedNow)!!.state)
+
+        // Expected timestamp converts ONLY the key spent at t1, leaving t2 untouched.
+        assertEquals(
+            1,
+            PhysicalKeyRepository.convertToVirtual(
+                steve.id,
+                "starter",
+                [openedNow, openedOther],
+                expectedUsedAt = t1,
+            ),
+        )
+        assertEquals(2, virtual(steve))
+        assertEquals(KeyState.CONVERTED, PhysicalKeyRepository.find(openedNow)!!.state)
+        assertEquals(KeyState.OPENED, PhysicalKeyRepository.find(openedOther)!!.state)
+
+        // Matching timestamp restores the remaining OPENED key.
+        assertEquals(1, PhysicalKeyRepository.restore([openedOther], steve.id, expectedUsedAt = t2))
+        assertEquals(KeyState.ACTIVE, PhysicalKeyRepository.find(openedOther)!!.state)
     }
 }

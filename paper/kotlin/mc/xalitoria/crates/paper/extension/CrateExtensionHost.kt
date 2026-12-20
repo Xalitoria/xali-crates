@@ -35,11 +35,11 @@ class CrateExtensionHost(
         if (crates.isEnabled && !crates.server.isStopping) {
             pendingClose.add(loader)
             crates.server.asyncScheduler.runDelayed(crates, {
-                if (pendingClose.remove(loader)) runCatching { loader.close() }
+                if (pendingClose.remove(loader)) try { loader.close() } catch (_: Throwable) {}
             }, RELEASE_SECONDS, TimeUnit.SECONDS)
         } else {
             pendingClose.remove(loader)
-            runCatching { loader.close() }
+            try { loader.close() } catch (_: Throwable) {}
         }
     }
 
@@ -47,7 +47,7 @@ class CrateExtensionHost(
         val iter = pendingClose.iterator()
         while (iter.hasNext()) {
             val loader = iter.next()
-            if (pendingClose.remove(loader)) runCatching { loader.close() }
+            if (pendingClose.remove(loader)) try { loader.close() } catch (_: Throwable) {}
         }
     }
 

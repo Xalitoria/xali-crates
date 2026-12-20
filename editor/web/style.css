@@ -1,6 +1,6 @@
+@import "./src/shared/core.css";
+
 :root {
-  --font-mono: ui-monospace, "JetBrains Mono", "Fira Code", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --bg: #13161d;
   --panel: #1a1e27;
   --raised: #232835;
@@ -28,32 +28,12 @@
   --info-soft: rgba(102, 168, 255, 0.16);
   --info-text: #c2dcff;
   --info-border: rgba(102, 168, 255, 0.42);
-  --code-bg: rgba(255, 255, 255, 0.08);
-  --code-text: #cfd7e8;
-  --code-surface: #0f1218;
-  --nested-bg: rgba(255, 255, 255, 0.02);
-  --chip-bg: rgba(255, 255, 255, 0.08);
-  --shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
-  --shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.42);
-  --backdrop: rgba(8, 10, 14, 0.72);
   color-scheme: dark;
   font-family: var(--font-mono);
   font-size: 13.5px;
   line-height: 1.45;
   color: var(--text);
   background: var(--bg);
-}
-
-:root[data-font="sans"] {
-  font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.4;
-}
-
-:root[data-font="mono"] {
-  font-family: var(--font-mono);
-  font-size: 13.5px;
-  line-height: 1.45;
 }
 
 /* Light theme (WCAG AA+ contrast across all surfaces) */
@@ -85,14 +65,6 @@
   --info-soft: rgba(26, 95, 201, 0.1);
   --info-text: #144696;
   --info-border: rgba(26, 95, 201, 0.35);
-  --code-bg: rgba(20, 25, 35, 0.08);
-  --code-text: #1e2638;
-  --code-surface: #f8f9fc;
-  --nested-bg: rgba(20, 25, 35, 0.025);
-  --chip-bg: rgba(20, 25, 35, 0.07);
-  --shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
-  --shadow-sm: 0 8px 20px rgba(15, 23, 42, 0.14);
-  --backdrop: rgba(15, 23, 42, 0.45);
   color-scheme: light;
 }
 
@@ -165,9 +137,6 @@
   --info-soft: rgba(140, 198, 255, 0.2);
   --info-text: #d6ebff;
   --info-border: #8cc6ff;
-  --code-bg: rgba(255, 255, 255, 0.15);
-  --code-text: #ffffff;
-  --code-surface: #050608;
 }
 
 :root[data-theme="light"][data-contrast="high"] {
@@ -197,14 +166,11 @@
   --info-soft: rgba(0, 71, 179, 0.12);
   --info-text: #003380;
   --info-border: #0047b3;
-  --code-bg: rgba(0, 0, 0, 0.09);
-  --code-text: #000000;
-  --code-surface: #ffffff;
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; height: 100vh; overflow: hidden; }
-#app { display: grid; grid-template-rows: auto auto 1fr auto; height: 100vh; }
+body { margin: 0; height: 100dvh; overflow: hidden; }
+#app { display: grid; grid-template-rows: auto auto 1fr auto; height: 100dvh; min-height: 0; }
 
 code, pre, .mono { font-family: var(--font-mono); font-size: 0.94em; }
 code { background: var(--code-bg); color: var(--code-text); padding: 1px 5px; border-radius: 4px; }
@@ -231,7 +197,6 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
 button.danger { color: var(--danger); }
 button.danger:hover:not(:disabled) { border-color: var(--danger); }
-button.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
 button.small { min-height: 26px; padding: 2px 8px; font-size: 12px; }
 button.icon { padding: 2px 8px; min-height: 26px; }
 button.prefs-trigger { font-size: 14px; padding: 2px 9px; }
@@ -590,130 +555,8 @@ details.nested .map-entry {
 .map-entry-head > input,
 .map-entry-head > .combo-box { flex: 1; min-width: 0; font-family: ui-monospace, monospace; }
 
-/* Tab-completion combobox */
-.combo-box {
-  position: relative;
-  display: flex;
-  align-items: stretch;
-  width: 100%;
-  min-width: 0;
-}
-.combo-box > .combo-input {
-  width: 100%;
-  min-width: 0;
-  min-height: 36px;
-  padding: 7px 32px 7px 11px;
-}
-.combo-box > .combo-toggle {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  bottom: 1px;
-  width: 28px;
-  padding: 0;
-  border: 0;
-  border-left: 1px solid var(--line);
-  border-radius: 0 5px 5px 0;
-  background: transparent;
-  color: var(--muted);
-  display: grid;
-  place-items: center;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-}
-.combo-box > .combo-toggle:hover:not(:disabled) {
-  background: var(--raised);
-  color: var(--text);
-}
-.combo-box.open > .combo-toggle {
-  color: var(--accent);
-}
-.combo-box > .combo-toggle:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.combo-list {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 45;
-  max-height: 240px;
-  overflow: auto;
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: 7px;
-  box-shadow: var(--shadow-sm);
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.combo-list[hidden] { display: none; }
-.combo-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 9px;
-  border-radius: 5px;
-  cursor: pointer;
-  min-width: 0;
-  font-size: 12.5px;
-  line-height: 1.3;
-}
-.combo-row.active {
-  background: var(--accent-dim);
-  outline: 1px solid var(--accent);
-}
-.combo-swatch {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  border: 1px solid var(--line-strong);
-  flex-shrink: 0;
-}
-.combo-value {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.combo-label {
-  color: var(--muted);
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-  min-width: 0;
-}
-.combo-meta {
-  color: var(--muted);
-  font-size: 11px;
-  flex-shrink: 0;
-}
-.combo-badge {
-  margin-left: auto;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--raised);
-  color: var(--muted);
-  font-size: 10.5px;
-  flex-shrink: 0;
-}
-.combo-row.active .combo-badge {
-  border-color: var(--accent);
-  color: var(--text);
-}
-.combo-note {
-  padding: 7px 9px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
+/* Crates-specific combobox sizing (base styles in shared/core.css) */
+.combo-box > .combo-input { min-height: 36px; padding: 7px 32px 7px 11px; }
 
 /* Minecraft text preview & Hologram box */
 .mc-canvas { display: block; image-rendering: pixelated; flex: none; }
@@ -927,20 +770,10 @@ details.nested .map-entry {
 .glyph-preview { min-height: 24px; display: grid; place-items: center; }
 .glyph-name { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Raw YAML tab */
+/* Raw YAML tab (editor & Prism rules in shared/core.css) */
 .raw-wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 14px 18px; gap: 10px; }
 .raw-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-textarea.raw-yaml {
-  flex: 1;
-  width: 100%;
-  resize: none;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.48;
-  padding: 12px;
-  background: var(--code-surface);
-}
-textarea.raw-yaml.bad { border-color: var(--danger); }
+.code-editor.raw-yaml { flex: 1; }
 
 /* Problems Drawer */
 .problems-bar {
@@ -968,59 +801,7 @@ textarea.raw-yaml.bad { border-color: var(--danger); }
 .problem-row .sev { font-weight: 700; min-width: 52px; }
 .problem-row .path { font-family: ui-monospace, monospace; color: var(--muted); }
 
-/* Modals, Preferences & Toasts */
-.modal-backdrop, .prefs-backdrop {
-  position: fixed;
-  inset: 0;
-  background: var(--backdrop);
-  display: grid;
-  place-items: center;
-  z-index: 100;
-  padding: 16px;
-}
-.modal-card, .prefs-dialog {
-  width: 100%;
-  max-width: 460px;
-  max-height: calc(100dvh - 32px);
-  overflow: auto;
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  box-shadow: var(--shadow);
-}
-.modal-card h3, .prefs-dialog h3 { margin: 0; font-size: 15.5px; }
-.modal-card p { margin: 0; font-size: 13px; line-height: 1.45; }
-.modal-error { color: var(--danger); font-size: 12px; }
-.modal-actions, .prefs-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
-.prefs-actions { justify-content: space-between; align-items: center; }
-.prefs-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.prefs-section { display: flex; flex-direction: column; gap: 6px; }
-.prefs-label { font-size: 12.5px; font-weight: 600; color: var(--label); }
-.prefs-hint { font-size: 12px; color: var(--muted); line-height: 1.4; }
-.prefs-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
-.prefs-seg-btn { min-height: 32px; padding: 5px 10px; font-size: 12.5px; font-weight: 500; text-align: center; }
-.prefs-seg-btn.active { background: var(--accent-dim); border-color: var(--accent); color: var(--text); font-weight: 700; }
-.prefs-select { width: 100%; min-height: 34px; padding: 6px 10px; }
-.prefs-cookie-box {
-  padding: 10px 12px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 7px;
-  background: var(--nested-bg);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.prefs-cookie-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.prefs-cookie-status { font-size: 12px; font-weight: 600; }
-.prefs-consent-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); }
-.prefs-consent p.prefs-hint { margin: 0; }
-.prefs-consent-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
-.prefs-consent-choices { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
-
+/* Toasts (modal & preferences rules in shared/core.css) */
 .toast {
   position: fixed;
   right: 18px;

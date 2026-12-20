@@ -74,23 +74,17 @@ interface WorldObjectBridge {
  */
 class CompositeWorldObjectBridge(private val bridges: List<WorldObjectBridge>) : WorldObjectBridge {
     override fun <T> findLinked(location: Location, lookup: (BlockPos) -> T?): T? {
-        for (bridge in bridges) {
-            bridge.findLinked(location, lookup)?.let { return it }
-        }
+        for (bridge in bridges) bridge.findLinked(location, lookup)?.let { return it }
         return null
     }
 
     override fun <T> findLinkedEntity(entity: Entity, lookup: (BlockPos) -> T?): T? {
-        for (bridge in bridges) {
-            bridge.findLinkedEntity(entity, lookup)?.let { return it }
-        }
+        for (bridge in bridges) bridge.findLinkedEntity(entity, lookup)?.let { return it }
         return null
     }
 
     override fun canonicalLocation(location: Location): Location? {
-        for (bridge in bridges) {
-            bridge.canonicalLocation(location)?.let { return it }
-        }
+        for (bridge in bridges) bridge.canonicalLocation(location)?.let { return it }
         return null
     }
 

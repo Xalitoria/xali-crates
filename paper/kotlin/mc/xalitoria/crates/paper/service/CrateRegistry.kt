@@ -4,6 +4,7 @@ import com.charleskorn.kaml.UnknownPropertyException
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
 import mc.xalitoria.crates.paper.data.config.MainConfig
+import mc.xalitoria.crates.paper.data.model.AmbientEffectsConfig
 import mc.xalitoria.crates.paper.data.model.AnimationConfig
 import mc.xalitoria.crates.paper.data.model.AnimationItem
 import mc.xalitoria.crates.paper.data.model.AnimationSounds
@@ -40,6 +41,7 @@ import mc.xalitoria.crates.paper.data.model.SoundConfig
 import mc.xalitoria.crates.paper.data.model.TierConfig
 import mc.xalitoria.crates.paper.data.model.Validation
 import kotlinx.serialization.KSerializer
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -105,17 +107,17 @@ object CrateRegistry {
 
     /** Builds the shipped default animation configs, seeding built-in engines from [base]. */
     fun defaultAnimations(base: MainConfig.BuiltInAnimationsConfig = MainConfig.BuiltInAnimationsConfig()): Map<String, AnimationConfig> = linkedMapOf(
-        "open-chest" to AnimationConfig(type = AnimationType.OPEN_CHEST, openChest = base.openChest),
-        "roulette" to AnimationConfig(type = AnimationType.ROULETTE, roulette = base.roulette),
-        "csgo" to AnimationConfig(type = AnimationType.CSGO, csgo = base.csgo),
-        "slot-machine" to AnimationConfig(type = AnimationType.SLOT_MACHINE, slotMachine = base.slotMachine),
-        "match" to AnimationConfig(type = AnimationType.MATCH, match = base.match),
-        "choose" to AnimationConfig(type = AnimationType.CHOOSE, choose = base.choose),
-        "menu" to AnimationConfig(type = AnimationType.MENU, menu = base.menu),
-        "enclose" to AnimationConfig(type = AnimationType.ENCLOSE, enclose = base.enclose),
-        "discover" to AnimationConfig(type = AnimationType.DISCOVER, discover = base.discover),
+        "open-chest"    to AnimationConfig(type = AnimationType.OPEN_CHEST, openChest = base.openChest),
+        "roulette"      to AnimationConfig(type = AnimationType.ROULETTE, roulette = base.roulette),
+        "csgo"          to AnimationConfig(type = AnimationType.CSGO, csgo = base.csgo),
+        "slot-machine"  to AnimationConfig(type = AnimationType.SLOT_MACHINE, slotMachine = base.slotMachine),
+        "match"         to AnimationConfig(type = AnimationType.MATCH, match = base.match),
+        "choose"        to AnimationConfig(type = AnimationType.CHOOSE, choose = base.choose),
+        "menu"          to AnimationConfig(type = AnimationType.MENU, menu = base.menu),
+        "enclose"       to AnimationConfig(type = AnimationType.ENCLOSE, enclose = base.enclose),
+        "discover"      to AnimationConfig(type = AnimationType.DISCOVER, discover = base.discover),
         "discover-eula" to AnimationConfig(type = AnimationType.DISCOVER_EULA, discover = base.discover),
-        "starburst" to starterAnimation(),
+        "starburst"     to starterAnimation(),
     )
 
     fun writeDefaultsIfEmpty(dataDir: Path, animDefaults: MainConfig.BuiltInAnimationsConfig = MainConfig.BuiltInAnimationsConfig()) {
@@ -185,22 +187,16 @@ object CrateRegistry {
         }
         val sb = StringBuilder(prefix)
         sb.append("type: ").append(anim.type.name).append('\n')
-        if (anim.inventoryTitle != null) {
-            val escaped = anim.inventoryTitle.replace("\\", "\\\\").replace("\"", "\\\"")
-            sb.append("inventory-title: \"").append(escaped).append("\"\n")
-        } else {
-            sb.append("inventory-title: null\n")
-        }
+        sb.append("inventory-title: ").append(if (anim.inventoryTitle != null) "\"${yamlQuote(anim.inventoryTitle)}\"" else "null").append('\n')
         if (anim.type == AnimationType.EXTENSION) {
-            val ext = anim.extension.orEmpty().replace("\\", "\\\\").replace("\"", "\\\"")
-            sb.append("extension: \"").append(ext).append("\"\n")
+            sb.append("extension: \"").append(yamlQuote(anim.extension.orEmpty())).append("\"\n")
             if (anim.settings.isEmpty()) {
                 sb.append("settings: {}\n")
             } else {
                 sb.append("settings:\n")
                 for ([k, v] in anim.settings) {
-                    val ev = v.replace("\\", "\\\\").replace("\"", "\\\"")
-                    sb.append("  ").append(k).append(": \"").append(ev).append("\"\n")
+                    val keyOut = if (SAFE_UNQUOTED_KEY.matches(k) && k.lowercase() !in RESERVED_YAML_WORDS) k else "\"${yamlQuote(k)}\""
+                    sb.append("  ").append(keyOut).append(": \"").append(yamlQuote(v)).append("\"\n")
                 }
             }
             return sb.toString()
@@ -219,9 +215,7 @@ object CrateRegistry {
         }
         if (section.first.isNotEmpty()) {
             sb.append(section.first).append(":\n")
-            for (line in section.second.lineSequence()) {
-                if (line.isNotEmpty()) sb.append("  ").append(line).append('\n')
-            }
+            for (line in section.second.lineSequence()) if (line.isNotEmpty()) sb.append("  ").append(line).append('\n')
         }
         return sb.toString()
     }
@@ -288,8 +282,7 @@ object CrateRegistry {
         require(Validation.ID_PATTERN.matches(cleanId)) { "Invalid crate id '$id'" }
         cratesDir.createDirectories()
         val target = crateFile(cratesDir, cleanId) ?: cratesDir.resolve("$cleanId.yml")
-        val text = yaml.encodeToString(CrateConfig.serializer(), crate) + "\n"
-        atomicWrite(target, text)
+        atomicWrite(target, yaml.encodeToString(CrateConfig.serializer(), crate) + "\n")
     }
 
     fun saveAnimation(animsDir: Path, id: String, anim: AnimationConfig) {
@@ -297,15 +290,14 @@ object CrateRegistry {
         require(Validation.ID_PATTERN.matches(cleanId)) { "Invalid animation id '$id'" }
         animsDir.createDirectories()
         val target = crateFile(animsDir, cleanId) ?: animsDir.resolve("$cleanId.yml")
-        val text = encodeAnimation(anim)
-        atomicWrite(target, text)
+        atomicWrite(target, encodeAnimation(anim))
     }
 
     /** The file [id] is read from, or null when there is none. With both endings there, `.yml` is the one that counts. */
     fun crateFile(cratesDir: Path, id: String): Path? {
         val clean = id.lowercase()
         if (!Validation.ID_PATTERN.matches(clean)) return null
-        return listOf("yml", "yaml").map { cratesDir.resolve("$clean.$it") }.firstOrNull { it.exists() }
+        return ["yml", "yaml"].map { cratesDir.resolve("$clean.$it") }.firstOrNull { it.exists() }
     }
 
     /** Removes the files of crate [id], keeping each beside itself as `.bak`. */
@@ -322,7 +314,7 @@ object CrateRegistry {
         val clean = id.lowercase()
         if (!Validation.ID_PATTERN.matches(clean)) return false
         var deleted = false
-        for (ext in listOf("yml", "yaml")) {
+        for (ext in ["yml", "yaml"]) {
             val file = animsDir.resolve("$clean.$ext")
             if (file.exists()) {
                 Files.move(file, file.resolveSibling("${file.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
@@ -335,15 +327,13 @@ object CrateRegistry {
     private val writeLock = Any()
 
     private fun atomicWrite(target: Path, content: String) = synchronized(writeLock) {
-        if (target.exists()) {
-            Files.copy(target, target.resolveSibling("${target.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
-        }
+        if (target.exists()) Files.copy(target, target.resolveSibling("${target.fileName}.bak"), StandardCopyOption.REPLACE_EXISTING)
         val tmp = Files.createTempFile(target.parent, ".${target.fileName}.", ".tmp")
         try {
             tmp.writeText(content)
             try {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
             }
         } finally {
@@ -383,7 +373,7 @@ object CrateRegistry {
             lines = ["&d&lStarter Crate", "&7Right-click with a key to open", "&7Left-click to preview"],
             rewardLine = "&a+ &f%reward% &a+",
         ),
-        ambient = mc.xalitoria.crates.paper.data.model.AmbientEffectsConfig(
+        ambient = AmbientEffectsConfig(
             particles = [
                 ParticleConfig(type = "enchant", animation = ParticleAnimation.SPIRAL, amount = 2, rangeX = 0.8, rangeY = 1.2, rangeZ = 0.8),
             ],
@@ -496,4 +486,21 @@ object CrateRegistry {
             end = SoundConfig("entity.player.levelup", 1.0f, 1.0f),
         ),
     )
+
+    private val SAFE_UNQUOTED_KEY = Regex("^[A-Za-z_][A-Za-z0-9_-]*$")
+    private val RESERVED_YAML_WORDS = setOf("true", "false", "null", "yes", "no", "on", "off", "y", "n")
+
+    private fun yamlQuote(text: String): String = buildString(text.length + 8) {
+        for (ch in text) {
+            when {
+                ch == '\\' -> append("\\\\")
+                ch == '"' -> append("\\\"")
+                ch == '\n' -> append("\\n")
+                ch == '\r' -> append("\\r")
+                ch == '\t' -> append("\\t")
+                ch.isISOControl() -> append("\\u%04x".format(ch.code))
+                else -> append(ch)
+            }
+        }
+    }
 }

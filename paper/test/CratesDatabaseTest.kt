@@ -25,9 +25,8 @@ import java.util.UUID
 class CratesDatabaseTest {
     @BeforeEach
     fun setup(@TempDir dir: Path) {
-        val file = dir.resolve("test.db")
         val hikari = HikariConfig().apply {
-            jdbcUrl = "jdbc:sqlite:$file"
+            jdbcUrl = "jdbc:sqlite:${dir.resolve("test.db")}"
             driverClassName = "org.sqlite.JDBC"
             maximumPoolSize = 1
         }
@@ -40,7 +39,7 @@ class CratesDatabaseTest {
     }
 
     @Test
-    fun placedCrateCrud() = runBlocking<Unit> {
+    fun `placed crate CRUD`() = runBlocking<Unit> {
         val saved = PlacedCrateRepository.put("world", 10, 64, -20, "starter", placedAt = 1000L, expiresAt = 0L)
         assertEquals("starter", saved.crateId)
         assertEquals(1, PlacedCrateRepository.all().size)
@@ -54,7 +53,7 @@ class CratesDatabaseTest {
     }
 
     @Test
-    fun virtualBalancesGuardedConsumptionAndTransfer() = runBlocking<Unit> {
+    fun `virtual balances guarded consumption and transfer`() = runBlocking<Unit> {
         val alice = UUID.randomUUID()
         val bob = UUID.randomUUID()
 
@@ -75,7 +74,7 @@ class CratesDatabaseTest {
     }
 
     @Test
-    fun virtualBalancesPreventIntOverflowOnGiveAndTransfer() = runBlocking<Unit> {
+    fun `virtual balances prevent int overflow on give and transfer`() = runBlocking<Unit> {
         val alice = UUID.randomUUID()
         val bob = UUID.randomUUID()
 
@@ -92,7 +91,7 @@ class CratesDatabaseTest {
     }
 
     @Test
-    fun cooldownsAndHistoryPruning() = runBlocking<Unit> {
+    fun `cooldowns and history pruning`() = runBlocking<Unit> {
         val player = UUID.randomUUID()
         val future = System.currentTimeMillis() + 60_000L
         val past = System.currentTimeMillis() - 60_000L
@@ -104,7 +103,7 @@ class CratesDatabaseTest {
         assertEquals(future, active["starter" to ""])
 
         repeat(5) { idx ->
-            HistoryRepository.record(player, "Steve", "starter", listOf("r$idx"), openedAt = 1000L + idx, virtual = true, maxPerPlayer = 3)
+            HistoryRepository.record(player, "Steve", "starter", ["r$idx"], openedAt = 1000L + idx, virtual = true, maxPerPlayer = 3)
         }
         val recent = HistoryRepository.recent(player, 10)
         assertEquals(3, recent.size)
@@ -112,7 +111,7 @@ class CratesDatabaseTest {
     }
 
     @Test
-    fun pendingRewardsQueueTakeAllAtomicallyAndRequeue() = runBlocking<Unit> {
+    fun `pending rewards queue take all atomically and requeue`() = runBlocking<Unit> {
         val alice = UUID.randomUUID()
         val bob = UUID.randomUUID()
 
@@ -136,7 +135,7 @@ class CratesDatabaseTest {
     }
 
     @Test
-    fun historyLatestByCrateReturnsMostRecentPerCrate() = runBlocking<Unit> {
+    fun `history latest by crate returns most recent per-crate`() = runBlocking<Unit> {
         val alice = UUID.randomUUID()
         val bob = UUID.randomUUID()
 

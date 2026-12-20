@@ -66,35 +66,6 @@ import java.util.logging.Logger
 import javax.tools.ToolProvider
 
 class ExtensionsAndEventsTest {
-    private fun fakePlugin(): Plugin = Proxy.newProxyInstance(
-        Plugin::class.java.classLoader,
-        arrayOf(Plugin::class.java),
-    ) { proxy, method, args ->
-        when (method.name) {
-            "equals" -> proxy === args[0]
-            "hashCode" -> System.identityHashCode(proxy)
-            "getName" -> "XaliCrates"
-            else -> null
-        }
-    } as Plugin
-
-    private fun fakeApi(): XaliCratesApi = Proxy.newProxyInstance(
-        XaliCratesApi::class.java.classLoader,
-        arrayOf(XaliCratesApi::class.java),
-    ) { _, _, _ -> null } as XaliCratesApi
-
-    private fun fakePlayer(loc: Location): Player = Proxy.newProxyInstance(
-        Player::class.java.classLoader,
-        arrayOf(Player::class.java),
-    ) { _, method, _ ->
-        when (method.name) {
-            "getLocation" -> loc.clone()
-            "getUniqueId" -> UUID(0L, 1L)
-            "getName" -> "Steve"
-            else -> null
-        }
-    } as Player
-
     /** Compiles Java source for a test [CrateExtension] into a real jar file on disk (no server needed). */
     private fun buildExtensionJar(
         dir: Path,
@@ -130,7 +101,7 @@ class ExtensionsAndEventsTest {
     }
 
     @Test
-    fun extensionRegistryNamespacesAndEnforcesOwnership() {
+    fun `extension registry namespaces and enforces ownership`() {
         val registry = ExtensionRegistry()
         val ownerA = Any()
         val ownerB = Any()
@@ -155,9 +126,7 @@ class ExtensionsAndEventsTest {
         )
 
         // Different owner cannot overwrite an existing registration; same owner can replace.
-        assertThrows(IllegalArgumentException::class.java) {
-            registry.addAnimation(ownerB, "cinematic:meteor", anim)
-        }
+        assertThrows(IllegalArgumentException::class.java) { registry.addAnimation(ownerB, "cinematic:meteor", anim) }
         registry.addAnimation(ownerA, "cinematic:meteor", anim)
 
         assertTrue(registry.removeAll(ownerA))
@@ -166,13 +135,11 @@ class ExtensionsAndEventsTest {
 
         assertEquals("myplugin:spin", ExtensionRegistry.qualifyForPlugin("MyPlugin", "spin"))
         assertEquals("custom:spin", ExtensionRegistry.qualifyForPlugin("MyPlugin", "custom:spin"))
-        assertThrows(IllegalArgumentException::class.java) {
-            ExtensionRegistry.qualifyForPlugin("MyPlugin", "Bad Name!")
-        }
+        assertThrows(IllegalArgumentException::class.java) { ExtensionRegistry.qualifyForPlugin("MyPlugin", "Bad Name!") }
     }
 
     @Test
-    fun extensionJarLifecycleWaitingReloadAndUnload(@TempDir tempDir: Path) {
+    fun `extension jar lifecycle waiting reload and unload`(@TempDir tempDir: Path) {
         val extDir = tempDir.resolve("extensions").also { Files.createDirectories(it) }
         val enabled = linkedMapOf<String, ClassLoader>()
         val listeners = mutableListOf<Listener>()
@@ -183,9 +150,14 @@ class ExtensionsAndEventsTest {
             jarName = "cinematic.jar",
             className = "TestCinematicExtension",
             javaSource = """
-                import net.xalitoria.crates.*;
+                import net.xalitoria.crates.BehaviorOpenContext;
+                import net.xalitoria.crates.BehaviorResult;
+                import net.xalitoria.crates.CrateAnimationSession;
+                import net.xalitoria.crates.CrateBehavior;
+                import net.xalitoria.crates.CrateExtension;
+                import net.xalitoria.crates.CrateExtensionContext;
                 import org.bukkit.event.Listener;
-                import java.util.*;
+                import java.util.List;
 
                 public class TestCinematicExtension extends CrateExtension {
                     public static int reloads = 0;
@@ -221,8 +193,15 @@ class ExtensionsAndEventsTest {
 
         val registry = ExtensionRegistry()
         val host = object : CrateExtensions.Host {
-            override val plugin: Plugin = fakePlugin()
-            override val api: XaliCratesApi = fakeApi()
+            override val plugin: Plugin = Proxy.newProxyInstance(Plugin::class.java.classLoader, arrayOf(Plugin::class.java)) { proxy, method, args ->
+                when (method.name) {
+                    "equals" -> proxy === args[0]
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "getName" -> "XaliCrates"
+                    else -> null
+                }
+            } as Plugin
+            override val api: XaliCratesApi = Proxy.newProxyInstance(XaliCratesApi::class.java.classLoader, arrayOf(XaliCratesApi::class.java)) { _, _, _ -> null } as XaliCratesApi
             override val folder: Path = extDir
             override val logger: Logger = Logger.getLogger("ExtensionsTest")
             override val parent: ClassLoader = CrateExtension::class.java.classLoader
@@ -271,7 +250,7 @@ class ExtensionsAndEventsTest {
     }
 
     @Test
-    fun extensionAnimationPresetRoundTripAndValidation() {
+    fun `extension animation preset round-trip and validation`() {
         val preset = AnimationConfig(
             type = AnimationType.EXTENSION,
             inventoryTitle = "&6Meteor Drop",
@@ -335,9 +314,16 @@ class ExtensionsAndEventsTest {
     }
 
     @Test
-    fun enhancedAndNewApiEventsPreserveBackwardsCompatAndMutability() {
+    fun `enhanced and new API events preserve backwards compat and mutability`() {
         val loc = Location(null, 10.0, 64.0, -5.0)
-        val player = fakePlayer(loc)
+        val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, _ ->
+            when (method.name) {
+                "getLocation" -> loc.clone()
+                "getUniqueId" -> UUID(0L, 1L)
+                "getName" -> "Steve"
+                else -> null
+            }
+        } as Player
         val placed = PlacedCrateInfo(1L, "starter", "world", 10, 64, -5, 1000L, 0L, loc)
         val r1 = RewardInfo("gem", "Gem", 10.0, 50.0, "epic", false, false, null)
         val r2 = RewardInfo("gold", "Gold", 10.0, 50.0, "common", false, false, null)
@@ -420,5 +406,24 @@ class ExtensionsAndEventsTest {
         assertTrue(previewEv.isCancelled)
         val reloadEv = CrateReloadEvent(5, 11, 2)
         assertEquals(2, reloadEv.extensionCount)
+    }
+
+    @Test
+    fun `encode animation escapes newlines colons quotes and keys against YAML injection`() {
+        val tricky = AnimationConfig(
+            type = AnimationType.EXTENSION,
+            inventoryTitle = "&6Line1\ninjected-top-level: true\n\"quoted\"\\slash\t!",
+            extension = "cinematic:meteor\nextra: bad",
+            settings = mapOf(
+                "safe_key"           to "val1\ninjected: boom",
+                "bad: key\ninjected" to "quote\"and\\slash",
+            ),
+        )
+        val encoded = CrateRegistry.encodeAnimation(tricky)
+        val decoded = CrateRegistry.yaml.decodeFromString(AnimationConfig.serializer(), encoded)
+        assertEquals(tricky.type, decoded.type)
+        assertEquals(tricky.inventoryTitle, decoded.inventoryTitle)
+        assertEquals(tricky.extension, decoded.extension)
+        assertEquals(tricky.settings, decoded.settings)
     }
 }

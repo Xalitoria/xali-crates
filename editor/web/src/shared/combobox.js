@@ -2,6 +2,9 @@
 // Supports typing to filter, ArrowUp/ArrowDown navigation, Tab/Enter completion, click-to-pick,
 // chevron toggle showing all choices, custom free-form values, and dynamic live option providers.
 
+import { t } from './i18n.js'
+import { safeText } from './util.js'
+
 let nextListId = 1
 
 /**
@@ -14,20 +17,20 @@ export function normalizeOption(entry) {
     return { value: entry, label: '', meta: '', badge: '', swatch: '' }
   }
   if (Array.isArray(entry)) {
-    const value = String(entry[0] ?? '')
-    const rawLabel = entry[1] !== undefined && entry[1] !== null ? String(entry[1]) : ''
+    const value = safeText(entry[0])
+    const rawLabel = entry[1] !== undefined && entry[1] !== null ? safeText(entry[1]) : ''
     const label = rawLabel && rawLabel !== value ? rawLabel : ''
     return { value, label, meta: '', badge: '', swatch: '' }
   }
   if (typeof entry === 'object' && entry.value !== undefined && entry.value !== null) {
-    const value = String(entry.value)
-    const rawLabel = entry.label !== undefined && entry.label !== null ? String(entry.label) : ''
+    const value = safeText(entry.value)
+    const rawLabel = entry.label !== undefined && entry.label !== null ? safeText(entry.label) : ''
     return {
       value,
       label: rawLabel && rawLabel !== value ? rawLabel : '',
-      meta: entry.meta ? String(entry.meta) : '',
-      badge: entry.badge ? String(entry.badge) : '',
-      swatch: entry.swatch ? String(entry.swatch) : '',
+      meta: entry.meta ? safeText(entry.meta) : '',
+      badge: entry.badge ? safeText(entry.badge) : '',
+      swatch: entry.swatch ? safeText(entry.swatch) : '',
     }
   }
   return null
@@ -62,7 +65,7 @@ export function filterOptions(options, query = '', { max = 60 } = {}) {
     normalized.push(item)
   }
 
-  const q = String(query ?? '').trim().toLowerCase()
+  const q = safeText(query).trim().toLowerCase()
   if (!q) {
     return {
       items: normalized.slice(0, max),
@@ -112,7 +115,7 @@ export function filterOptions(options, query = '', { max = 60 } = {}) {
  * @param {number} [config.maxShown]
  * @param {string} [config.emptyText]
  * @param {(value: string) => void} [config.onInput] called on keystroke
- * @param {(value: string) => void} [config.onCommit] called when an option is selected or on Enter/blur change
+ * @param {(value: string) => boolean|void} [config.onCommit] called when an option is selected or on Enter/blur change; return false to reject latching the value
  * @param {string} [config.inputClass]
  * @param {string} [config.boxClass]
  * @param {string} [config.ariaLabel]
@@ -125,7 +128,7 @@ export function createCombobox({
   spellcheck = false,
   options = [],
   maxShown = 60,
-  emptyText = 'No matching suggestions — custom values are accepted as typed.',
+  emptyText = null,
   onInput = null,
   onCommit = null,
   inputClass = '',
@@ -139,7 +142,10 @@ export function createCombobox({
   const input = document.createElement('input')
   input.type = 'text'
   input.className = ['combo-input', inputClass].filter(Boolean).join(' ')
-  input.value = value ?? ''
+  const initialText = safeText(value)
+  input.value = initialText
+  input.defaultValue = initialText
+  input.setAttribute('data-initial-value', initialText)
   if (placeholder) input.placeholder = placeholder
   input.disabled = Boolean(disabled)
   input.autocomplete = 'off'
@@ -155,8 +161,8 @@ export function createCombobox({
   toggle.className = 'combo-toggle'
   toggle.tabIndex = -1
   toggle.disabled = Boolean(disabled)
-  toggle.setAttribute('aria-label', 'Show suggestions')
-  toggle.title = 'Show suggestions (Tab or Enter to complete)'
+  toggle.setAttribute('aria-label', t('combo.showSuggestions'))
+  toggle.title = t('combo.showSuggestionsTitle')
   toggle.textContent = '▾'
 
   const list = document.createElement('div')
@@ -203,9 +209,20 @@ export function createCombobox({
     const { items, total, truncated } = filterOptions(rawList, query, { max: maxShown })
     shown = items
 
-    if (showAll && input.value) {
-      const exactIdx = shown.findIndex((o) => o.value.toLowerCase() === input.value.trim().toLowerCase())
-      active = exactIdx >= 0 ? exactIdx : 0
+    if (showAll && input.value.trim()) {
+      const needle = input.value.trim().toLowerCase()
+      const exactIdx = shown.findIndex((o) => o.value.toLowerCase() === needle)
+      if (exactIdx >= 0) {
+        active = exactIdx
+      } else {
+        const exactItem = rawList.map(normalizeOption).find((o) => o && o.value.toLowerCase() === needle)
+        if (exactItem) {
+          shown = [exactItem, ...shown.slice(0, Math.max(0, maxShown - 1))]
+          active = 0
+        } else {
+          active = -1
+        }
+      }
     } else {
       active = Math.min(Math.max(0, active), Math.max(0, shown.length - 1))
     }
@@ -214,7 +231,7 @@ export function createCombobox({
     if (shown.length === 0) {
       const note = document.createElement('div')
       note.className = 'combo-note'
-      note.textContent = emptyText
+      note.textContent = emptyText ?? t('combo.empty')
       frag.append(note)
     } else {
       shown.forEach((opt, idx) => {
@@ -309,8 +326,30 @@ export function createCombobox({
   }
 
   function commitValue(nextVal) {
-    lastCommitted = nextVal
-    onCommit?.(nextVal)
+    if (onCommit?.(nextVal) !== false) lastCommitted = input.value
+  }
+
+  /** Re-syncs dropdown open state and filtered rows after a redraw calls `focus()` then restores `input.value`. */
+  input._syncRestoredValue = (wantOpen = false) => {
+    if (!wantOpen) {
+      close()
+      return
+    }
+    if (input.disabled) return
+    if (input.value !== lastCommitted) {
+      showAll = false
+      isOpen = true
+      navigated = false
+      typedSinceOpen = true
+      active = 0
+      list.hidden = false
+      box.classList.add('open')
+      input.setAttribute('aria-expanded', 'true')
+      renderList()
+    } else {
+      active = 0
+      open()
+    }
   }
 
   function choose(val) {
@@ -329,14 +368,22 @@ export function createCombobox({
     typedSinceOpen = true
     navigated = false
     active = 0
-    if (!isOpen) {
+    // Only auto-open the suggestion list when the user is actively focused in this input
+    // (prevents synthetic `input` events from `hexPicker` dragging opening the dropdown).
+    if (!isOpen && document.activeElement === input) {
       isOpen = true
       list.hidden = false
       box.classList.add('open')
       input.setAttribute('aria-expanded', 'true')
     }
-    renderList()
+    if (isOpen) renderList()
     onInput?.(input.value)
+  })
+
+  input.addEventListener('change', () => {
+    if (input.value !== lastCommitted) {
+      commitValue(input.value)
+    }
   })
 
   input.addEventListener('blur', () => {
@@ -361,16 +408,14 @@ export function createCombobox({
       if (!isOpen) {
         open()
       } else if (shown.length > 0) {
-        active = (active - 1 + shown.length) % shown.length
+        active = active < 0 ? shown.length - 1 : (active - 1 + shown.length) % shown.length
         navigated = true
         updateAriaActive()
       }
     } else if (e.key === 'Tab') {
       const candidate = shown[active]
-      const shouldComplete = isOpen && candidate && (
-        navigated || (typedSinceOpen && candidate.value !== input.value)
-      )
-      if (shouldComplete) {
+      // Only complete on Tab when the user explicitly arrowed to a suggestion, so Tab never traps focus.
+      if (isOpen && candidate && navigated) {
         e.preventDefault()
         choose(candidate.value)
       } else {

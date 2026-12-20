@@ -19,7 +19,6 @@ import org.jetbrains.exposed.v1.core.count
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
-import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.core.lessEq
 import org.jetbrains.exposed.v1.core.max
@@ -77,19 +76,19 @@ data class HistoryRecord(
 
 /** Database operations for placed crate block records. */
 object PlacedCrateRepository {
-    private fun ResultRow.toRecord() = PlacedCrateRecord(
-        id = this[PlacedCrateTable.id].value,
-        world = this[PlacedCrateTable.world],
-        x = this[PlacedCrateTable.x],
-        y = this[PlacedCrateTable.y],
-        z = this[PlacedCrateTable.z],
-        crateId = this[PlacedCrateTable.crateId],
-        placedAt = this[PlacedCrateTable.placedAt],
-        expiresAt = this[PlacedCrateTable.expiresAt],
-    )
-
     suspend fun all(): List<PlacedCrateRecord> = dbTransaction {
-        PlacedCrateTable.selectAll().map { it.toRecord() }
+        PlacedCrateTable.selectAll().map {
+            PlacedCrateRecord(
+                id = it[PlacedCrateTable.id].value,
+                world = it[PlacedCrateTable.world],
+                x = it[PlacedCrateTable.x],
+                y = it[PlacedCrateTable.y],
+                z = it[PlacedCrateTable.z],
+                crateId = it[PlacedCrateTable.crateId],
+                placedAt = it[PlacedCrateTable.placedAt],
+                expiresAt = it[PlacedCrateTable.expiresAt],
+            )
+        }
     }
 
     suspend fun put(world: String, x: Int, y: Int, z: Int, crateId: String, placedAt: Long, expiresAt: Long = 0L): PlacedCrateRecord = dbTransaction {
@@ -388,9 +387,7 @@ object HistoryRepository {
                 .limit(1)
                 .offset(maxPerPlayer.toLong())
                 .singleOrNull()?.get(HistoryTable.id)?.value
-            if (cutoff != null) {
-                HistoryTable.deleteWhere { (HistoryTable.player eq player.toKotlinUuid()) and (HistoryTable.id lessEq cutoff) }
-            }
+            if (cutoff != null) HistoryTable.deleteWhere { (HistoryTable.player eq player.toKotlinUuid()) and (HistoryTable.id lessEq cutoff) }
         }
         id
     }
@@ -434,9 +431,8 @@ object HistoryRepository {
     suspend fun topOpeners(crateId: String?, window: Window, limit: Int): List<TopOpener> = dbTransaction {
         val opensExpr = HistoryTable.id.count()
         val nameExpr = HistoryTable.playerName.max()
-        val cond = windowCondition(crateId, window)
         HistoryTable.select(HistoryTable.player, nameExpr, opensExpr)
-            .where { cond }
+            .where { windowCondition(crateId, window) }
             .groupBy(HistoryTable.player)
             .orderBy(opensExpr to SortOrder.DESC, nameExpr to SortOrder.ASC)
             .limit(limit.coerceIn(1, 200))
@@ -460,9 +456,8 @@ object HistoryRepository {
         val nameExpr = HistoryTable.playerName.max()
         val cap = limit.coerceIn(1, 200)
         Period.entries.associateWith { period ->
-            val cond = windowCondition(crateId, clock.window(period, now))
             HistoryTable.select(HistoryTable.player, nameExpr, opensExpr)
-                .where { cond }
+                .where { windowCondition(crateId, clock.window(period, now)) }
                 .groupBy(HistoryTable.player)
                 .orderBy(opensExpr to SortOrder.DESC, nameExpr to SortOrder.ASC)
                 .limit(cap)
@@ -478,8 +473,9 @@ object HistoryRepository {
 
     /** Total opens by [player] for [crateId] (or all crates when null) within [window]. */
     suspend fun playerOpens(player: UUID, crateId: String?, window: Window): Long = dbTransaction {
-        val cond = (HistoryTable.player eq player.toKotlinUuid()) and windowCondition(crateId, window)
-        HistoryTable.select(HistoryTable.id).where { cond }.count()
+        HistoryTable.select(HistoryTable.id)
+            .where { (HistoryTable.player eq player.toKotlinUuid()) and windowCondition(crateId, window) }
+            .count()
     }
 }
 
@@ -586,14 +582,6 @@ data class PendingRewardRecord(
 
 /** Database operations for disconnect/death/shutdown-safe pending crate rewards. */
 object PendingRewardRepository {
-    private fun ResultRow.toRecord() = PendingRewardRecord(
-        id = this[PendingRewardTable.id].value,
-        player = this[PendingRewardTable.player].toJavaUuid(),
-        crateId = this[PendingRewardTable.crateId],
-        rewardId = this[PendingRewardTable.rewardId],
-        createdAt = this[PendingRewardTable.createdAt],
-    )
-
     /** Persists [rewardIds] won from [crateId] for [player] to be delivered on next join or respawn. */
     suspend fun queue(
         player: UUID,
@@ -642,11 +630,17 @@ object PendingRewardRepository {
         val rows = PendingRewardTable.selectAll()
             .where { PendingRewardTable.player eq playerUuid }
             .orderBy(PendingRewardTable.id, SortOrder.ASC)
-            .map { it.toRecord() }
-        if (rows.isEmpty()) return@dbTransaction emptyList()
-        rows.filter { row ->
-            PendingRewardTable.deleteWhere { PendingRewardTable.id eq row.id } == 1
-        }
+            .map {
+                PendingRewardRecord(
+                    id = it[PendingRewardTable.id].value,
+                    player = it[PendingRewardTable.player].toJavaUuid(),
+                    crateId = it[PendingRewardTable.crateId],
+                    rewardId = it[PendingRewardTable.rewardId],
+                    createdAt = it[PendingRewardTable.createdAt],
+                )
+            }
+        if (rows.isEmpty()) return@dbTransaction []
+        rows.filter { row -> PendingRewardTable.deleteWhere { PendingRewardTable.id eq row.id } == 1 }
     }
 
     suspend fun count(player: UUID): Int = dbTransaction {

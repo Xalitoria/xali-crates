@@ -24,21 +24,22 @@ object Permissions {
 
     /** Every node and who holds it when nobody has said otherwise. The plugin registers exactly these, and `CommandMapTest` checks each one is used. */
     val DEFAULTS: Map<String, PermissionDefault> = linkedMapOf(
-        USE to PermissionDefault.TRUE,
-        KEYS to PermissionDefault.TRUE,
-        KEYS_SEND to PermissionDefault.TRUE,
-        CLAIM to PermissionDefault.TRUE,
-        PREVIEW to PermissionDefault.TRUE,
-        HISTORY to PermissionDefault.TRUE,
-        TOP to PermissionDefault.TRUE,
-        LUCKY_CHEST to PermissionDefault.TRUE,
+        USE                to PermissionDefault.TRUE,
+        KEYS               to PermissionDefault.TRUE,
+        KEYS_SEND          to PermissionDefault.TRUE,
+        CLAIM              to PermissionDefault.TRUE,
+        PREVIEW            to PermissionDefault.TRUE,
+        HISTORY            to PermissionDefault.TRUE,
+        TOP                to PermissionDefault.TRUE,
+        LUCKY_CHEST        to PermissionDefault.TRUE,
         LUCKY_CHEST_TOGGLE to PermissionDefault.TRUE,
-        PLACE_BYPASS to PermissionDefault.OP,
-        ALERTS to PermissionDefault.OP,
-        ADMIN to PermissionDefault.OP,
-        ADMIN_GIVE to PermissionDefault.OP,
-        ADMIN_TAKE to PermissionDefault.OP,
-        ADMIN_EDIT to PermissionDefault.OP,
+
+        PLACE_BYPASS  to PermissionDefault.OP,
+        ALERTS        to PermissionDefault.OP,
+        ADMIN         to PermissionDefault.OP,
+        ADMIN_GIVE    to PermissionDefault.OP,
+        ADMIN_TAKE    to PermissionDefault.OP,
+        ADMIN_EDIT    to PermissionDefault.OP,
         ADMIN_MIGRATE to PermissionDefault.OP,
     )
 }

@@ -1,7 +1,7 @@
 package mc.xalitoria.crates.paper.service
 
-import com.xalitoria.util.bukkit.runTask
-import com.xalitoria.util.bukkit.runTaskLater
+import com.xalitoria.util.paper.runTask
+import com.xalitoria.util.paper.runTaskLater
 import com.xalitoria.util.message.send
 import io.papermc.paper.datacomponent.DataComponentTypes
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask
@@ -80,19 +80,14 @@ class ItemProtectionService(private val plugin: XaliCrates) {
 
     /** Re-applies protection flags after a reload or crate edit, turning flags both on and off as configured. */
     fun refreshAll() {
-        val snapshot = tracked.values.toList()
-        for (item in snapshot) {
-            runCatching {
-                item.runTask(plugin) {
-                    if (item.isValid) applyProtection(item) else untrack(item.uniqueId)
-                }
-            }
+        for (item in tracked.values.toList()) {
+            try { item.runTask(plugin) { if (item.isValid) applyProtection(item) else untrack(item.uniqueId) } } catch (_: Throwable) {}
         }
         scanLoadedChunks()
     }
 
     fun shutdown() {
-        for (task in voidTasks.values) runCatching { task.cancel() }
+        for (task in voidTasks.values) try { task.cancel() } catch (_: Throwable) {}
         voidTasks.clear()
         tracked.clear()
         teleportInFlight.clear()
@@ -109,9 +104,7 @@ class ItemProtectionService(private val plugin: XaliCrates) {
         recentDeaths.values.removeIf { now - it.atMs > ItemProtectionRules.DEATH_ATTRIBUTION_MS }
         val entry = RecentDeath(player.uniqueId, world.name, loc.x, loc.y, loc.z, now)
         recentDeaths[player.uniqueId] = entry
-        player.runTaskLater(plugin, 1L) {
-            recentDeaths.remove(player.uniqueId, entry)
-        }
+        player.runTaskLater(plugin, 1L) { recentDeaths.remove(player.uniqueId, entry) }
     }
 
     /** Applies protection to a newly spawned ground item, attributing death drops and immediately rescuing void spawns. */
@@ -158,16 +151,12 @@ class ItemProtectionService(private val plugin: XaliCrates) {
 
     /** Protects items loaded with a chunk (including items saved before protection was turned on or off). */
     fun onEntitiesLoaded(entities: Iterable<Entity>) {
-        for (entity in entities) {
-            if (entity is Item) applyProtection(entity)
-        }
+        for (entity in entities) if (entity is Item) applyProtection(entity)
     }
 
     /** Array overload for `Chunk.entities` without extra copying. */
     fun onEntitiesLoaded(entities: Array<Entity>) {
-        for (entity in entities) {
-            if (entity is Item) applyProtection(entity)
-        }
+        for (entity in entities) if (entity is Item) applyProtection(entity)
     }
 
     /** Cleans up tracking on removal and rescues items removed via `OUT_OF_WORLD` that the periodic check missed. */
@@ -176,43 +165,33 @@ class ItemProtectionService(private val plugin: XaliCrates) {
         untrack(item.uniqueId)
         if (event.cause != EntityRemoveEvent.Cause.OUT_OF_WORLD || plugin.animations.isRollItem(item)) return
         val entries = inspect(item.itemStack)
-        if (ItemProtectionRules.effectiveProtection(entries).voidRescue) {
-            rescueToVirtual(item, item.location, entries)
-        }
+        if (ItemProtectionRules.effectiveProtection(entries).voidRescue) rescueToVirtual(item, item.location, entries)
     }
 
     /** Cancels non-void, non-`/kill` damage on invulnerable dropped keys and crates (and containers holding them). */
     fun onEntityDamage(event: EntityDamageEvent) {
         val item = event.entity as? Item ?: return
         if (plugin.animations.isRollItem(item)) return
-        val protection = ItemProtectionRules.effectiveProtection(inspect(item.itemStack))
-        val cause = event.cause
         if (ItemProtectionRules.shouldCancelDamage(
-                protection = protection,
-                isVoid = cause == EntityDamageEvent.DamageCause.VOID,
-                isKill = cause == EntityDamageEvent.DamageCause.KILL,
+                protection = ItemProtectionRules.effectiveProtection(inspect(item.itemStack)),
+                isVoid = event.cause == EntityDamageEvent.DamageCause.VOID,
+                isKill = event.cause == EntityDamageEvent.DamageCause.KILL,
             )
-        ) {
-            event.isCancelled = true
-        }
+        ) event.isCancelled = true
     }
 
     /** Prevents flames from igniting invulnerable dropped keys and crates sitting in fire or lava. */
     fun onEntityCombust(event: EntityCombustEvent) {
         val item = event.entity as? Item ?: return
         if (plugin.animations.isRollItem(item)) return
-        if (ItemProtectionRules.effectiveProtection(inspect(item.itemStack)).invulnerable) {
-            event.isCancelled = true
-        }
+        if (ItemProtectionRules.effectiveProtection(inspect(item.itemStack)).invulnerable) event.isCancelled = true
     }
 
     /** Prevents despawning of dropped keys and crates when `no-despawn` is enabled. */
     fun onItemDespawn(event: ItemDespawnEvent) {
         val item = event.entity
         if (plugin.animations.isRollItem(item)) return
-        if (ItemProtectionRules.effectiveProtection(inspect(item.itemStack)).noDespawn) {
-            event.isCancelled = true
-        }
+        if (ItemProtectionRules.effectiveProtection(inspect(item.itemStack)).noDespawn) event.isCancelled = true
     }
 
     /** Inspects [stack] (and up to 2 levels of shulker box / bundle contents) for protected keys and crate items. */
@@ -246,14 +225,8 @@ class ItemProtectionService(private val plugin: XaliCrates) {
             }
         }
         if (depth >= ItemProtectionRules.MAX_CONTAINER_DEPTH) return
-        val container = stack.getData(DataComponentTypes.CONTAINER)
-        if (container != null) {
-            for (inner in container.contents()) collect(inner, out, depth + 1)
-        }
-        val bundle = stack.getData(DataComponentTypes.BUNDLE_CONTENTS)
-        if (bundle != null) {
-            for (inner in bundle.contents()) collect(inner, out, depth + 1)
-        }
+        stack.getData(DataComponentTypes.CONTAINER)?.contents()?.forEach { collect(it, out, depth + 1) }
+        stack.getData(DataComponentTypes.BUNDLE_CONTENTS)?.contents()?.forEach { collect(it, out, depth + 1) }
     }
 
     /** Applies or clears entity protection flags on [item]. Must run on [item]'s owning region thread. */
@@ -298,7 +271,7 @@ class ItemProtectionService(private val plugin: XaliCrates) {
     }
 
     private fun cancelVoidWatcher(id: UUID) {
-        voidTasks.remove(id)?.let { runCatching { it.cancel() } }
+        voidTasks.remove(id)?.let { try { it.cancel() } catch (_: Throwable) {} }
         teleportInFlight.remove(id)
     }
 
@@ -328,9 +301,7 @@ class ItemProtectionService(private val plugin: XaliCrates) {
             item.velocity = Vector()
             item.teleportAsync(landing).whenComplete { ok, _ ->
                 teleportInFlight.remove(id)
-                if (ok == true) {
-                    runCatching { item.runTask(plugin) { if (item.isValid) item.velocity = Vector() } }
-                }
+                if (ok == true) try { item.runTask(plugin) { if (item.isValid) item.velocity = Vector() } } catch (_: Exception) {}
             }
             return
         }
@@ -409,10 +380,7 @@ class ItemProtectionService(private val plugin: XaliCrates) {
                 }
 
                 if (credited.isEmpty()) return@withContext
-                val recipients = credited.keys.map { it.recipient }.toSet()
-                for (recipient in recipients) {
-                    runCatching { plugin.keys.load(recipient) }
-                }
+                for (recipient in credited.keys.map { it.recipient }.toSet()) try { plugin.keys.load(recipient) } catch (_: Throwable) {}
                 for ([bucket, count] in credited) {
                     val online = Bukkit.getPlayer(bucket.recipient) ?: continue
                     val display = plugin.crates[bucket.crateId]?.let { plugin.displayNameOf(bucket.crateId, it) } ?: bucket.crateId
@@ -420,11 +388,7 @@ class ItemProtectionService(private val plugin: XaliCrates) {
                         ProtectedItemKind.KEY -> plugin.messageConfig.data.keys.voidRescued(plugin.filler, count, display)
                         ProtectedItemKind.CRATE -> plugin.messageConfig.data.crate.voidRescued(plugin.filler, count, display)
                     }
-                    runCatching {
-                        online.runTask(plugin) {
-                            if (online.isOnline) online send msg
-                        }
-                    }
+                    try { online.runTask(plugin) { if (online.isOnline) online send msg } } catch (_: Throwable) {}
                 }
             }
         }
@@ -435,11 +399,7 @@ class ItemProtectionService(private val plugin: XaliCrates) {
             val chunks = runCatching { world.loadedChunks }.getOrNull() ?: continue
             for (chunk in chunks) {
                 val anchor = Location(world, (chunk.x shl 4).toDouble(), world.minHeight.toDouble(), (chunk.z shl 4).toDouble())
-                runCatching {
-                    anchor.runTask(plugin) {
-                        if (chunk.isLoaded) onEntitiesLoaded(chunk.entities)
-                    }
-                }
+                try { anchor.runTask(plugin) { if (chunk.isLoaded) onEntitiesLoaded(chunk.entities) } } catch (_: Throwable) {}
             }
         }
     }
@@ -451,13 +411,11 @@ class ItemProtectionService(private val plugin: XaliCrates) {
             minY = world.minHeight,
             maxY = world.maxHeight,
             isSolid = { row -> world.getBlockAt(x, row, z).type.isSolid },
-            isHazardous = { row -> isHazardous(world.getBlockAt(x, row, z).type) },
+            isHazardous = { row ->
+                val mat = world.getBlockAt(x, row, z).type
+                mat == Material.LAVA || mat == Material.FIRE || mat == Material.SOUL_FIRE
+            },
         ) ?: return null
         return Location(world, x + 0.5, y.toDouble(), z + 0.5)
-    }
-
-    private companion object {
-        fun isHazardous(material: Material): Boolean =
-            material == Material.LAVA || material == Material.FIRE || material == Material.SOUL_FIRE
     }
 }

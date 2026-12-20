@@ -1,7 +1,12 @@
+import mc.xalitoria.gradle.repo.mavenPaperMC
 import mc.xalitoria.gradle.sibling
 
 plugins {
     kotlin("plugin.serialization")
+}
+
+repositories {
+    mavenPaperMC()
 }
 
 // The web editor for XaliCrates, served as static files. Its form and checks are driven by schema.json, which this
@@ -10,7 +15,7 @@ plugins {
 dependencies {
     implementation(sibling("paper"))
     implementation(libs.folia.api)
-    implementation(libs.xalicraft.util.paper)
+    implementation(libs.xali.util.paper)
 }
 
 val pluginJar = "${sibling("paper").path}:shadowJar"

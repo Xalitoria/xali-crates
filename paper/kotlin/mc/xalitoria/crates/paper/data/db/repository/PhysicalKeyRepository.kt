@@ -18,6 +18,7 @@ import org.jetbrains.exposed.v1.jdbc.batchInsert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.uuid.toJavaUuid
 import kotlin.uuid.toKotlinUuid
 
@@ -99,7 +100,7 @@ object PhysicalKeyRepository {
 
     private fun JdbcTransaction.use(serials: List<UUID>, crateId: String, by: KeyUser, state: KeyState, now: Long): SpendResult {
         require(state != KeyState.ACTIVE) { "a key is not used by making it active" }
-        if (serials.isEmpty()) return SpendResult(emptyList(), emptyList())
+        if (serials.isEmpty()) return SpendResult([], [])
         val spent = mutableListOf<UUID>()
         val rejected = mutableListOf<RejectedKey>()
         val byUuid = by.id.toKotlinUuid()
@@ -251,17 +252,26 @@ object PhysicalKeyRepository {
             result
         }
 
+    /** Sentinel passed as `expectedUsedAt` when only `ACTIVE` keys may be converted to virtual storage (never `OPENED`/`TAKEN`). */
+    const val ACTIVE_ONLY: Long = 0L
+
+    private val lastTimestamp = AtomicLong(0L)
+
+    /** Monotonically increasing timestamp used to scope per-operation `spend()` + rollback pairs against concurrent spends. */
+    fun nextTimestamp(): Long = lastTimestamp.updateAndGet { prev -> maxOf(System.currentTimeMillis(), prev + 1L) }
+
     /** Makes keys that [by] opened a crate with, or had taken, usable again: for a use that came to nothing. */
-    suspend fun restore(serials: List<UUID>, by: UUID): Int {
-        if (serials.isEmpty()) return 0
+    suspend fun restore(serials: List<UUID>, by: UUID, expectedUsedAt: Long? = null): Int {
+        if (serials.isEmpty() || expectedUsedAt == ACTIVE_ONLY) return 0
         return dbTransaction {
             val byUuid = by.toKotlinUuid()
             var total = 0
             for (chunk in serials.chunked(CHUNK_SIZE)) {
                 total += PhysicalKeyTable.update({
-                    (PhysicalKeyTable.serial inList chunk.map { it.toKotlinUuid() }) and
+                    val base = (PhysicalKeyTable.serial inList chunk.map { it.toKotlinUuid() }) and
                         (PhysicalKeyTable.usedBy eq byUuid) and
                         (PhysicalKeyTable.state inList [KeyState.OPENED, KeyState.TAKEN])
+                    if (expectedUsedAt != null) base and (PhysicalKeyTable.usedAt eq expectedUsedAt) else base
                 }) {
                     it[state] = KeyState.ACTIVE
                     it[usedBy] = null
@@ -277,17 +287,31 @@ object PhysicalKeyRepository {
      * Turns keys whose items [player] no longer has, because they could not be handed over or back, into virtual keys. A
      * serial counts once: one that is already converted, or was used by someone else, gives nothing.
      */
-    suspend fun convertToVirtual(player: UUID, crateId: String, serials: List<UUID>, untracked: Int = 0): Int = dbTransaction {
+    suspend fun convertToVirtual(
+        player: UUID,
+        crateId: String,
+        serials: List<UUID>,
+        untracked: Int = 0,
+        expectedUsedAt: Long? = null,
+    ): Int = dbTransaction {
         var converted = untracked
         val playerUuid = player.toKotlinUuid()
         for (chunk in serials.distinct().chunked(CHUNK_SIZE)) {
             converted += PhysicalKeyTable.update({
-                (PhysicalKeyTable.serial inList chunk.map { it.toKotlinUuid() }) and
-                    (PhysicalKeyTable.crateId eq crateId) and
-                    (
-                        (PhysicalKeyTable.state eq KeyState.ACTIVE) or
-                            ((PhysicalKeyTable.state inList [KeyState.OPENED, KeyState.TAKEN]) and (PhysicalKeyTable.usedBy eq playerUuid))
+                val serialsMatch = (PhysicalKeyTable.serial inList chunk.map { it.toKotlinUuid() }) and
+                    (PhysicalKeyTable.crateId eq crateId)
+                val stateMatch = when (expectedUsedAt) {
+                    ACTIVE_ONLY -> PhysicalKeyTable.state eq KeyState.ACTIVE
+                    null -> (PhysicalKeyTable.state eq KeyState.ACTIVE) or
+                        ((PhysicalKeyTable.state inList [KeyState.OPENED, KeyState.TAKEN]) and (PhysicalKeyTable.usedBy eq playerUuid))
+                    else -> (PhysicalKeyTable.state eq KeyState.ACTIVE) or
+                        (
+                            (PhysicalKeyTable.state inList [KeyState.OPENED, KeyState.TAKEN]) and
+                                (PhysicalKeyTable.usedBy eq playerUuid) and
+                                (PhysicalKeyTable.usedAt eq expectedUsedAt)
                         )
+                }
+                serialsMatch and stateMatch
             }) {
                 it[state] = KeyState.CONVERTED
             }

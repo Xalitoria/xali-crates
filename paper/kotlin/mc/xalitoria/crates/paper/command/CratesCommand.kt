@@ -1,9 +1,12 @@
 package mc.xalitoria.crates.paper.command
 
+import com.mojang.brigadier.Command
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.xalitoria.util.bukkit.register
+import com.xalitoria.util.paper.register
+import com.xalitoria.util.paper.withAndWithoutX
 import io.papermc.paper.command.brigadier.CommandSourceStack
 import io.papermc.paper.command.brigadier.Commands
+import io.papermc.paper.command.brigadier.Commands.literal
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
 
@@ -38,19 +41,18 @@ class CratesCommand(private val plugin: XaliCrates) {
     }
 
     /** The whole tree under `/xalicrates`. */
-    internal fun main(): LiteralArgumentBuilder<CommandSourceStack> {
-        val root = Commands.literal(LABEL)
-            .permission(Permissions.USE)
-            .executes { ctx -> player.hub(ctx.source.sender); 1 }
-        player.nodes().forEach { root.then(it) }
-        holdings.nodes().forEach { root.then(it) }
-        crate.nodes().forEach { root.then(it) }
-        tools.nodes().forEach { root.then(it) }
-        editors.nodes().forEach { root.then(it) }
-        admin.nodes().forEach { root.then(it) }
-        root.then(migrate.node())
-        return root
-    }
+    internal fun main(): LiteralArgumentBuilder<CommandSourceStack> = literal(LABEL)
+        .permission(Permissions.USE)
+        .executes { player.hub(it.source.sender); Command.SINGLE_SUCCESS }
+        .apply {
+            player.nodes().forEach(::then)
+            holdings.nodes().forEach(::then)
+            crate.nodes().forEach(::then)
+            tools.nodes().forEach(::then)
+            editors.nodes().forEach(::then)
+            admin.nodes().forEach(::then)
+            then(migrate.node())
+        }
 
     companion object {
         const val LABEL = "xalicrates"
@@ -60,9 +62,5 @@ class CratesCommand(private val plugin: XaliCrates) {
         val ALIASES = withAndWithoutX(["crates", "crate"])
         val KEYS_ALIASES = withAndWithoutX(["keys", "cratekeys", "cratekey"]) - KEYS
         val REWARDS_ALIASES = withAndWithoutX(["rewards"]) - REWARDS
-
-        /** Each name with and without a leading `x` (not for one letter: `/r` has no `/xr`), as every module registers its aliases. */
-        internal fun withAndWithoutX(names: List<String>): List<String> =
-            names.flatMap { name -> name.removePrefix("x").let { if (it.length > 1) [it, "x$it"] else [it] } }.distinct()
     }
 }

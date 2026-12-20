@@ -117,9 +117,7 @@ object ExcellentCratesMigrator {
         if (!skipData) {
             val now = System.currentTimeMillis()
             for (rec in placedToSave) {
-                if (!dryRun) {
-                    PlacedCrateRepository.put(rec.world, rec.x, rec.y, rec.z, rec.crateId, now, 0L)
-                }
+                if (!dryRun) PlacedCrateRepository.put(rec.world, rec.x, rec.y, rec.z, rec.crateId, now, 0L)
                 placedCount++
             }
         }
@@ -164,7 +162,7 @@ object ExcellentCratesMigrator {
         val primaryKey = rawKeyIds.firstOrNull()?.let { keysMap[it] } ?: keysMap[id]
         val extraKeys = rawKeyIds.filter { it != id }.let { others ->
             // If the crate uses a differently-named key id (e.g. `master`), include it in accepted-keys.
-            if (primaryKey != null && rawKeyIds.size == 1 && rawKeyIds.first() == id) emptyList() else others
+            if (primaryKey != null && rawKeyIds.size == 1 && rawKeyIds.first() == id) [] else others
         }
         val keyItem = primaryKey?.item ?: CrateItem(material = "tripwire_hook", name = "&e$displayName Key", glow = true)
 
@@ -177,9 +175,7 @@ object ExcellentCratesMigrator {
                 val amt = costSec.getDouble(k, 0.0)
                 if (amt.isFinite() && amt > 0.0) {
                     costAmount = amt
-                    if (!k.equals("vault", ignoreCase = true) && !k.equals("amount", ignoreCase = true)) {
-                        costCurrency = k
-                    }
+                    if (!k.equals("vault", ignoreCase = true) && !k.equals("amount", ignoreCase = true)) costCurrency = k
                     break
                 }
             }
@@ -190,7 +186,16 @@ object ExcellentCratesMigrator {
             ?: yml.getString("Opening.Config")
             ?: yml.getString("Animation_Config")
             ?: "csgo"
-        val animId = mapAnimation(rawAnim)
+        val animId = when {
+            rawAnim.contains("csgo", ignoreCase = true) -> "csgo"
+            rawAnim.contains("slot", ignoreCase = true) || rawAnim.contains("casino", ignoreCase = true) -> "slot-machine"
+            rawAnim.contains("roulette", ignoreCase = true) || rawAnim.contains("wheel", ignoreCase = true) -> "roulette"
+            rawAnim.contains("enclose", ignoreCase = true) -> "enclose"
+            rawAnim.contains("choose", ignoreCase = true) || rawAnim.contains("select", ignoreCase = true) -> "choose"
+            rawAnim.contains("chest", ignoreCase = true) -> "open-chest"
+            rawAnim.contains("instant", ignoreCase = true) || rawAnim.equals("none", ignoreCase = true) -> "instant"
+            else -> "csgo"
+        }
 
         val holoSec = yml.getConfigurationSection("Block.Hologram") ?: yml.getConfigurationSection("Hologram")
         val hologram = if (holoSec != null) {
@@ -204,14 +209,22 @@ object ExcellentCratesMigrator {
         }
 
         val effectSec = yml.getConfigurationSection("Block.Effect")
-        val ambientParticles = if (effectSec != null) {
+        val ambientParticles: List<ParticleConfig> = if (effectSec != null) {
             val model = effectSec.getString("Model", "NONE").orEmpty()
-            val pType = effectSec.getString("Particle.Name", "flame").orEmpty().lowercase()
-            if (model.equals("NONE", ignoreCase = true)) emptyList()
-            else listOf(ParticleConfig(type = pType, animation = mapParticleModel(model)))
-        } else {
-            emptyList()
-        }
+            if (model.equals("NONE", ignoreCase = true)) []
+            else [
+                ParticleConfig(
+                    type = effectSec.getString("Particle.Name", "flame").orEmpty().lowercase(),
+                    animation = when (model.uppercase()) {
+                        "HELIX" -> ParticleAnimation.DOUBLE_SPIRAL
+                        "SPIRAL", "TORNADO" -> ParticleAnimation.SPIRAL
+                        "SIMPLE", "PULSAR", "RING" -> ParticleAnimation.CIRCLE
+                        "BEACON" -> ParticleAnimation.GROWING_SPIRAL
+                        else -> ParticleAnimation.CIRCLE
+                    },
+                ),
+            ]
+        } else []
 
         val rewards = linkedMapOf<String, RewardConfig>()
         val usedRarities = linkedSetOf<String>()
@@ -223,22 +236,17 @@ object ExcellentCratesMigrator {
                 val rewardId = sanitizeId(rawKey)
                 val rarity = rSec.getString("Rarity", "default")?.lowercase()?.ifBlank { "default" } ?: "default"
                 if (rarity != "default") usedRarities.add(rarity)
-                val broadcast = rSec.getBoolean("Broadcast", false)
-                if (broadcast) anyBroadcast = true
-                val rawWeight = when {
+                if (rSec.getBoolean("Broadcast", false)) anyBroadcast = true
+                val weight = when {
                     rSec.contains("Weight") -> rSec.getDouble("Weight", 10.0)
                     rSec.contains("Chance") -> rSec.getDouble("Chance", 10.0)
                     else -> 10.0
-                }
-                val weight = rawWeight.takeIf { it.isFinite() && it >= 0.0 } ?: 10.0
+                }.takeIf { it.isFinite() && it >= 0.0 } ?: 10.0
 
                 val rewardName = rSec.getString("Name") ?: rewardId
-                val previewSec = rSec.getConfigurationSection("Preview")
-                val displayItem = if (previewSec != null) {
-                    parseItem(previewSec, fallbackMaterial = "diamond", fallbackName = rewardName)
-                } else {
-                    CrateItem(material = "diamond", name = rewardName)
-                }
+                val displayItem = rSec.getConfigurationSection("Preview")
+                    ?.let { parseItem(it, fallbackMaterial = "diamond", fallbackName = rewardName) }
+                    ?: CrateItem(material = "diamond", name = rewardName)
 
                 val commands = rSec.getStringList("Commands").map(::normalizeCommand)
                 val items = mutableListOf<CrateItem>()
@@ -249,12 +257,6 @@ object ExcellentCratesMigrator {
                     }
                 }
 
-                val maxPlayerWins = rSec.getInt("Limits.Player.Amount", rSec.getInt("Win_Limits.Player.Amount", 0)).coerceAtLeast(0)
-                val maxGlobalWins = rSec.getInt(
-                    "Limits.Global.Amount",
-                    rSec.getInt("Limits.Server.Amount", rSec.getInt("Win_Limits.Global.Amount", 0)),
-                ).coerceAtLeast(0)
-
                 rewards[rewardId] = RewardConfig(
                     weight = weight,
                     rarity = rarity,
@@ -262,8 +264,11 @@ object ExcellentCratesMigrator {
                     giveItem = GiveItemConfig(enabled = items.isEmpty() && commands.isEmpty()),
                     items = items,
                     commands = commands,
-                    maxWins = maxPlayerWins,
-                    globalMaxWins = maxGlobalWins,
+                    maxWins = rSec.getInt("Limits.Player.Amount", rSec.getInt("Win_Limits.Player.Amount", 0)).coerceAtLeast(0),
+                    globalMaxWins = rSec.getInt(
+                        "Limits.Global.Amount",
+                        rSec.getInt("Limits.Server.Amount", rSec.getInt("Win_Limits.Global.Amount", 0)),
+                    ).coerceAtLeast(0),
                 )
             }
         }
@@ -273,17 +278,11 @@ object ExcellentCratesMigrator {
             tiers[r] = TierConfig(
                 displayName = rarities[r] ?: r,
                 overrideDefaults = false,
-                actions = if (anyBroadcast) {
-                    [CrateActionConfig(CrateActionType.BROADCAST, "&d%player% &7won &f%reward% &7from &d%crate%&7!")]
-                } else {
-                    []
-                },
+                actions = if (anyBroadcast) [CrateActionConfig(CrateActionType.BROADCAST, "&d%player% &7won &f%reward% &7from &d%crate%&7!")] else [],
             )
         }
 
-        val placed = parseBlockLocations(id, yml.getStringList("Block.Locations"), warnings)
-
-        val config = CrateConfig(
+        return CrateConfig(
             enabled = true,
             displayName = displayName,
             permission = permission,
@@ -296,16 +295,10 @@ object ExcellentCratesMigrator {
             ambient = AmbientEffectsConfig(particles = ambientParticles),
             tiers = tiers,
             rewards = rewards,
-        )
-        return config to placed
+        ) to parseBlockLocations(id, yml.getStringList("Block.Locations"), warnings)
     }
 
     private fun parseItem(sec: ConfigurationSection, fallbackMaterial: String, fallbackName: String?): CrateItem {
-        val mat = (sec.getString("Material") ?: sec.getString("Type") ?: fallbackMaterial).lowercase()
-        val amount = sec.getInt("Amount", 1).coerceIn(1, 99)
-        val name = sec.getString("Name") ?: fallbackName
-        val lore = sec.getStringList("Lore")
-        val cmd = sec.getInt("Custom_Model_Data", sec.getInt("CustomModelData", 0)).coerceAtLeast(0)
         val enchants = linkedMapOf<String, Int>()
         sec.getConfigurationSection("Enchants")?.let { eSec ->
             for (k in eSec.getKeys(false)) {
@@ -313,33 +306,27 @@ object ExcellentCratesMigrator {
                 if (lvl > 0) enchants[k.lowercase()] = lvl
             }
         }
-        val glow = sec.getBoolean("Glowing", false) || sec.getBoolean("Glint", false)
-        val flags = sec.getStringList("Item_Flags")
         return CrateItem(
-            material = mat,
-            amount = amount,
-            name = name,
-            lore = lore,
-            glow = glow,
-            customModelData = cmd,
+            material = (sec.getString("Material") ?: sec.getString("Type") ?: fallbackMaterial).lowercase(),
+            amount = sec.getInt("Amount", 1).coerceIn(1, 99),
+            name = sec.getString("Name") ?: fallbackName,
+            lore = sec.getStringList("Lore"),
+            glow = sec.getBoolean("Glowing", false) || sec.getBoolean("Glint", false),
+            customModelData = sec.getInt("Custom_Model_Data", sec.getInt("CustomModelData", 0)).coerceAtLeast(0),
             enchantments = enchants,
-            flags = flags,
+            flags = sec.getStringList("Item_Flags"),
         )
     }
 
     private fun loadRarities(sourceDir: Path): Map<String, String> {
         val out = linkedMapOf<String, String>()
-        val candidates = listOf(sourceDir.resolve("rarities.yml"), sourceDir.resolve("config.yml"))
-        for (file in candidates) {
+        for (file in [sourceDir.resolve("rarities.yml"), sourceDir.resolve("config.yml")]) {
             if (!file.exists()) continue
             val yml = YamlConfiguration.loadConfiguration(file.toFile())
             val sec = yml.getConfigurationSection("Rewards.Rarities")
                 ?: yml.getConfigurationSection("Rarities")
                 ?: continue
-            for (key in sec.getKeys(false)) {
-                val name = sec.getString("$key.Name") ?: key
-                out[key.lowercase()] = name
-            }
+            for (key in sec.getKeys(false)) out[key.lowercase()] = sec.getString("$key.Name") ?: key
         }
         return out
     }
@@ -375,25 +362,6 @@ object ExcellentCratesMigrator {
             if (rec != null) out.add(rec) else warnings.add("Ignored unparseable ExcellentCrates location '$raw' for crate '$crateId'")
         }
         return out
-    }
-
-    private fun mapAnimation(raw: String): String = when {
-        raw.contains("csgo", ignoreCase = true) -> "csgo"
-        raw.contains("slot", ignoreCase = true) || raw.contains("casino", ignoreCase = true) -> "slot-machine"
-        raw.contains("roulette", ignoreCase = true) || raw.contains("wheel", ignoreCase = true) -> "roulette"
-        raw.contains("enclose", ignoreCase = true) -> "enclose"
-        raw.contains("choose", ignoreCase = true) || raw.contains("select", ignoreCase = true) -> "choose"
-        raw.contains("chest", ignoreCase = true) -> "open-chest"
-        raw.contains("instant", ignoreCase = true) || raw.equals("none", ignoreCase = true) -> "instant"
-        else -> "csgo"
-    }
-
-    private fun mapParticleModel(model: String): ParticleAnimation = when (model.uppercase()) {
-        "HELIX" -> ParticleAnimation.DOUBLE_SPIRAL
-        "SPIRAL", "TORNADO" -> ParticleAnimation.SPIRAL
-        "SIMPLE", "PULSAR", "RING" -> ParticleAnimation.CIRCLE
-        "BEACON" -> ParticleAnimation.GROWING_SPIRAL
-        else -> ParticleAnimation.CIRCLE
     }
 
     private fun normalizeCommand(cmd: String): String =

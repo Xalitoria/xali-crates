@@ -2,12 +2,14 @@
 // the title in the font of the game (with pack glyphs & Nexo shifts), and the player's inventory label.
 
 import { blit } from './ninepatch.js'
+import { safeText } from './util.js'
 
 const CONTAINER_SIZES = { hopper: 5, dispenser: 9, dropper: 9, crafter: 9, shulker_box: 27, barrel: 27 }
 
 function containerSlotCount(menu) {
-  const type = String(menu.type ?? 'chest').toLowerCase()
-  return type === 'chest' ? (menu.size ?? 54) : (CONTAINER_SIZES[type] ?? menu.size ?? 54)
+  const type = safeText(menu?.type, 'chest').toLowerCase() || 'chest'
+  const size = typeof menu?.size === 'number' && Number.isFinite(menu.size) ? menu.size : 54
+  return type === 'chest' ? size : (Object.hasOwn(CONTAINER_SIZES, type) ? CONTAINER_SIZES[type] : size)
 }
 
 const KINDS = {
@@ -17,8 +19,8 @@ const KINDS = {
 }
 
 export function geometry(menu) {
-  const type = String(menu.type ?? 'chest').toLowerCase()
-  if (KINDS[type]) {
+  const type = safeText(menu?.type, 'chest').toLowerCase() || 'chest'
+  if (Object.hasOwn(KINDS, type)) {
     const kind = KINDS[type]
     return { ...kind, rows: Math.ceil(containerSlotCount(menu) / kind.columns), chest: false }
   }

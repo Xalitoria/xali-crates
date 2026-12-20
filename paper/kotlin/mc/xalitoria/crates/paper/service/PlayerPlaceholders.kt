@@ -1,11 +1,11 @@
 package mc.xalitoria.crates.paper.service
 
-import com.xalitoria.util.bukkit.placeholder.placeholderable
+import com.xalitoria.util.paper.placeholder.placeholderable
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import org.bukkit.entity.Player
 
 /**
- * Expands `util` [com.xalitoria.util.message.Placeholderable] player placeholders (`{player_...}`) for a [Player]
+ * Expands `util` [com.xalitoria.util.strings.Placeholderable] player placeholders (`{player_...}`) for a [Player]
  * across crate text entries, with a testable seam and `%`-shielding when combined with PlaceholderAPI.
  */
 internal object PlayerPlaceholders {

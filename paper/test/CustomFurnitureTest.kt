@@ -3,6 +3,7 @@ package mc.xalitoria.crates.paper
 import mc.xalitoria.crates.paper.data.db.repository.BlockPos
 import mc.xalitoria.crates.paper.service.CompositeWorldObjectBridge
 import mc.xalitoria.crates.paper.service.PlacedLookup
+import mc.xalitoria.crates.paper.service.PlacedLookup.BlockDisplayAction
 import mc.xalitoria.crates.paper.service.WorldObjectBridge
 import org.bukkit.Location
 import org.bukkit.entity.Player
@@ -18,47 +19,37 @@ class CustomFurnitureTest {
 
     /** Mirrors a 3x2x3 furniture barrier hitbox: `-1..1,0..1,-1..1` (18 barrier blocks). */
     private val barriers: List<BlockPos> = buildList {
-        for (dx in -1..1) {
-            for (dy in 0..1) {
-                for (dz in -1..1) {
+        for (dx in -1..1)
+            for (dy in 0..1)
+                for (dz in -1..1)
                     add(BlockPos("world", base.x + dx, base.y + dy, base.z + dz))
-                }
-            }
-        }
     }
 
     @Test
-    fun everyBarrierResolvesToAnchoredFurnitureCrate() {
+    fun `every barrier resolves to anchored furniture crate`() {
         assertEquals(18, barriers.size)
         val placed = mapOf(base to "lucky")
 
         for (barrier in barriers) {
-            val found = PlacedLookup.find(barrier, placed) { lookup ->
-                PlacedLookup.findInFurniture(base, barriers, lookup)
-            }
+            val found = PlacedLookup.find(barrier, placed) { PlacedLookup.findInFurniture(base, barriers, it) }
             assertEquals("lucky", found, "Expected barrier $barrier to resolve to crate anchored at $base")
         }
     }
 
     @Test
-    fun legacySingleBarrierCrateResolvesFromAllOtherBarriers() {
+    fun `legacy single barrier crate resolves from all other barriers`() {
         val cornerBarrier = BlockPos("world", base.x - 1, base.y + 1, base.z + 1)
         val placed = mapOf(cornerBarrier to "lucky")
 
         for (barrier in barriers) {
-            val found = PlacedLookup.find(barrier, placed) { lookup ->
-                PlacedLookup.findInFurniture(base, barriers, lookup)
-            }
+            val found = PlacedLookup.find(barrier, placed) { PlacedLookup.findInFurniture(base, barriers, it) }
             assertEquals("lucky", found, "Expected barrier $barrier to resolve legacy crate stored at $cornerBarrier")
         }
-        val fromBase = PlacedLookup.find(base, placed) { lookup ->
-            PlacedLookup.findInFurniture(base, barriers, lookup)
-        }
-        assertEquals("lucky", fromBase)
+        assertEquals("lucky", PlacedLookup.find(base, placed) { PlacedLookup.findInFurniture(base, barriers, it) })
     }
 
     @Test
-    fun baseHitShortCircuitsWithoutScanningBarriers() {
+    fun `base hit short circuits without scanning barriers`() {
         val checked = mutableListOf<BlockPos>()
         val found = PlacedLookup.findInFurniture(base, barriers) { pos ->
             checked.add(pos)
@@ -69,14 +60,14 @@ class CustomFurnitureTest {
     }
 
     @Test
-    fun nearbyFurnitureLookupResolvesLegacyBarrierAndIgnoresOtherFurniture() {
+    fun `nearby furniture lookup resolves legacy barrier and ignores other furniture`() {
         val ownCorner = BlockPos("world", base.x + 1, base.y + 1, base.z - 1)
         val adjacentOtherFurniture = BlockPos("world", base.x + 4, base.y, base.z)
         val otherWorldCrate = BlockPos("world_nether", base.x + 1, base.y, base.z)
         val placed = mapOf(
             adjacentOtherFurniture to "other",
-            otherWorldCrate to "nether",
-            ownCorner to "lucky",
+            otherWorldCrate        to "nether",
+            ownCorner              to "lucky",
         )
         val ownSet = barriers.toSet()
 
@@ -115,27 +106,20 @@ class CustomFurnitureTest {
     }
 
     @Test
-    fun unrelatedOrEmptyMapDoesNotMatch() {
-        val empty = emptyMap<BlockPos, String>()
+    fun `unrelated or empty map does not match`() {
         var bridgeCalled = false
-        assertNull(
-            PlacedLookup.find(base, empty) {
-                bridgeCalled = true
-                null
-            },
-        )
+        assertNull(PlacedLookup.find(base, emptyMap<BlockPos, String>()) {
+            bridgeCalled = true
+            null
+        })
         assertFalse(bridgeCalled)
 
         val otherWorld = mapOf(BlockPos("world_nether", base.x, base.y, base.z) to "lucky")
-        assertNull(
-            PlacedLookup.find(base, otherWorld) { lookup ->
-                PlacedLookup.findInFurniture(base, barriers, lookup)
-            },
-        )
+        assertNull(PlacedLookup.find(base, otherWorld) { PlacedLookup.findInFurniture(base, barriers, it) })
     }
 
     @Test
-    fun parsesCustomPackMaterialSpecs() {
+    fun `parses custom pack material specs`() {
         assertEquals("lucky_crate", PlacedLookup.nexoItemId("nexo:lucky_crate"))
         assertEquals("lucky_crate", PlacedLookup.nexoItemId("  NEXO: lucky_crate "))
         assertNull(PlacedLookup.nexoItemId("nexo:"))
@@ -168,44 +152,23 @@ class CustomFurnitureTest {
     }
 
     @Test
-    fun blockDisplayReconciliationNeverOverwritesCustomObjectsOrFallsBackToChest() {
+    fun `block display reconciliation never overwrites custom objects or falls back to chest`() {
         // Existing custom object (furniture or custom block) is always kept, even on vanilla-material crates.
-        assertEquals(
-            PlacedLookup.BlockDisplayAction.KEEP,
-            PlacedLookup.decideBlockDisplay("chest", hasCustomObject = true, hasBridge = true, isExistingHead = false),
-        )
-        assertEquals(
-            PlacedLookup.BlockDisplayAction.KEEP,
-            PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = true, hasBridge = true, isExistingHead = false),
-        )
+        assertEquals(BlockDisplayAction.KEEP, PlacedLookup.decideBlockDisplay("chest", hasCustomObject = true, hasBridge = true, isExistingHead = false))
+        assertEquals(BlockDisplayAction.KEEP, PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = true, hasBridge = true, isExistingHead = false))
 
         // Custom material spec goes through the bridge when present, and never falls back to vanilla CHEST when absent.
-        assertEquals(
-            PlacedLookup.BlockDisplayAction.PLACE_CUSTOM,
-            PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = false, hasBridge = true, isExistingHead = false),
-        )
-        assertEquals(
-            PlacedLookup.BlockDisplayAction.PLACE_CUSTOM,
-            PlacedLookup.decideBlockDisplay("itemsadder:ns:crate", hasCustomObject = false, hasBridge = true, isExistingHead = false),
-        )
-        assertEquals(
-            PlacedLookup.BlockDisplayAction.KEEP,
-            PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = false, hasBridge = false, isExistingHead = false),
-        )
+        assertEquals(BlockDisplayAction.PLACE_CUSTOM, PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = false, hasBridge = true, isExistingHead = false))
+        assertEquals(BlockDisplayAction.PLACE_CUSTOM, PlacedLookup.decideBlockDisplay("itemsadder:ns:crate", hasCustomObject = false, hasBridge = true, isExistingHead = false))
+        assertEquals(BlockDisplayAction.KEEP, PlacedLookup.decideBlockDisplay("nexo:lucky_crate", hasCustomObject = false, hasBridge = false, isExistingHead = false))
 
         // Head specs keep existing player heads; plain materials restore vanilla blocks.
-        assertEquals(
-            PlacedLookup.BlockDisplayAction.KEEP,
-            PlacedLookup.decideBlockDisplay("hdb:12345", hasCustomObject = false, hasBridge = true, isExistingHead = true),
-        )
-        assertEquals(
-            PlacedLookup.BlockDisplayAction.PLACE_VANILLA,
-            PlacedLookup.decideBlockDisplay("chest", hasCustomObject = false, hasBridge = true, isExistingHead = false),
-        )
+        assertEquals(BlockDisplayAction.KEEP, PlacedLookup.decideBlockDisplay("hdb:12345", hasCustomObject = false, hasBridge = true, isExistingHead = true))
+        assertEquals(BlockDisplayAction.PLACE_VANILLA, PlacedLookup.decideBlockDisplay("chest", hasCustomObject = false, hasBridge = true, isExistingHead = false))
     }
 
     @Test
-    fun compositeBridgeDelegatesAndShortCircuitsAcrossPackManagers() {
+    fun `composite bridge delegates and short circuits across pack managers`() {
         val calls = mutableListOf<String>()
         val nexoStub = stubBridge(
             name = "nexo",

@@ -76,11 +76,8 @@ object CrazyCratesMigrator {
                 ?: sourceDir.resolve("Locations.yml").takeIf { it.exists() }
             if (locationsFile != null) {
                 val now = System.currentTimeMillis()
-                val placed = parseLocations(YamlConfiguration.loadConfiguration(locationsFile.toFile()), crateNameMap, warnings)
-                for (rec in placed) {
-                    if (!dryRun) {
-                        PlacedCrateRepository.put(rec.world, rec.x, rec.y, rec.z, rec.crateId, now, 0L)
-                    }
+                for (rec in parseLocations(YamlConfiguration.loadConfiguration(locationsFile.toFile()), crateNameMap, warnings)) {
+                    if (!dryRun) PlacedCrateRepository.put(rec.world, rec.x, rec.y, rec.z, rec.crateId, now, 0L)
                     placedCount++
                 }
             }
@@ -88,13 +85,8 @@ object CrazyCratesMigrator {
             val dataFile = sourceDir.resolve("data.yml").takeIf { it.exists() }
                 ?: sourceDir.resolve("Data.yml").takeIf { it.exists() }
             if (dataFile != null) {
-                val balances = parseVirtualKeys(YamlConfiguration.loadConfiguration(dataFile.toFile()), crateNameMap)
-                for ([uuid, map] in balances) {
-                    if (!dryRun) {
-                        for ([crateId, keys] in map) {
-                            if (keys > 0) VirtualBalanceRepository.giveKeys(uuid, crateId, keys)
-                        }
-                    }
+                for ([uuid, map] in parseVirtualKeys(YamlConfiguration.loadConfiguration(dataFile.toFile()), crateNameMap)) {
+                    if (!dryRun) for ([crateId, keys] in map) if (keys > 0) VirtualBalanceRepository.giveKeys(uuid, crateId, keys)
                     playersCount++
                 }
             }
@@ -121,10 +113,21 @@ object CrazyCratesMigrator {
         val crateType = root.getString("CrateType", "CSGO").orEmpty()
         val displayName = root.getString("CrateName") ?: root.getString("Preview-Name") ?: id
         val obtain = if (crateType.equals("CrateOnTheGo", ignoreCase = true)) ObtainMethod.DYNAMIC else ObtainMethod.STATIC
-        val animation = mapAnimation(crateType)
+        val animation = when (crateType.uppercase()) {
+            "CSGO" -> "csgo"
+            "WHEEL", "WONDER", "WAR" -> "roulette"
+            "CASINO" -> "slot-machine"
+            "COSMIC" -> "discover"
+            "QUICKCRATE", "QUADCRATE", "FIRECRACKER" -> "open-chest"
+            "CRATEONTHEGO" -> "instant"
+            else -> "csgo"
+        }
 
-        val crateMat = normalizeMaterial(root.getString("Item", "chest").orEmpty())
-        val crateItem = CrateItem(material = crateMat, name = displayName, glow = true)
+        val crateItem = CrateItem(
+            material = normalizeMaterial(root.getString("Item", "chest").orEmpty()),
+            name = displayName,
+            glow = true,
+        )
 
         val keySec = root.getConfigurationSection("PhysicalKey")
         val keyItem = if (keySec != null) {
@@ -158,9 +161,7 @@ object CrazyCratesMigrator {
                 val rewardId = sanitizeId(rawKey)
                 val [reward, fallbackPair] = parsePrize(rewardId, pSec, warnings)
                 rewards[rewardId] = reward
-                if (fallbackPair != null) {
-                    rewards[fallbackPair.first] = fallbackPair.second
-                }
+                if (fallbackPair != null) rewards[fallbackPair.first] = fallbackPair.second
             }
         }
 
@@ -181,34 +182,24 @@ object CrazyCratesMigrator {
         sec: ConfigurationSection,
         warnings: MutableList<String>,
     ): Pair<RewardConfig, Pair<String, RewardConfig>?> {
-        val displayName = sec.getString("DisplayName") ?: rewardId
-        val displayMat = normalizeMaterial(sec.getString("DisplayItem", "diamond").orEmpty())
-        val displayAmount = sec.getInt("DisplayAmount", 1).coerceIn(1, 99)
-        val displayLore = sec.getStringList("DisplayLore")
-        val glowing = sec.getBoolean("Glowing", false)
-        val cmdData = sec.getInt("Custom-Model-Data", sec.getInt("Settings.Custom-Model-Data", 0)).coerceAtLeast(0)
-        val enchants = parseEnchantments(sec)
-
         val displayItem = CrateItem(
-            material = displayMat,
-            amount = displayAmount,
-            name = displayName,
-            lore = displayLore,
-            glow = glowing,
-            customModelData = cmdData,
-            enchantments = enchants,
+            material = normalizeMaterial(sec.getString("DisplayItem", "diamond").orEmpty()),
+            amount = sec.getInt("DisplayAmount", 1).coerceIn(1, 99),
+            name = sec.getString("DisplayName") ?: rewardId,
+            lore = sec.getStringList("DisplayLore"),
+            glow = sec.getBoolean("Glowing", false),
+            customModelData = sec.getInt("Custom-Model-Data", sec.getInt("Settings.Custom-Model-Data", 0)).coerceAtLeast(0),
+            enchantments = parseEnchantments(sec),
         )
 
-        val rawWeight = when {
+        val weight = when {
             sec.contains("Weight") -> sec.getDouble("Weight", 10.0)
             sec.contains("Chance") -> sec.getDouble("Chance", 10.0)
             else -> 10.0
-        }
-        val weight = rawWeight.takeIf { it.isFinite() && it >= 0.0 } ?: 10.0
+        }.takeIf { it.isFinite() && it >= 0.0 } ?: 10.0
 
         val commands = sec.getStringList("Commands").map(::normalizeCommand)
         val items = sec.getStringList("Items").mapNotNull { parseItemString(it, warnings) }
-        val maxPulls = sec.getInt("Max-Pulls", 0).coerceAtLeast(0)
 
         val altSec = sec.getConfigurationSection("Alternative-Prize")
         val blacklisted = sec.getStringList("BlackListed-Permissions")
@@ -216,29 +207,25 @@ object CrazyCratesMigrator {
         var fallbackEntry: Pair<String, RewardConfig>? = null
         if (altSec != null && altSec.getBoolean("Toggle", false) && blacklisted.isNotEmpty()) {
             val fbId = "${rewardId}_fallback"
-            val fbCmds = altSec.getStringList("Commands").map(::normalizeCommand)
-            val fbItems = altSec.getStringList("Items").mapNotNull { parseItemString(it, warnings) }
             fallback = FallbackRewardConfig(permission = blacklisted.first(), reward = fbId)
             fallbackEntry = fbId to RewardConfig(
                 weight = 0.0,
                 fallbackOnly = true,
                 displayItem = displayItem,
-                items = fbItems,
-                commands = fbCmds,
+                items = altSec.getStringList("Items").mapNotNull { parseItemString(it, warnings) },
+                commands = altSec.getStringList("Commands").map(::normalizeCommand),
             )
         }
 
-        val giveDisplay = items.isEmpty() && commands.isEmpty()
-        val reward = RewardConfig(
+        return RewardConfig(
             weight = weight,
             displayItem = displayItem,
-            giveItem = GiveItemConfig(enabled = giveDisplay),
+            giveItem = GiveItemConfig(enabled = items.isEmpty() && commands.isEmpty()),
             items = items,
             commands = commands,
             fallback = fallback,
-            maxWins = maxPulls,
-        )
-        return reward to fallbackEntry
+            maxWins = sec.getInt("Max-Pulls", 0).coerceAtLeast(0),
+        ) to fallbackEntry
     }
 
     /** Parses CrazyCrates inline item syntax like `Item:DIAMOND_SWORD, Amount:1, Name:&bBlade, sharpness:5`. */
@@ -287,8 +274,7 @@ object CrazyCratesMigrator {
 
     private fun parseEnchantments(sec: ConfigurationSection): Map<String, Int> {
         val out = linkedMapOf<String, Int>()
-        val list = sec.getStringList("DisplayEnchantments")
-        for (entry in list) {
+        for (entry in sec.getStringList("DisplayEnchantments")) {
             val parts = entry.split(':')
             if (parts.size == 2) {
                 val lvl = parts[1].trim().toIntOrNull() ?: continue
@@ -309,7 +295,7 @@ object CrazyCratesMigrator {
         crateNameMap: Map<String, String>,
         warnings: MutableList<String>,
     ): List<MigratedPlacedCrate> {
-        val sec = yml.getConfigurationSection("Locations") ?: return emptyList()
+        val sec = yml.getConfigurationSection("Locations") ?: return []
         val out = mutableListOf<MigratedPlacedCrate>()
         val now = System.currentTimeMillis()
         for (key in sec.getKeys(false)) {
@@ -317,10 +303,7 @@ object CrazyCratesMigrator {
             val rawCrate = entry.getString("Crate") ?: continue
             val crateId = crateNameMap[rawCrate] ?: crateNameMap[rawCrate.lowercase()] ?: sanitizeId(rawCrate)
             val world = entry.getString("World") ?: continue
-            val x = entry.getInt("X")
-            val y = entry.getInt("Y")
-            val z = entry.getInt("Z")
-            out.add(MigratedPlacedCrate(world, x, y, z, crateId, now))
+            out.add(MigratedPlacedCrate(world, entry.getInt("X"), entry.getInt("Y"), entry.getInt("Z"), crateId, now))
         }
         return out
     }
@@ -338,24 +321,13 @@ object CrazyCratesMigrator {
             for (rawCrate in pSec.getKeys(false)) {
                 if (rawCrate.equals("Name", ignoreCase = true)) continue
                 val count = pSec.getInt(rawCrate, 0)
-                if (count > 0) {
-                    val crateId = crateNameMap[rawCrate] ?: crateNameMap[rawCrate.lowercase()] ?: sanitizeId(rawCrate)
-                    balances[crateId] = (balances[crateId] ?: 0) + count
-                }
+                if (count <= 0) continue
+                val crateId = crateNameMap[rawCrate] ?: crateNameMap[rawCrate.lowercase()] ?: sanitizeId(rawCrate)
+                balances[crateId] = (balances[crateId] ?: 0) + count
             }
             if (balances.isNotEmpty()) out[uuid] = balances
         }
         return out
-    }
-
-    private fun mapAnimation(crateType: String): String = when (crateType.uppercase()) {
-        "CSGO" -> "csgo"
-        "WHEEL", "WONDER", "WAR" -> "roulette"
-        "CASINO" -> "slot-machine"
-        "COSMIC" -> "discover"
-        "QUICKCRATE", "QUADCRATE", "FIRECRACKER" -> "open-chest"
-        "CRATEONTHEGO" -> "instant"
-        else -> "csgo"
     }
 
     private fun normalizeCommand(cmd: String): String =

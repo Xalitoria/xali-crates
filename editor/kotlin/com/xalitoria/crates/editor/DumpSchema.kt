@@ -6,8 +6,7 @@ import java.nio.file.Path
 /** Generates the formatted `schema.json` string for [cratesDir] stamped with plugin [version]. */
 fun schema(cratesDir: Path, version: String): String {
     val docs = SourceDocs.scan(cratesDir.resolve("paper/kotlin/mc/xalitoria/crates/paper/data/model"))
-    val built = SchemaBuilder(docs, version).build()
-    return schemaJson.encodeToString(SchemaFile.serializer(), built) + "\n"
+    return schemaJson.encodeToString(SchemaFile.serializer(), SchemaBuilder(docs, version).build()) + "\n"
 }
 
 /** CLI entry point invoked by `:crates:editor:schema` to write `schema.json` to disk. */

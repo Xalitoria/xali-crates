@@ -16,9 +16,8 @@ object ProximityRules {
             val dx = x - spot.x
             val dy = y - spot.y
             val dz = z - spot.z
-            if (dx * dx + dy * dy + dz * dz <= spot.radius * spot.radius) {
+            if (dx * dx + dy * dy + dz * dz <= spot.radius * spot.radius)
                 (found ?: HashSet<String>().also { found = it }).add(spot.key)
-            }
         }
         return found ?: emptySet()
     }

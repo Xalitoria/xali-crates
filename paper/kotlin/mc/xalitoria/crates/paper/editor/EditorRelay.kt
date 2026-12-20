@@ -1,6 +1,7 @@
 package mc.xalitoria.crates.paper.editor
 
 import mc.xalitoria.crates.paper.XaliCrates
+import java.io.InputStream
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpRequest
@@ -10,6 +11,7 @@ import java.net.http.WebSocketHandshakeException
 import java.nio.file.Files
 import java.time.Duration
 import java.util.Base64
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
@@ -24,7 +26,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 
 /**
- * Connects the XaliCrates web editor through an outbound relay (compatible with `menu/relay`).
+ * Connects the XaliCrates web editor through an outbound relay (compatible with `web/relay`).
  * Uses a 12-char base64url code in the URL fragment (`#<code>`), expanding to an opaque 22-char session ID and
  * 256-bit AES-GCM key via [RelayCrypto.derive].
  */
@@ -55,7 +57,7 @@ internal class EditorRelay(
         val wsSendLock = Any()
         val readySignal = CountDownLatch(1)
         val stopSignal = CountDownLatch(1)
-        val seen: MutableMap<String, Long> = java.util.Collections.synchronizedMap(LinkedHashMap())
+        val seen: MutableMap<String, Long> = Collections.synchronizedMap(LinkedHashMap())
     }
 
     /** Result of opening a relay share session. */
@@ -129,9 +131,7 @@ internal class EditorRelay(
                     ?: return Started.Failed("Relay returned an oversized response")
                 val bodyText = rawBody.decodeToString()
                 if (status == 409 && attempt == 1) continue
-                if (status != 201) {
-                    return Started.Failed("Relay answered $status: ${bodyText.take(120)}")
-                }
+                if (status != 201) return Started.Failed("Relay answered $status: ${bodyText.take(120)}")
                 Wire.read<RelaySession>(bodyText) ?: return Started.Failed("Relay returned an invalid session response")
             } catch (e: Exception) {
                 lastError = e.message ?: e::class.simpleName.orEmpty()
@@ -190,7 +190,7 @@ internal class EditorRelay(
         val futures = active.map { share ->
             CompletableFuture.runAsync({ end(share, tell = true) }, callWorkers)
         }
-        runCatching { CompletableFuture.allOf(*futures.toTypedArray()).get(5, TimeUnit.SECONDS) }
+        try { CompletableFuture.allOf(*futures.toTypedArray()).get(5, TimeUnit.SECONDS) } catch (_: Throwable) {}
         for (share in active) end(share, tell = false)
         sessionWorkers.shutdownNow()
         callWorkers.shutdownNow()
@@ -203,13 +203,13 @@ internal class EditorRelay(
         shares.remove(share.id)
         share.ws?.let { socket ->
             share.ws = null
-            runCatching { synchronized(share.wsSendLock) { socket.sendClose(WebSocket.NORMAL_CLOSURE, "ended").get(2, TimeUnit.SECONDS) } }
+            try { synchronized(share.wsSendLock) { socket.sendClose(WebSocket.NORMAL_CLOSURE, "ended").get(2, TimeUnit.SECONDS) } } catch (_: Throwable) {}
         }
         share.workerThread?.takeIf { it !== Thread.currentThread() }?.interrupt()
         if (!tell) return
         val relay = share.relayUrl.ifBlank { plugin.config.data.editor.relay.url.trim().trimEnd('/') }
         if (relay.isBlank()) return
-        runCatching {
+        try {
             Http.send(
                 HttpRequest.newBuilder(URI("$relay/s/${share.id}"))
                     .timeout(Duration.ofSeconds(5))
@@ -218,7 +218,7 @@ internal class EditorRelay(
                     .build(),
                 HttpResponse.BodyHandlers.discarding(),
             )
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun runWebSocket(relay: String, share: Share) {
@@ -255,9 +255,7 @@ internal class EditorRelay(
                             if (!drop && text != "pong") {
                                 Wire.read<RelayCall>(text)?.let { call ->
                                     val id = call.id?.takeIf { CALL_ID.matches(it) }
-                                    if (id != null) {
-                                        runCatching { callWorkers.execute { dispatchWsCall(relay, share, id, call, webSocket) } }
-                                    }
+                                    if (id != null) try { callWorkers.execute { dispatchWsCall(relay, share, id, call, webSocket) } } catch (_: Throwable) {}
                                 }
                             }
                         }
@@ -281,9 +279,10 @@ internal class EditorRelay(
                 val socket = try {
                     pendingSocket.get(15, TimeUnit.SECONDS)
                 } catch (e: Exception) {
-                    pendingSocket.whenComplete { late, _ -> runCatching { late?.abort() } }
-                    val handshake = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<WebSocketHandshakeException>().firstOrNull()
-                    val status = handshake?.response?.statusCode()
+                    pendingSocket.whenComplete { late, _ -> try { late?.abort() } catch (_: Throwable) {} }
+                    val status = generateSequence<Throwable>(e) { it.cause }
+                        .filterIsInstance<WebSocketHandshakeException>()
+                        .firstOrNull()?.response?.statusCode()
                     if (status == 404 || status == 401) {
                         share.startError = "Relay rejected WebSocket connection (HTTP $status)"
                         share.readySignal.countDown()
@@ -305,19 +304,17 @@ internal class EditorRelay(
                         break
                     }
                     val delayMs = minOf(10_000L, 1_000L shl (failCount - 1).coerceAtMost(3))
-                    val stopped = try { share.stopSignal.await(delayMs, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { true }
-                    if (stopped) break
+                    if (try { share.stopSignal.await(delayMs, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { true }) break
                     continue
                 }
 
                 if (!share.running || now() >= share.expires) {
-                    runCatching { socket.abort() }
+                    try { socket.abort() } catch (_: Throwable) {}
                     break
                 }
                 share.ws = socket
                 while (share.running && now() < share.expires) {
-                    val isClosed = try { closed.await(WS_PING_SECONDS, TimeUnit.SECONDS) } catch (_: InterruptedException) { true }
-                    if (isClosed) break
+                    if (try { closed.await(WS_PING_SECONDS, TimeUnit.SECONDS) } catch (_: InterruptedException) { true }) break
                     if (!share.running || now() >= share.expires) break
                     val ok = runCatching {
                         synchronized(share.wsSendLock) { socket.sendText("ping", true).get(10, TimeUnit.SECONDS) }
@@ -325,12 +322,11 @@ internal class EditorRelay(
                     if (!ok) break
                 }
                 if (share.ws === socket) share.ws = null
-                runCatching { socket.abort() }
+                try { socket.abort() } catch (_: Throwable) {}
                 if (share.running && now() < share.expires) {
                     val failCount = failures.incrementAndGet()
                     if (failCount >= 10) break
-                    val stopped = try { share.stopSignal.await(minOf(10_000L, 1_000L * failCount), TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { true }
-                    if (stopped) break
+                    if (try { share.stopSignal.await(minOf(10_000L, 1_000L * failCount), TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { true }) break
                 }
             }
         } finally {
@@ -390,7 +386,7 @@ internal class EditorRelay(
                             val id = call.id?.takeIf { CALL_ID.matches(it) } ?: continue
                             val data = decodeCallData(call.data) ?: continue
                             val clientIp = if (plugin.config.data.editor.relay.trustIp) trustedRelayIp(relay, call.ip) else null
-                            runCatching { callWorkers.execute { answer(relay, share, id, data, null, clientIp) } }
+                            try { callWorkers.execute { answer(relay, share, id, data, null, clientIp) } } catch (_: Throwable) {}
                         }
                     }
                     204 -> failures = 0
@@ -417,19 +413,16 @@ internal class EditorRelay(
         val sealed = RelayCrypto.seal(share.key, share.id, "a", Wire.write(reply).toByteArray(Charsets.UTF_8))
         if (ws != null && sealed.size <= WS_ANSWER_MAX) {
             val frame = Wire.write(RelayWsAnswer(callId, Base64.getUrlEncoder().withoutPadding().encodeToString(sealed)))
-            val sent = runCatching {
-                synchronized(share.wsSendLock) { ws.sendText(frame, true).get(15, TimeUnit.SECONDS) }
-            }.isSuccess
-            if (sent) return
+            if (runCatching { synchronized(share.wsSendLock) { ws.sendText(frame, true).get(15, TimeUnit.SECONDS) } }.isSuccess) return
         }
-        runCatching {
+        try {
             val req = HttpRequest.newBuilder(URI("$relay/s/${share.id}/answer/$callId"))
                 .timeout(Duration.ofSeconds(20))
                 .header("Authorization", "Bearer ${share.secret}")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(sealed))
                 .build()
             Http.send(req, HttpResponse.BodyHandlers.discarding())
-        }
+        } catch (_: Throwable) {}
     }
 
     internal fun handle(share: Share, data: ByteArray, clientIp: String? = null): RelayReply? {
@@ -481,8 +474,9 @@ internal class EditorRelay(
             return failure(rid, 500, "The server could not answer")
         }
         val bytes = reply.file?.let { if (Files.size(it) <= MAX_ANSWER) Files.readAllBytes(it) else null }
-        val tooBig = (reply.file != null && bytes == null) || reply.body.size > MAX_ANSWER
-        if (tooBig) return failure(rid, 413, "Response exceeds relay limit; request a byte Range")
+        if ((reply.file != null && bytes == null) || reply.body.size > MAX_ANSWER) {
+            return failure(rid, 413, "Response exceeds relay limit; request a byte Range")
+        }
         return RelayReply(rid, reply.status, reply.type, Base64.getEncoder().encodeToString(bytes ?: reply.body))
     }
 
@@ -509,24 +503,20 @@ internal class EditorRelay(
         private val METHODS = setOf("GET", "PUT", "POST", "DELETE")
         val CALL_ID = Regex("[A-Za-z0-9_-]{1,64}")
 
-        internal fun readBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray? {
-            val bytes = stream.readNBytes(maxBytes + 1)
-            return bytes.takeIf { it.size <= maxBytes }
-        }
+        internal fun readBounded(stream: InputStream, maxBytes: Int): ByteArray? =
+            stream.readNBytes(maxBytes + 1).takeIf { it.size <= maxBytes }
 
         internal fun decodeCallData(encoded: String?): ByteArray? {
             if (encoded == null || encoded.length > MAX_ENCODED_RELAY_BODY) return null
-            val bytes = runCatching { Base64.getUrlDecoder().decode(encoded) }.getOrNull() ?: return null
-            return bytes.takeIf { it.size <= MAX_RELAY_BODY }
+            return runCatching { Base64.getUrlDecoder().decode(encoded) }.getOrNull()?.takeIf { it.size <= MAX_RELAY_BODY }
         }
 
         internal fun trustedRelayIp(relayUrl: String, rawIp: String?): String? {
             if (rawIp.isNullOrBlank()) return null
             val uri = runCatching { URI(relayUrl) }.getOrNull() ?: return null
             val host = uri.host ?: return null
-            val safeTransport = uri.scheme == "https" || (uri.scheme == "http" && (host.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(host)))
-            if (!safeTransport) return null
-            return EditorGuard.normalizeIp(rawIp)
+            val safe = uri.scheme == "https" || (uri.scheme == "http" && (host.equals("localhost", ignoreCase = true) || EditorGuard.isLoopback(host)))
+            return if (safe) EditorGuard.normalizeIp(rawIp) else null
         }
 
         fun wsUri(relay: String, sessionId: String): URI {

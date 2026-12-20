@@ -29,9 +29,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ValidationAndRegistryTest {
-
     @Test
-    fun starterDefaultsRoundTripCleanly(@TempDir dir: Path) {
+    fun `starter defaults round-trip cleanly`(@TempDir dir: Path) {
         CrateRegistry.writeDefaultsIfEmpty(dir)
         val loaded = CrateRegistry.loadAll(dir)
 
@@ -45,7 +44,7 @@ class ValidationAndRegistryTest {
     }
 
     @Test
-    fun crateValidationCatchesErrorsAndWarnings() {
+    fun `crate validation catches errors and warnings`() {
         val bad = CrateConfig(
             display = CrateDisplayConfig(kind = CrateDisplayKind.ENTITY, entity = null),
             opening = OpeningConfig(animation = "nonexistent_anim", requiredSlots = 50),
@@ -67,29 +66,22 @@ class ValidationAndRegistryTest {
     }
 
     @Test
-    fun multiCrateCannotReferenceItself() {
+    fun `multi-crate cannot reference itself`() {
         val selfRef = CrateConfig(multiCrate = MultiCrateConfig(enabled = true, crates = ["hub", "starter"]))
         val problems = Validation.validateCrate("hub", selfRef, knownAnimations = emptySet(), knownCrates = setOf("hub", "starter"))
         assertTrue(problems.any { it.path == "multi-crate.crates[0]" && it.severity == ConfigProblem.Severity.ERROR })
     }
 
     @Test
-    fun animationValidationChecksGridDimensions() {
-        val bad = AnimationConfig(
-            stages = listOf(
-                AnimationStage(
-                    stayTicks = 2,
-                    grid = listOf("A,A,A"), // must be 9 columns
-                ),
-            ),
-        )
+    fun `animation validation checks grid dimensions`() {
+        val bad = AnimationConfig(stages = [AnimationStage(stayTicks = 2, grid = ["A,A,A"])]) // must be 9 columns
         val problems = Validation.validateAnimation("broken", bad)
         assertTrue(problems.any { it.path.startsWith("stages[0].grid") })
         assertEquals(ConfigProblem.Severity.ERROR, problems.first().severity)
     }
 
     @Test
-    fun namesTheGameDoesNotHaveAreWarnings() {
+    fun `names the game does not have are warnings`() {
         val names = object : GameNames {
             override fun item(spec: String) = if (spec == "dimond") "there is no material '$spec'" else null
             override fun enchantment(name: String) = if (name == "sharpnes") "there is no enchantment '$name'" else null
@@ -116,7 +108,7 @@ class ValidationAndRegistryTest {
     }
 
     @Test
-    fun aSettingNothingReadsIsReported(@TempDir dir: Path) {
+    fun `a setting nothing reads is reported`(@TempDir dir: Path) {
         CrateRegistry.writeDefaultsIfEmpty(dir)
         val file = dir.resolve("crates/starter.yml")
         Files.writeString(file, Files.readString(file) + "wieght: 3\n")
@@ -129,7 +121,7 @@ class ValidationAndRegistryTest {
     }
 
     @Test
-    fun aCrateIsSavedBackToItsOwnFileAndDeletingKeepsACopy(@TempDir dir: Path) {
+    fun `a crate is saved back to its own file and deleting keeps a copy`(@TempDir dir: Path) {
         val crates = dir.resolve("crates")
         Files.createDirectories(crates)
         Files.writeString(crates.resolve("old.yaml"), "enabled: true\n")
@@ -143,7 +135,7 @@ class ValidationAndRegistryTest {
     }
 
     @Test
-    fun badSettingsInTheMainConfigAreListed() {
+    fun `bad settings in the main config are listed`() {
         val config = MainConfig(crates = MainConfig.CratesSettings(confirmTimeout = "soon"))
 
         assertEquals(listOf("crates.confirm-timeout"), config.warnings().map { it.path })
@@ -151,17 +143,13 @@ class ValidationAndRegistryTest {
     }
 
     @Test
-    fun defaultAnimationsSeedConciseYamlPreserveTweaksAndSupportReset(@TempDir tempDir: Path) {
-        val customBase = MainConfig.BuiltInAnimationsConfig(
-            csgo = CsgoConfig(indicatorMaterial = "diamond", closeDelayTicks = 60),
-        )
+    fun `default animations seed concise YAML preserve tweaks and support reset`(@TempDir tempDir: Path) {
+        val customBase = MainConfig.BuiltInAnimationsConfig(csgo = CsgoConfig(indicatorMaterial = "diamond", closeDelayTicks = 60))
         CrateRegistry.writeDefaultsIfEmpty(tempDir, customBase)
 
         val catalog = CrateRegistry.loadAll(tempDir)
         assertTrue(catalog.problems.isEmpty(), "Expected clean default catalog, got ${catalog.problems}")
-        for (id in CrateRegistry.DEFAULT_ANIMATION_NAMES) {
-            assertTrue(id in catalog.animations, "Missing seeded animation '$id'")
-        }
+        for (id in CrateRegistry.DEFAULT_ANIMATION_NAMES) assertTrue(id in catalog.animations, "Missing seeded animation '$id'")
         assertEquals(AnimationType.CSGO, catalog.animations["csgo"]?.type)
         assertEquals("diamond", catalog.animations["csgo"]?.csgo?.indicatorMaterial)
         assertEquals(60, catalog.animations["csgo"]?.csgo?.closeDelayTicks)
@@ -194,7 +182,7 @@ class ValidationAndRegistryTest {
     }
 
     @Test
-    fun builtInAnimationValidationChecksEngineBounds() {
+    fun `built-in animation validation checks engine bounds`() {
         val valid = AnimationConfig(type = AnimationType.CSGO, csgo = CsgoConfig())
         assertEquals(emptyList<ConfigProblem>(), Validation.validateAnimation("vip-csgo", valid))
 

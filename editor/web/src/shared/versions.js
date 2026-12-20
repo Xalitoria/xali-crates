@@ -1,4 +1,4 @@
-// Minecraft Java Edition version & resource pack `pack_format` registry (1.8.9 through 26.3).
+// Minecraft Java Edition version & resource pack `pack_format` registry (1.8.9 through 26.4.1).
 // Keeps only the latest patch release for each Minecraft minor version line (e.g. 1.8.9 for 1.8, 1.21.11 for 1.21).
 
 /**
@@ -7,7 +7,8 @@
  * `packFormat` is the primary resource pack format (major number; 1.21.9+ uses major.minor).
  */
 export const PACK_FORMATS = [
-  { version: '26.3',    min: [26, 3, 0], packFormat: 97, branch: '26.3' },
+  { version: '26.4.1',  min: [26, 4, 0], packFormat: 104, branch: '26.4.1' },
+  { version: '26.3',    min: [26, 3, 0], packFormat: 97,  branch: '26.3' },
   { version: '26.2',    min: [26, 2, 0], packFormat: 90, branch: '26.2' },
   { version: '26.1.2',  min: [26, 1, 0], packFormat: 84, branch: '26.1.2' },
   { version: '1.21.11', min: [1, 21, 0], packFormat: 75, branch: '1.21.11' },
@@ -26,9 +27,9 @@ export const PACK_FORMATS = [
   { version: '1.8.9',   min: [1, 8, 0],  packFormat: 1,  branch: '1.8.9' },
 ]
 
-export const LATEST_VERSION = '26.3'
+export const LATEST_VERSION = '26.4.1'
 
-/** Parses a Minecraft version string (`"1.21.11"`, `"1.20.6-R0.1-SNAPSHOT"`, `"26.1.2"`, `"26.3"`) into `[major, minor, patch]`. */
+/** Parses a Minecraft version string (`"1.21.11"`, `"1.20.6-R0.1-SNAPSHOT"`, `"26.1.2"`, `"26.4.1"`) into `[major, minor, patch]`. */
 export function parseVersion(raw) {
   const text = String(raw ?? '').trim()
   const match = text.match(/(\d+)\.(\d+)(?:\.(\d+))?/)
@@ -54,7 +55,7 @@ export function resolveVersion(versionOrFormat) {
     return buildInfo(entry.version, versionOrFormat, entry.branch)
   }
   const parsed = parseVersion(versionOrFormat)
-  if (!parsed) return buildInfo(LATEST_VERSION, 97, LATEST_VERSION)
+  if (!parsed) return buildInfo(LATEST_VERSION, 104, LATEST_VERSION)
   const match = PACK_FORMATS.find((e) => cmpTuple(parsed, e.min) >= 0) ?? PACK_FORMATS[PACK_FORMATS.length - 1]
   return buildInfo(match.version, match.packFormat, match.branch)
 }

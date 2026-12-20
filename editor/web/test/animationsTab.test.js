@@ -177,8 +177,8 @@ test('animation preview updates grid and controls in-place without triggering fu
 
     assert.equal(playBtn.textContent, '▶ Play Preview')
     assert.equal(tab.live.lastTitle, '&dOpening wheel (1/3)')
-    assert.equal(pills[0].classList.contains('active'), true)
-    assert.equal(pills[1].classList.contains('active'), false)
+    assert.equal(pills[0].el.classList.contains('active'), true)
+    assert.equal(pills[1].el.classList.contains('active'), false)
     assert.equal(slot0.sym, 'G')
     assert.equal(slot12.sym, 'P')
     assert.equal(slot13.sym, 'R')
@@ -197,8 +197,8 @@ test('animation preview updates grid and controls in-place without triggering fu
     assert.equal(emitCount, 0, 'stepping frames must not emit full store re-render')
     assert.equal(tab.stageIndex, 1)
     assert.equal(tab.live.lastTitle, '&aWinner Stage 2!', 'per-stage inventory-title animates live in preview')
-    assert.equal(pills[0].classList.contains('active'), false)
-    assert.equal(pills[1].classList.contains('active'), true)
+    assert.equal(pills[0].el.classList.contains('active'), false)
+    assert.equal(pills[1].el.classList.contains('active'), true)
     assert.equal(slot0.sym, 'P', 'changed slot updated in-place')
     assert.equal(slot0.iconCanvas, slot0CanvasBefore, 'persistent slot canvas reused across symbol changes')
     assert.equal(slot12.el.firstChild, slot12FirstChildBefore, 'unchanged slot DOM kept intact without flicker')
@@ -225,7 +225,7 @@ test('animation preview updates grid and controls in-place without triggering fu
     assert.notEqual(formHost.firstChild, formBeforeStop)
 
     // Switching stage via pill and choosing brush also update in-place with zero full re-renders
-    pills[0].click()
+    pills[0].el.click()
     assert.equal(tab.stageIndex, 0)
     assert.equal(tab.live.formStageIndex, 0)
     assert.equal(emitCount, 0)

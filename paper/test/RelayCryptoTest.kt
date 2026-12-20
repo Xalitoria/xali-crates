@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test
 class RelayCryptoTest {
 
     @Test
-    fun deriveIsDeterministicAndMatchesCodeFormat() {
+    fun `derive is deterministic and matches code format`() {
         val code = RelayCrypto.newCode()
         assertTrue(RelayCrypto.CODE_PATTERN.matches(code), "Invalid code: $code")
         val a = RelayCrypto.derive(code)
@@ -25,7 +25,7 @@ class RelayCryptoTest {
     }
 
     @Test
-    fun sealAndOpenRoundTripAndRejectTampering() {
+    fun `seal and open round-trip and reject tampering`() {
         val derived = RelayCrypto.derive("AbCdEf0123_-")
         val plain = """{"rid":"1","method":"GET","path":"/info"}""".toByteArray()
         val sealed = RelayCrypto.seal(derived.key, derived.sessionId, "q", plain)

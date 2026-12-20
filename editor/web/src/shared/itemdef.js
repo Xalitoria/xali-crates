@@ -159,7 +159,7 @@ export function matchLegacyOverrides(modelJson, state) {
     let ok = true
     for (const [rawKey, threshold] of Object.entries(ov.predicate)) {
       const key = bare(rawKey)
-      const actual = values[key]
+      const actual = Object.hasOwn(values, key) ? values[key] : undefined
       if (actual === undefined || actual < Number(threshold)) {
         ok = false
         break
@@ -176,7 +176,8 @@ const LEGACY_TRIMS = {
 }
 
 function legacyTrimType(material) {
-  return LEGACY_TRIMS[bare(material).toLowerCase()] ?? 0
+  const k = bare(material).toLowerCase()
+  return Object.hasOwn(LEGACY_TRIMS, k) ? LEGACY_TRIMS[k] : 0
 }
 
 export function definitionKey(material, itemModel) {

@@ -75,7 +75,7 @@ interface CrateExtensionContext {
     /** XaliCrates public API. */
     val api: XaliCratesApi
 
-    /** Logger prefixed with the extension's identifier. */
+    /** Logger named after the extension's identifier (forwards records to XaliCrates' logger). */
     val logger: Logger
 
     /** `plugins/XaliCrates/extensions/<identifier>`, created on demand by the extension. */

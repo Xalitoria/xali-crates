@@ -9,6 +9,7 @@ import mc.xalitoria.crates.paper.data.model.KeyClickCommands
 import mc.xalitoria.crates.paper.data.model.KeyConfig
 import mc.xalitoria.crates.paper.data.model.OpenEffectsConfig
 import mc.xalitoria.crates.paper.data.model.RewardConfig
+import mc.xalitoria.crates.paper.data.model.RewardRedeemConfig
 import mc.xalitoria.crates.paper.data.model.TierConfig
 import mc.xalitoria.crates.paper.editor.EditorApi
 import mc.xalitoria.crates.paper.editor.EditorGuard
@@ -22,9 +23,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class EditorSecurityTest {
-
     @Test
-    fun ipNormalizationAndLoopbackEquivalence() {
+    fun `IP normalization and loopback equivalence`() {
         assertEquals("1.2.3.4", EditorGuard.normalizeIp("::ffff:1.2.3.4"))
         assertEquals("127.0.0.1", EditorGuard.normalizeIp(" 127.0.0.1 "))
         assertNull(EditorGuard.normalizeIp("evil.example.com"))
@@ -36,7 +36,7 @@ class EditorSecurityTest {
     }
 
     @Test
-    fun resolveClientIpHonorsForwardingOnlyFromTrustedLoopback() {
+    fun `resolve client IP honors forwarding only from trusted loopback`() {
         // CF-Connecting-IP requires explicit trustCloudflare = true; generic trustProxy uses rightmost non-internal XFF hop.
         assertEquals("203.0.113.9", EditorGuard.resolveClientIp("127.0.0.1", "198.51.100.2", "1.2.3.4, 203.0.113.9, 10.0.0.1", trustProxy = true))
         assertEquals("198.51.100.2", EditorGuard.resolveClientIp("127.0.0.1", "198.51.100.2", "203.0.113.9", trustProxy = true, trustCloudflare = true))
@@ -46,14 +46,12 @@ class EditorSecurityTest {
     }
 
     @Test
-    fun checkSaveEnforcesReadOnlySharedRevokedAndIpPolicies() {
+    fun `check save enforces read-only shared revoked and IP policies`() {
         assertEquals(
             EditorGuard.SaveDecision.ReadOnly,
             EditorGuard.checkSave(VerifyIp.OFF, shared = false, readOnly = true, ownerIp = "1.2.3.4", ownerStillAllowed = true, clientIp = "1.2.3.4", onlineAdminIps = []),
         )
-        assertTrue(
-            EditorGuard.checkSave(VerifyIp.OFF, shared = true, readOnly = false, ownerIp = "1.2.3.4", ownerStillAllowed = true, clientIp = "1.2.3.4", onlineAdminIps = []) is EditorGuard.SaveDecision.Hold,
-        )
+        assertTrue(EditorGuard.checkSave(VerifyIp.OFF, shared = true, readOnly = false, ownerIp = "1.2.3.4", ownerStillAllowed = true, clientIp = "1.2.3.4", onlineAdminIps = []) is EditorGuard.SaveDecision.Hold)
         assertEquals(
             EditorGuard.SaveDecision.PermissionRevoked,
             EditorGuard.checkSave(VerifyIp.OFF, shared = false, readOnly = false, ownerIp = "1.2.3.4", ownerStillAllowed = false, clientIp = "1.2.3.4", onlineAdminIps = []),
@@ -62,12 +60,8 @@ class EditorSecurityTest {
             EditorGuard.SaveDecision.Allow,
             EditorGuard.checkSave(VerifyIp.ADMIN, shared = false, readOnly = false, ownerIp = null, ownerStillAllowed = true, clientIp = "5.6.7.8", onlineAdminIps = ["5.6.7.8"]),
         )
-        assertTrue(
-            EditorGuard.checkSave(VerifyIp.ADMIN, shared = false, readOnly = false, ownerIp = "1.2.3.4", ownerStillAllowed = true, clientIp = "9.9.9.9", onlineAdminIps = ["5.6.7.8"]) is EditorGuard.SaveDecision.Hold,
-        )
-        assertTrue(
-            EditorGuard.checkSave(VerifyIp.OWNER, shared = false, readOnly = false, ownerIp = null, ownerStillAllowed = true, clientIp = "5.6.7.8", onlineAdminIps = ["5.6.7.8"]) is EditorGuard.SaveDecision.Hold,
-        )
+        assertTrue(EditorGuard.checkSave(VerifyIp.ADMIN, shared = false, readOnly = false, ownerIp = "1.2.3.4", ownerStillAllowed = true, clientIp = "9.9.9.9", onlineAdminIps = ["5.6.7.8"]) is EditorGuard.SaveDecision.Hold)
+        assertTrue(EditorGuard.checkSave(VerifyIp.OWNER, shared = false, readOnly = false, ownerIp = null, ownerStillAllowed = true, clientIp = "5.6.7.8", onlineAdminIps = ["5.6.7.8"]) is EditorGuard.SaveDecision.Hold)
         assertEquals(
             EditorGuard.SaveDecision.Allow,
             EditorGuard.checkSave(VerifyIp.OWNER, shared = false, readOnly = false, ownerIp = "1.2.3.4", ownerStillAllowed = true, clientIp = "::ffff:1.2.3.4", onlineAdminIps = []),
@@ -109,7 +103,7 @@ class EditorSecurityTest {
     }
 
     @Test
-    fun privilegedCommandsFindsEveryConsoleCommandSource() {
+    fun `privileged commands finds every console command source`() {
         val crate = CrateConfig(
             key = KeyConfig(commands = KeyClickCommands(leftClick = ["say left"], rightClick = ["lp user %player% promote"])),
             effects = OpenEffectsConfig(actions = [CrateActionConfig(CrateActionType.COMMAND, "eco give %player% 100")]),
@@ -130,23 +124,21 @@ class EditorSecurityTest {
         assertTrue(found.any { it.contains("bc mythic") })
         assertTrue(found.any { it.contains("lp user %player% promote") })
         // Non-admin sharing an IP with an online admin must be held
-        assertTrue(
-            EditorGuard.checkSave(
-                VerifyIp.ADMIN,
-                shared = false,
-                readOnly = false,
-                ownerIp = "1.2.3.4",
-                ownerStillAllowed = true,
-                clientIp = "1.2.3.4",
-                onlineAdminIps = ["1.2.3.4"],
-                onlineNonAdminIps = ["1.2.3.4"],
-            ) is EditorGuard.SaveDecision.Hold,
-        )
+        assertTrue(EditorGuard.checkSave(
+            VerifyIp.ADMIN,
+            shared = false,
+            readOnly = false,
+            ownerIp = "1.2.3.4",
+            ownerStillAllowed = true,
+            clientIp = "1.2.3.4",
+            onlineAdminIps = ["1.2.3.4"],
+            onlineNonAdminIps = ["1.2.3.4"],
+        ) is EditorGuard.SaveDecision.Hold)
         assertFalse(EditorRelay.clean("<click:run_command:/op evil>Bob").contains('<'))
     }
 
     @Test
-    fun byteRangeAndSkinAddressAndCallIdRejectAbuse() {
+    fun `byte range and skin address and call id reject abuse`() {
         assertEquals(0L..1023L, EditorApi.byteRange("bytes=0-1023", 5000))
         assertEquals(100L..4999L, EditorApi.byteRange("bytes=100-", 5000))
         assertNull(EditorApi.byteRange("bytes=5000-5010", 5000))
@@ -164,7 +156,7 @@ class EditorSecurityTest {
     }
 
     @Test
-    fun editorSessionsCapsMaximumActiveTokens() {
+    fun `editor sessions caps maximum active tokens`() {
         var now = 1_000L
         val sessions = EditorSessions(minutes = { 60 }, now = { now })
         val tokens = (1..(EditorSessions.MAX_SESSIONS + 5)).map {
@@ -174,5 +166,15 @@ class EditorSecurityTest {
         // Oldest 5 tokens were evicted to stay within MAX_SESSIONS
         assertNull(sessions.session(tokens.first()))
         assertNotNull(sessions.session(tokens.last()))
+    }
+
+    @Test
+    fun `privileged commands flags redeem vouchers`() {
+        val crate = CrateConfig(rewards = mapOf(
+            "vip_voucher" to RewardConfig(redeem = RewardRedeemConfig(voucher = "op-kit", voucherAmount = 3)),
+        ))
+        val scan = EditorGuard.scanPrivilegedCommands(crate)
+        assertEquals(1, scan.total)
+        assertTrue(scan.items.single().contains("redeem.voucher: op-kit x3"))
     }
 }

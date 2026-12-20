@@ -1,7 +1,6 @@
 package mc.xalitoria.crates.paper.editor
 
 import mc.xalitoria.crates.paper.data.config.MainConfig.VerifyIp
-import mc.xalitoria.crates.paper.data.model.CrateActionType
 import mc.xalitoria.crates.paper.data.model.CrateConfig
 import java.net.InetAddress
 
@@ -50,16 +49,6 @@ internal object EditorGuard {
         return parseIp(trimmed)?.isLoopbackAddress == true
     }
 
-    /** Whether [raw] is a private/link-local/loopback internal proxy hop. */
-    private fun isInternalProxyHop(raw: String?): Boolean {
-        val addr = parseIp(raw) ?: return false
-        if (addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress) return true
-        val bytes = addr.address
-        // Unique-local IPv6 (fc00::/7)
-        if (bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC) return true
-        return false
-    }
-
     /** Whether [a] and [b] refer to the same host (including IPv4-mapped IPv6 and loopback equivalence). */
     fun ipsMatch(a: String?, b: String?): Boolean {
         val left = parseIp(a) ?: return false
@@ -73,18 +62,10 @@ internal object EditorGuard {
         val client = parseIp(clientIp) ?: return "IP mismatch ($clientIp)"
         val refs = referenceIps.mapNotNull(::parseIp)
         if (refs.isEmpty()) return "IP mismatch ($clientIp)"
-        if (!client.isLoopbackAddress && refs.all { it.isLoopbackAddress }) {
-            return "IP mismatch ($clientIp — in-game IP is local/loopback)"
-        }
+        if (!client.isLoopbackAddress && refs.all { it.isLoopbackAddress }) return "IP mismatch ($clientIp — in-game IP is local/loopback)"
         val clientIsV6 = client.address.size == 16
-        val refsAllV4 = refs.all { it.address.size == 4 }
-        val refsAllV6 = refs.all { it.address.size == 16 }
-        if (clientIsV6 && refsAllV4) {
-            return "IP mismatch ($clientIp — browser used IPv6 while in-game is IPv4)"
-        }
-        if (!clientIsV6 && refsAllV6) {
-            return "IP mismatch ($clientIp — browser used IPv4 while in-game is IPv6)"
-        }
+        if (clientIsV6 && refs.all { it.address.size == 4 }) return "IP mismatch ($clientIp — browser used IPv6 while in-game is IPv4)"
+        if (!clientIsV6 && refs.all { it.address.size == 16 }) return "IP mismatch ($clientIp — browser used IPv4 while in-game is IPv6)"
         return "IP mismatch ($clientIp)"
     }
 
@@ -105,7 +86,12 @@ internal object EditorGuard {
             val hops = forwardedFor?.split(',')?.mapNotNull { normalizeIp(it) }.orEmpty()
             if (hops.isNotEmpty()) {
                 for (i in hops.lastIndex downTo 0) {
-                    if (!isInternalProxyHop(hops[i])) return hops[i]
+                    val addr = parseIp(hops[i])
+                    val internal = addr != null && (
+                        addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress ||
+                            (addr.address.size == 16 && (addr.address[0].toInt() and 0xFE) == 0xFC)
+                        )
+                    if (!internal) return hops[i]
                 }
                 return hops.last()
             }
@@ -130,7 +116,7 @@ internal object EditorGuard {
         if (readOnly) return SaveDecision.ReadOnly
         if (shared) return SaveDecision.Hold("shared link", "shared")
         if (!ownerStillAllowed) return SaveDecision.PermissionRevoked
-        if (policy != VerifyIp.OFF && clientIp != null && onlineNonAdminIps.any { ipsMatch(it, clientIp) }) {
+        if (policy != OFF && clientIp != null && onlineNonAdminIps.any { ipsMatch(it, clientIp) }) {
             return SaveDecision.Hold("IP shared with non-admin player ($clientIp)", "ip-shared")
         }
         val unavailableReason = if (relayTrustIpDisabled) {
@@ -139,14 +125,14 @@ internal object EditorGuard {
             "client IP unavailable"
         }
         return when (policy) {
-            VerifyIp.OFF -> SaveDecision.Allow
-            VerifyIp.OWNER -> when {
+            OFF -> SaveDecision.Allow
+            OWNER -> when {
                 ownerIp == null -> SaveDecision.Hold("console session (no player IP)", "ip-mismatch")
                 clientIp == null -> SaveDecision.Hold(unavailableReason, "ip-mismatch")
                 ipsMatch(ownerIp, clientIp) -> SaveDecision.Allow
                 else -> SaveDecision.Hold(mismatchReason(clientIp, [ownerIp]), "ip-mismatch")
             }
-            VerifyIp.ADMIN -> when {
+            ADMIN -> when {
                 clientIp == null -> SaveDecision.Hold(unavailableReason, "ip-mismatch")
                 ownerIp != null && ipsMatch(ownerIp, clientIp) -> SaveDecision.Allow
                 onlineAdminIps.any { ipsMatch(it, clientIp) } -> SaveDecision.Allow
@@ -168,7 +154,9 @@ internal object EditorGuard {
         val found = ArrayList<String>()
         var total = 0
         fun record(label: String, command: String) {
-            val cleaned = cleanValue(command)
+            val cleaned = command.filter { !it.isISOControl() && it != '§' }.trim().let {
+                if (it.length > 80) it.take(77) + "..." else it
+            }
             if (cleaned.isEmpty()) return
             total++
             if (found.size < limit) found.add("$label: $cleaned")
@@ -177,8 +165,8 @@ internal object EditorGuard {
         if (!crate.crateItem.data.isNullOrBlank()) record("crate-item.data", "[raw Base64 item blob (${crate.crateItem.data.length} chars)]")
         if (!crate.key.item.data.isNullOrBlank()) record("key.item.data", "[raw Base64 item blob (${crate.key.item.data.length} chars)]")
         for (action in crate.effects.actions) {
-            if (action.type == CrateActionType.COMMAND) record("open-effect", action.value)
-            else if (action.type == CrateActionType.PLAYER_COMMAND) record("open-effect[player]", action.value)
+            if (action.type == COMMAND) record("open-effect", action.value)
+            else if (action.type == PLAYER_COMMAND) record("open-effect[player]", action.value)
         }
         val clicks = crate.key.commands
         for (cmd in clicks.leftClick) record("key-left-click", cmd)
@@ -187,20 +175,19 @@ internal object EditorGuard {
         for (cmd in clicks.shiftRightClick) record("key-shift-right-click", cmd)
         for ([tierId, tier] in crate.tiers) {
             for (action in tier.actions) {
-                if (action.type == CrateActionType.COMMAND) record("tier/$tierId", action.value)
-                else if (action.type == CrateActionType.PLAYER_COMMAND) record("tier/$tierId[player]", action.value)
+                if (action.type == COMMAND) record("tier/$tierId", action.value)
+                else if (action.type == PLAYER_COMMAND) record("tier/$tierId[player]", action.value)
             }
         }
         for ([rewardId, reward] in crate.rewards) {
             for (cmd in reward.commands) record("reward/$rewardId", cmd)
             for (cmd in reward.playerCommands) record("reward/$rewardId[player]", cmd)
+            if (!reward.redeem.voucher.isNullOrBlank()) record("reward/$rewardId.redeem.voucher", "${reward.redeem.voucher} x${reward.redeem.voucherAmount}")
             if (!reward.displayItem.data.isNullOrBlank()) {
                 record("reward/$rewardId.display-item.data", "[raw Base64 item blob (${reward.displayItem.data.length} chars)]")
             }
             reward.items.forEachIndexed { idx, item ->
-                if (!item.data.isNullOrBlank()) {
-                    record("reward/$rewardId.items[$idx].data", "[raw Base64 item blob (${item.data.length} chars)]")
-                }
+                if (!item.data.isNullOrBlank()) record("reward/$rewardId.items[$idx].data", "[raw Base64 item blob (${item.data.length} chars)]")
             }
         }
         return PrivilegedScan(found, total)
@@ -208,9 +195,4 @@ internal object EditorGuard {
 
     fun privilegedCommands(crate: CrateConfig, limit: Int = 25): List<String> =
         scanPrivilegedCommands(crate, limit).items
-
-    private fun cleanValue(text: String): String {
-        val cleaned = text.filter { !it.isISOControl() && it != '§' }.trim()
-        return if (cleaned.length > 80) cleaned.take(77) + "..." else cleaned
-    }
 }

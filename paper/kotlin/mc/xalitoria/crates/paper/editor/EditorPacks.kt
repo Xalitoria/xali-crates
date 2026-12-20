@@ -11,7 +11,6 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
-import kotlin.io.path.exists
 import kotlin.io.path.extension
 
 /**
@@ -58,13 +57,8 @@ internal class EditorPacks(private val plugin: XaliCrates) {
         return digest
     }
 
-    fun packUrl(): String? {
-        val configured = plugin.config.data.editor.packUrl.trim()
-        if (configured.isNotEmpty()) {
-            return configured.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-        }
-        return null
-    }
+    fun packUrl(): String? = plugin.config.data.editor.packUrl.trim()
+        .takeIf { it.startsWith("https://") || it.startsWith("http://") }
 
     fun glyphs(): List<GlyphDto> {
         val now = System.currentTimeMillis()
@@ -74,10 +68,10 @@ internal class EditorPacks(private val plugin: XaliCrates) {
         for (name in listOf("Nexo", "Oraxen")) {
             val folder = plugins.resolve("$name/glyphs")
             if (!Files.isDirectory(folder)) continue
-            runCatching {
+            try {
                 Files.walk(folder).use { files ->
                     files.filter { Files.isRegularFile(it) && it.extension == "yml" }.forEach { file ->
-                        runCatching {
+                        try {
                             val yaml = YamlConfiguration.loadConfiguration(file.toFile())
                             for (key in yaml.getKeys(false)) {
                                 val character = yaml.getString("$key.char")?.takeIf { it.isNotEmpty() }
@@ -86,10 +80,10 @@ internal class EditorPacks(private val plugin: XaliCrates) {
                                 val font = yaml.getString("$key.font")?.takeIf { it.isNotBlank() }
                                 found.add(GlyphDto(key, character, name, font))
                             }
-                        }
+                        } catch (_: Exception) {}
                     }
                 }
-            }
+            } catch (_: Exception) {}
         }
         cachedGlyphs = now to found
         return found
@@ -111,7 +105,7 @@ internal class EditorPacks(private val plugin: XaliCrates) {
                             customModelData = stack.getData(DataComponentTypes.CUSTOM_MODEL_DATA)?.floats()?.map { it.toDouble() },
                             maxDamage = stack.getData(DataComponentTypes.MAX_DAMAGE) ?: 0,
                         )
-                    }.toMap(),
+                    }.toMap()
                 )
             } catch (t: Throwable) {
                 done.completeExceptionally(t)

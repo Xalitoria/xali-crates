@@ -103,6 +103,7 @@ interface AnimationContext {
     /**
      * Finishes the animation and awards the rewards with [rewardIds]. Idempotent: calls after the first are ignored.
      * Safe to invoke from any Folia region thread (delivery runs on the player's region thread).
+     * When rewards were picked via [rollOpening], XaliCrates does not append guaranteed or bonus rolls a second time.
      */
     fun complete(rewardIds: List<String>)
 

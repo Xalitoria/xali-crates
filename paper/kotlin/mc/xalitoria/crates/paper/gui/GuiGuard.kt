@@ -87,9 +87,7 @@ object GuiGuard {
 
     /** Marks [stack] as a XaliCrates GUI display stack so leaked copies or creative clones are recognized and swept. */
     fun mark(stack: ItemStack): ItemStack {
-        if (!stack.isEmpty) {
-            stack.editMeta { it.persistentDataContainer.set(GUI_ITEM_MARK, PersistentDataType.BYTE, 1) }
-        }
+        if (!stack.isEmpty) stack.editMeta { it.persistentDataContainer.set(GUI_ITEM_MARK, PersistentDataType.BYTE, 1) }
         return stack
     }
 
@@ -101,15 +99,11 @@ object GuiGuard {
         if (stack == null || stack.isEmpty) return false
         if (stack.persistentDataContainer.has(GUI_ITEM_MARK, PersistentDataType.BYTE)) return true
         if (depth >= MAX_CONTAINER_DEPTH) return false
-        if (stack.hasData(DataComponentTypes.BUNDLE_CONTENTS)) {
-            val bundle = stack.getData(DataComponentTypes.BUNDLE_CONTENTS)
-            if (bundle != null && bundle.contents().any { isGuiItem(it, depth + 1) }) return true
-        }
-        if (stack.hasData(DataComponentTypes.CONTAINER)) {
-            val container = stack.getData(DataComponentTypes.CONTAINER)
-            if (container != null && container.contents().any { isGuiItem(it, depth + 1) }) return true
-        }
-        return false
+        if (stack.hasData(DataComponentTypes.BUNDLE_CONTENTS) &&
+            stack.getData(DataComponentTypes.BUNDLE_CONTENTS)?.contents()?.any { isGuiItem(it, depth + 1) } == true
+        ) return true
+        return stack.hasData(DataComponentTypes.CONTAINER) &&
+            stack.getData(DataComponentTypes.CONTAINER)?.contents()?.any { isGuiItem(it, depth + 1) } == true
     }
 
     /** Whether any stack involved in [event] (clicked slot, cursor, swapped hotbar slot, or off-hand) is a marked GUI item. */
@@ -118,14 +112,13 @@ object GuiGuard {
         val player = event.whoClicked as? Player ?: return false
         val hotbar = event.hotbarButton
         if (hotbar in 0..8 && isGuiItem(player.inventory.getItem(hotbar))) return true
-        if (event.click == ClickType.SWAP_OFFHAND && isGuiItem(player.inventory.itemInOffHand)) return true
-        return false
+        return event.click == ClickType.SWAP_OFFHAND && isGuiItem(player.inventory.itemInOffHand)
     }
 
     /** Removes any stray marked GUI display stacks from [player]'s inventory, ender chest and cursor. */
     fun sweep(player: Player): Int {
         var removed = 0
-        for (inventory in listOf(player.inventory, player.enderChest)) {
+        for (inventory in [player.inventory, player.enderChest]) {
             for (slot in 0 until inventory.size) {
                 if (isGuiItem(inventory.getItem(slot))) {
                     inventory.setItem(slot, null)

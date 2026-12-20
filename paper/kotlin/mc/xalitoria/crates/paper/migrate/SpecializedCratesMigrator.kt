@@ -187,32 +187,24 @@ object SpecializedCratesMigrator {
             // 3. Migrate ActiveCrates.db
             val activeFile = sourceDir.resolve("ActiveCrates.db")
             if (activeFile.exists()) {
-                val placedList = parseActiveCrates(activeFile, crateNameMap, warnings)
-                for (rec in placedList) {
-                    if (!dryRun) {
-                        PlacedCrateRepository.put(rec.world, rec.x, rec.y, rec.z, rec.crateId, rec.placedAt, 0L)
-                    }
+                for (rec in parseActiveCrates(activeFile, crateNameMap, warnings)) {
+                    if (!dryRun) PlacedCrateRepository.put(rec.world, rec.x, rec.y, rec.z, rec.crateId, rec.placedAt, 0L)
                     placedCount++
                 }
             }
 
             // 4. Migrate player data (FLATFILE PlayerData.db, PLAYERFILES PlayerData/*.db, or SQL.yml)
-            val playerRecords = parseAllPlayerData(sourceDir, crateNameMap, warnings)
-            for (pd in playerRecords) {
+            for (pd in parseAllPlayerData(sourceDir, crateNameMap, warnings)) {
                 if (!dryRun) {
                     for ([crateId, bal] in pd.virtualBalances) {
                         val [keys, crates] = bal
                         if (keys > 0) VirtualBalanceRepository.giveKeys(pd.uuid, crateId, keys)
                         if (crates > 0) VirtualBalanceRepository.giveCrates(pd.uuid, crateId, crates)
                     }
-                    for ([crateId, expiresAt] in pd.cooldowns) {
-                        if (expiresAt > System.currentTimeMillis()) {
-                            CooldownRepository.set(pd.uuid, crateId, "", expiresAt)
-                        }
-                    }
-                    for ([crateId, rewards, isVirt] in pd.history) {
+                    for ([crateId, expiresAt] in pd.cooldowns)
+                        if (expiresAt > System.currentTimeMillis()) CooldownRepository.set(pd.uuid, crateId, "", expiresAt)
+                    for ([crateId, rewards, isVirt] in pd.history)
                         HistoryRepository.record(pd.uuid, pd.uuid.toString().take(8), crateId, rewards, System.currentTimeMillis(), isVirt)
-                    }
                 }
                 playersCount++
             }
@@ -237,65 +229,45 @@ object SpecializedCratesMigrator {
         legacyRewards: Map<String, RewardConfig> = emptyMap(),
         warnings: MutableList<String> = mutableListOf(),
     ): Pair<CrateConfig, Pair<String, String>?> {
-        val enabled = yml.getBoolean("enabled", true)
-        val obtain = when (yml.getString("obtain-method", "STATIC")?.uppercase()) {
-            "DYNAMIC" -> ObtainMethod.DYNAMIC
-            "LUCKYCHEST", "LUCKY_CHEST" -> ObtainMethod.LUCKY_CHEST
-            else -> ObtainMethod.STATIC
-        }
-        val displayKind = when (yml.getString("display.type", "block")?.uppercase()) {
-            "MOB", "NPC", "ENTITY" -> CrateDisplayKind.ENTITY
-            else -> CrateDisplayKind.BLOCK
-        }
-        val displayEntity = yml.getString("display.creature") ?: yml.getString("display.name")
         val crateItem = yml.getConfigurationSection("crate")?.let { parseItem(it) } ?: CrateItem()
-        val keyItem = yml.getConfigurationSection("key")?.let { parseItem(it) } ?: CrateItem(material = "tripwire_hook", name = "&eKey")
-
-        val keyCommands = KeyClickCommands(
-            leftClick = yml.getStringList("key.commands.left-click-commands").map(::convertKeyCommand),
-            rightClick = yml.getStringList("key.commands.right-click-commands").map(::convertKeyCommand),
-            shiftLeftClick = yml.getStringList("key.commands.shift-left-click-commands").map(::convertKeyCommand),
-            shiftRightClick = yml.getStringList("key.commands.shift-right-click-commands").map(::convertKeyCommand),
-        )
         val keyConfig = KeyConfig(
             required = yml.getBoolean("key.require", !isMultiCrate),
-            item = keyItem,
+            item = yml.getConfigurationSection("key")?.let { parseItem(it) } ?: CrateItem(material = "tripwire_hook", name = "&eKey"),
             leftClickPreview = yml.getBoolean("left-click-key-preview", true),
-            commands = keyCommands,
+            commands = KeyClickCommands(
+                leftClick = yml.getStringList("key.commands.left-click-commands").map(::convertKeyCommand),
+                rightClick = yml.getStringList("key.commands.right-click-commands").map(::convertKeyCommand),
+                shiftLeftClick = yml.getStringList("key.commands.shift-left-click-commands").map(::convertKeyCommand),
+                shiftRightClick = yml.getStringList("key.commands.shift-right-click-commands").map(::convertKeyCommand),
+            ),
         )
-
-        val costAmount = yml.getDouble("cost", -1.0).let { if (it < 0.0) 0.0 else it }
-        val cost = CostConfig(amount = costAmount, keyOrEconomy = yml.getBoolean("require-key-or-economy", false))
-
-        val cooldownSec = yml.getInt("cooldown", 0).coerceAtLeast(0)
-        val ignoreCdPerm = yml.getString("ignore-cooldown-permission")?.takeUnless { it.equals("no permission", ignoreCase = true) || it.isBlank() }
+        val cost = CostConfig(
+            amount = yml.getDouble("cost", -1.0).coerceAtLeast(0.0),
+            keyOrEconomy = yml.getBoolean("require-key-or-economy", false),
+        )
         val cooldown = CooldownConfig(
-            duration = "${cooldownSec}s",
+            duration = "${yml.getInt("cooldown", 0).coerceAtLeast(0)}s",
             perLocation = yml.getBoolean("cooldown-per-location", false),
-            bypassPermission = ignoreCdPerm,
+            bypassPermission = yml.getString("ignore-cooldown-permission")?.takeUnless { it.equals("no permission", ignoreCase = true) || it.isBlank() },
         )
-
-        val rawAnim = yml.getString("open.crate-animation", "INV_CSGO").orEmpty()
-        val animId = mapAnimationName(rawAnim)
         val opening = OpeningConfig(
-            animation = animId,
+            animation = mapAnimationName(yml.getString("open.crate-animation", "INV_CSGO").orEmpty()),
             inventoryTitle = yml.getString("inventory-name") ?: "&8&l> &d%crate%",
             allowSkip = yml.getBoolean("allow-skip-animation", false),
             autoClose = yml.getBoolean("auto-close", true),
         )
 
-        val holoAnimType = when (yml.getString("hologram.animation.type", "NONE")?.uppercase()) {
-            "TEXT_CHANGE", "TEXTCHANGE" -> HologramAnimationType.TEXT_CHANGE
-            "MULTI_LINE_CHANGE", "MULTILINECHANGE" -> HologramAnimationType.MULTI_LINE_CHANGE
-            else -> HologramAnimationType.NONE
-        }
         val rewardHoloTicks = yml.getInt("hologram.reward-hologram-duration", 60).coerceAtLeast(0)
         val hologram = HologramConfig(
             enabled = yml.getStringList("hologram.lines").isNotEmpty() || !yml.getString("hologram.reward-hologram").isNullOrBlank(),
             lines = yml.getStringList("hologram.lines"),
             offset = yml.getDouble("hologram-offset", 0.0),
             animation = HologramAnimationConfig(
-                type = holoAnimType,
+                type = when (yml.getString("hologram.animation.type", "NONE")?.uppercase()) {
+                    "TEXT_CHANGE", "TEXTCHANGE" -> HologramAnimationType.TEXT_CHANGE
+                    "MULTI_LINE_CHANGE", "MULTILINECHANGE" -> HologramAnimationType.MULTI_LINE_CHANGE
+                    else -> HologramAnimationType.NONE
+                },
                 interval = yml.getInt("hologram.animation.speed", 20).coerceAtLeast(1),
                 prefixes = yml.getStringList("hologram.animation.prefixes"),
             ),
@@ -328,10 +300,8 @@ object SpecializedCratesMigrator {
         }
 
         val luckyChest = yml.getConfigurationSection("lucky-chest")?.let { lc ->
-            val rawChance = lc.getString("chance", "1/100") ?: "1/100"
-            val pct = parseFractionChance(rawChance)
             LuckyChestConfig(
-                chance = pct,
+                chance = parseFractionChance(lc.getString("chance", "1/100") ?: "1/100"),
                 blockFilter = if (lc.getBoolean("is-block-list-whitelist", true)) BlockFilterMode.WHITELIST else BlockFilterMode.BLACKLIST,
                 blocks = lc.getStringList("block-list"),
                 worlds = lc.getStringList("worlds"),
@@ -363,29 +333,35 @@ object SpecializedCratesMigrator {
         if (isMultiCrate) {
             val childCrates = mutableListOf<String>()
             yml.getConfigurationSection("gui.objects")?.let { objSec ->
-                for (sym in objSec.getKeys(false)) {
-                    if (objSec.isString(sym)) {
-                        childCrates.add(sanitizeId(objSec.getString(sym)!!))
-                    }
-                }
+                for (sym in objSec.getKeys(false))
+                    if (objSec.isString(sym)) childCrates.add(sanitizeId(objSec.getString(sym)!!))
             }
             val menuName = "crates-multi-$id"
             multiCrate = MultiCrateConfig(enabled = true, crates = childCrates.distinct())
             menus = menus.copy(multiCrate = menuName)
-            generatedMenu = menuName to generateMultiCrateMenuHocon(id, yml, childCrates)
+            generatedMenu = menuName to generateMultiCrateMenuHocon(id, yml)
         } else if (yml.getString("reward-display.type")?.equals("CUSTOM", ignoreCase = true) == true) {
             val menuName = "crates-preview-$id"
             menus = menus.copy(preview = menuName)
             generatedMenu = menuName to generateCustomPreviewHocon(id, yml)
         }
 
-        val permission = yml.getString("permission")?.takeUnless { it.equals("no permission", ignoreCase = true) || it.isBlank() }
-        val config = CrateConfig(
-            enabled = enabled,
+        return CrateConfig(
+            enabled = yml.getBoolean("enabled", true),
             displayName = crateItem.name ?: yml.getString("inventory-name") ?: id,
-            permission = permission,
-            obtain = obtain,
-            display = CrateDisplayConfig(kind = displayKind, entity = displayEntity),
+            permission = yml.getString("permission")?.takeUnless { it.equals("no permission", ignoreCase = true) || it.isBlank() },
+            obtain = when (yml.getString("obtain-method", "STATIC")?.uppercase()) {
+                "DYNAMIC" -> ObtainMethod.DYNAMIC
+                "LUCKYCHEST", "LUCKY_CHEST" -> ObtainMethod.LUCKY_CHEST
+                else -> ObtainMethod.STATIC
+            },
+            display = CrateDisplayConfig(
+                kind = when (yml.getString("display.type", "block")?.uppercase()) {
+                    "MOB", "NPC", "ENTITY" -> CrateDisplayKind.ENTITY
+                    else -> CrateDisplayKind.BLOCK
+                },
+                entity = yml.getString("display.creature") ?: yml.getString("display.name"),
+            ),
             crateItem = crateItem,
             key = keyConfig,
             cost = cost,
@@ -399,8 +375,7 @@ object SpecializedCratesMigrator {
             menus = menus,
             multiCrate = multiCrate,
             rewards = rewards,
-        )
-        return config to generatedMenu
+        ) to generatedMenu
     }
 
     /** Parses a SpecializedCrates `animations/<name>.yml` into an [AnimationConfig]. */
@@ -421,45 +396,38 @@ object SpecializedCratesMigrator {
         }
         val stages = mutableListOf<AnimationStage>()
         yml.getConfigurationSection("stages")?.let { sSec ->
-            val sortedKeys = sSec.getKeys(false).sortedBy { it.toIntOrNull() ?: Int.MAX_VALUE }
-            for (k in sortedKeys) {
+            for (k in sSec.getKeys(false).sortedBy { it.toIntOrNull() ?: Int.MAX_VALUE }) {
                 val st = sSec.getConfigurationSection(k) ?: continue
-                val invChange = when (st.getString("inventory_change")?.lowercase()) {
-                    "close" -> StageInventoryChange.CLOSE
-                    "open" -> StageInventoryChange.OPEN
-                    else -> StageInventoryChange.NONE
-                }
-                val potions = st.getStringList("potion_effects").mapNotNull(::parseLegacyPotion)
-                stages.add(
-                    AnimationStage(
-                        inventoryTitle = st.getString("inventory_name") ?: st.getString("inventory-title"),
-                        grid = st.getStringList("inventory"),
-                        repeatStage = st.getInt("repeated_stage", 0),
-                        repeatTimes = st.getInt("repeat_times", 0),
-                        stayTicks = st.getInt("frame_stay_time", 0),
-                        resetRewards = st.getStringList("reset_rewards"),
-                        rewardSlots = st.getStringList("rewards_obtained"),
-                        sound = st.getString("sound")?.let { parseSound(it) },
-                        potionEffects = potions,
-                        inventoryChange = invChange,
-                        totemEffect = st.getBoolean("activate_totem_of_undying", false),
-                    ),
-                )
+                stages.add(AnimationStage(
+                    inventoryTitle = st.getString("inventory_name") ?: st.getString("inventory-title"),
+                    grid = st.getStringList("inventory"),
+                    repeatStage = st.getInt("repeated_stage", 0),
+                    repeatTimes = st.getInt("repeat_times", 0),
+                    stayTicks = st.getInt("frame_stay_time", 0),
+                    resetRewards = st.getStringList("reset_rewards"),
+                    rewardSlots = st.getStringList("rewards_obtained"),
+                    sound = st.getString("sound")?.let(::parseSound),
+                    potionEffects = st.getStringList("potion_effects").mapNotNull(::parseLegacyPotion),
+                    inventoryChange = when (st.getString("inventory_change")?.lowercase()) {
+                        "close" -> StageInventoryChange.CLOSE
+                        "open" -> StageInventoryChange.OPEN
+                        else -> StageInventoryChange.NONE
+                    },
+                    totemEffect = st.getBoolean("activate_totem_of_undying", false),
+                ))
             }
         }
         val endParticles = mutableListOf<ParticleConfig>()
         yml.getConfigurationSection("end_actions.particles")?.let { pSec ->
             for (pType in pSec.getKeys(false)) {
                 val ps = pSec.getConfigurationSection(pType) ?: continue
-                endParticles.add(
-                    ParticleConfig(
-                        type = mapParticleName(pType),
-                        amount = ps.getInt("amount", 10).coerceIn(1, 500),
-                        rangeX = ps.getDouble("x_offset", 1.0),
-                        rangeY = ps.getDouble("y_offset", 1.0),
-                        rangeZ = ps.getDouble("z_offset", 1.0),
-                    ),
-                )
+                endParticles.add(ParticleConfig(
+                    type = mapParticleName(pType),
+                    amount = ps.getInt("amount", 10).coerceIn(1, 500),
+                    rangeX = ps.getDouble("x_offset", 1.0),
+                    rangeY = ps.getDouble("y_offset", 1.0),
+                    rangeZ = ps.getDouble("z_offset", 1.0),
+                ))
             }
         }
         return AnimationConfig(
@@ -551,15 +519,13 @@ object SpecializedCratesMigrator {
             for (uuidStr in yml.getKeys(false)) {
                 val uuid = runCatching { UUID.fromString(uuidStr) }.getOrNull() ?: continue
                 val sec = yml.getConfigurationSection(uuidStr) ?: continue
-                out.add(
-                    parsePlayerBlob(
-                        uuid = uuid,
-                        virtualStr = sec.getString("virtual-crates").orEmpty(),
-                        cooldownStr = sec.getString("crate-cooldowns").orEmpty(),
-                        historyStr = sec.getString("history").orEmpty(),
-                        crateNameMap = crateNameMap,
-                    ),
-                )
+                out.add(parsePlayerBlob(
+                    uuid = uuid,
+                    virtualStr = sec.getString("virtual-crates").orEmpty(),
+                    cooldownStr = sec.getString("crate-cooldowns").orEmpty(),
+                    historyStr = sec.getString("history").orEmpty(),
+                    crateNameMap = crateNameMap,
+                ))
             }
         }
 
@@ -570,15 +536,13 @@ object SpecializedCratesMigrator {
                 stream.filter { it.isRegularFile() }.forEach { file ->
                     val uuid = runCatching { UUID.fromString(file.nameWithoutExtension) }.getOrNull() ?: return@forEach
                     val yml = YamlConfiguration.loadConfiguration(file.toFile())
-                    out.add(
-                        parsePlayerBlob(
-                            uuid = uuid,
-                            virtualStr = yml.getString("virtual-crates").orEmpty(),
-                            cooldownStr = yml.getString("crate-cooldowns").orEmpty(),
-                            historyStr = yml.getString("history").orEmpty(),
-                            crateNameMap = crateNameMap,
-                        ),
-                    )
+                    out.add(parsePlayerBlob(
+                        uuid = uuid,
+                        virtualStr = yml.getString("virtual-crates").orEmpty(),
+                        cooldownStr = yml.getString("crate-cooldowns").orEmpty(),
+                        historyStr = yml.getString("history").orEmpty(),
+                        crateNameMap = crateNameMap,
+                    ))
                 }
             }
         }
@@ -594,21 +558,18 @@ object SpecializedCratesMigrator {
                 val user = sqlYml.getString("database.username") ?: ""
                 val pass = sqlYml.getString("database.password") ?: ""
                 if (db.isNotBlank() && user.isNotBlank()) {
-                    val url = "jdbc:mariadb://$host:$port/$db"
-                    DriverManager.getConnection(url, user, pass).use { conn ->
+                    DriverManager.getConnection("jdbc:mariadb://$host:$port/$db", user, pass).use { conn ->
                         conn.prepareStatement("SELECT uuid, virtualCrates, crateCooldowns, history FROM scPlayerStats").use { ps ->
                             ps.executeQuery().use { rs ->
                                 while (rs.next()) {
                                     val uuid = runCatching { UUID.fromString(rs.getString("uuid")) }.getOrNull() ?: continue
-                                    out.add(
-                                        parsePlayerBlob(
-                                            uuid = uuid,
-                                            virtualStr = rs.getString("virtualCrates").orEmpty(),
-                                            cooldownStr = rs.getString("crateCooldowns").orEmpty(),
-                                            historyStr = rs.getString("history").orEmpty(),
-                                            crateNameMap = crateNameMap,
-                                        ),
-                                    )
+                                    out.add(parsePlayerBlob(
+                                        uuid = uuid,
+                                        virtualStr = rs.getString("virtualCrates").orEmpty(),
+                                        cooldownStr = rs.getString("crateCooldowns").orEmpty(),
+                                        historyStr = rs.getString("history").orEmpty(),
+                                        crateNameMap = crateNameMap,
+                                    ))
                                 }
                             }
                         }
@@ -789,10 +750,21 @@ object SpecializedCratesMigrator {
     private fun parseSound(raw: String): SoundConfig? {
         val parts = raw.split(',').map { it.trim() }
         if (parts.isEmpty() || parts[0].isEmpty()) return null
-        val sound = mapLegacySound(parts[0])
-        val vol = parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(0f, 10f) ?: 1.0f
-        val pitch = parts.getOrNull(2)?.toFloatOrNull()?.coerceIn(0f, 2f) ?: 1.0f
-        return SoundConfig(sound, vol, pitch)
+        val sound = when (val upper = parts[0].uppercase()) {
+            "CLICK" -> "ui.button.click"
+            "LEVEL_UP", "ENTITY_PLAYER_LEVELUP" -> "entity.player.levelup"
+            "BAT_TAKEOFF" -> "entity.bat.takeoff"
+            "ENTITY_GENERIC_EXPLODE" -> "entity.generic.explode"
+            "ENTITY_ENDER_DRAGON_GROWL", "ENDERDRAGON_GROWL" -> "entity.ender_dragon.growl"
+            "AMBIENT_CAVE" -> "ambient.cave"
+            "BLOCK_ANVIL_PLACE" -> "block.anvil.place"
+            else -> if ('.' in parts[0]) parts[0].lowercase() else upper.lowercase().replace('_', '.')
+        }
+        return SoundConfig(
+            sound,
+            parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(0f, 10f) ?: 1.0f,
+            parts.getOrNull(2)?.toFloatOrNull()?.coerceIn(0f, 2f) ?: 1.0f,
+        )
     }
 
     private fun parseAction(raw: String): CrateActionConfig? {
@@ -842,7 +814,7 @@ object SpecializedCratesMigrator {
         return PotionEffectSpec(effect, duration, amp)
     }
 
-    private fun generateMultiCrateMenuHocon(id: String, yml: YamlConfiguration, childCrates: List<String>): String {
+    private fun generateMultiCrateMenuHocon(id: String, yml: YamlConfiguration): String {
         val title = (yml.getString("inventory-name") ?: "&5&l$id").replace("\"", "\\\"")
         val rows = yml.getStringList("gui.rows").size.coerceIn(1, 6).let { if (it == 0) 3 else it }
         return """
@@ -852,7 +824,7 @@ object SpecializedCratesMigrator {
             register = false
             pages {
               catalog { type = "xalicrates:crates", multi-crate = "$id" }
-              slots = [${(10 until (rows * 9 - 9)).filter { it % 9 in 1..7 }.joinToString(", ")}]
+              slots = [${(10 until (rows * 9 - 9)).filter { it % 9 in 1..7 }.joinToString()}]
               item {
                 material = "{material}"
                 name = "%xcrates_crate_name_{id}%"
@@ -988,17 +960,6 @@ object SpecializedCratesMigrator {
         "REDSTONE" -> "dust"
         "SUSPENDED_DEPTH" -> "underwater"
         else -> raw.trim().lowercase()
-    }
-
-    private fun mapLegacySound(raw: String): String = when (val upper = raw.trim().uppercase()) {
-        "CLICK" -> "ui.button.click"
-        "LEVEL_UP", "ENTITY_PLAYER_LEVELUP" -> "entity.player.levelup"
-        "BAT_TAKEOFF" -> "entity.bat.takeoff"
-        "ENTITY_GENERIC_EXPLODE" -> "entity.generic.explode"
-        "ENTITY_ENDER_DRAGON_GROWL", "ENDERDRAGON_GROWL" -> "entity.ender_dragon.growl"
-        "AMBIENT_CAVE" -> "ambient.cave"
-        "BLOCK_ANVIL_PLACE" -> "block.anvil.place"
-        else -> if ('.' in raw) raw.lowercase() else upper.lowercase().replace('_', '.')
     }
 
     private fun convertKeyCommand(cmd: String): String =

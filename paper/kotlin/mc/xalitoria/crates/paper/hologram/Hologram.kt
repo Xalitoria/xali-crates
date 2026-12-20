@@ -24,7 +24,7 @@ enum class HologramProvider(
 
     companion object {
         /** What [AUTO] tries, in order; [NATIVE] is the end of the list, so a server always gets a hologram. */
-        val AUTO_ORDER: List<HologramProvider> = listOf(DECENTHOLOGRAMS, CMI, HOLOGRAPHICDISPLAYS, PACKETEVENTS, PROTOCOLLIB, NATIVE)
+        val AUTO_ORDER: List<HologramProvider> = [DECENTHOLOGRAMS, CMI, HOLOGRAPHICDISPLAYS, PACKETEVENTS, PROTOCOLLIB, NATIVE]
     }
 }
 
@@ -40,8 +40,7 @@ object HologramProviders {
     fun choose(preferred: HologramProvider, installed: Set<HologramProvider>): HologramChoice {
         fun available(provider: HologramProvider) = provider == HologramProvider.NATIVE || provider in installed
         if (preferred != HologramProvider.AUTO && available(preferred)) return HologramChoice(preferred)
-        val auto = HologramProvider.AUTO_ORDER.first(::available)
-        return HologramChoice(auto, from = preferred.takeIf { it != HologramProvider.AUTO })
+        return HologramChoice(HologramProvider.AUTO_ORDER.first(::available), from = preferred.takeIf { it != HologramProvider.AUTO })
     }
 
     /** True when a tick of [intervalTicks] at [step] crosses a multiple of [periodTicks] (so a period that is no multiple of the tick still fires). */

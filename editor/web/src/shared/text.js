@@ -69,12 +69,14 @@ export class Text {
   fonts(key) {
     const pack = this.pack()
     const bucketKey = pack ?? NO_PACK
-    let bucket = this.cache.get(bucketKey)
-    if (!bucket) {
-      bucket = new Map()
-      this.cache.set(bucketKey, bucket)
+    const packGen = pack?.formatGen ?? 0
+    let entry = this.cache.get(bucketKey)
+    if (!entry || entry.gen !== packGen) {
+      entry = { gen: packGen, map: new Map() }
+      this.cache.set(bucketKey, entry)
     }
-    const id = `${this.assets.versionBranch ?? ''}|${key}`
+    const bucket = entry.map
+    const id = `${this.assets.versionBranch ?? ''}|${pack?.packFormat ?? ''}|${key}`
     if (!bucket.has(id)) {
       const pending = (async () => {
         const list = []

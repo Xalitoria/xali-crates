@@ -68,7 +68,10 @@ export function texturePath(model, reference) {
 /** What a texture name stands for: a path, or in newer models an object with a `sprite` (and `force_translucent`). */
 function textureValue(model, reference) {
   let value = reference
-  for (let i = 0; i < 12 && typeof value === 'string' && value.startsWith('#'); i++) value = model.textures[value.slice(1)]
+  for (let i = 0; i < 12 && typeof value === 'string' && value.startsWith('#'); i++) {
+    const k = value.slice(1)
+    value = model.textures && Object.hasOwn(model.textures, k) ? model.textures[k] : undefined
+  }
   return value
 }
 
@@ -113,7 +116,7 @@ export function bakeElements(model) {
     const from = element.from
     const to = element.to
     for (const [name, face] of Object.entries(element.faces ?? {})) {
-      if (!(name in DIRECTIONS)) continue
+      if (!Object.hasOwn(DIRECTIONS, name) || !face || typeof face !== 'object') continue
       const uv = face.uv ?? defaultUv(from, to, name)
       const turn = ((face.rotation ?? 0) / 90) % 4
       const positions = CORNERS[name].map(([a, b, c]) => [a ? to[0] : from[0], b ? to[1] : from[1], c ? to[2] : from[2]])

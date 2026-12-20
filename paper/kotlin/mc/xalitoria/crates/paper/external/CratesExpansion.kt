@@ -44,7 +44,7 @@ import org.bukkit.entity.Player
  */
 class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
     override fun getIdentifier() = "xcrates"
-    override fun getAuthor() = "audizian"
+    override fun getAuthor() = "Xalitoria"
     override fun getVersion() = plugin.pluginMeta.version
     override fun persist() = true
     override fun getPlaceholders(): List<String> = crateExpansionPlaceholders(plugin.crates)
@@ -64,18 +64,12 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
                 if (offline == null) "0" else plugin.keys.totalVirtualKeys(offline.uniqueId).toString()
             lower == "lucky_enabled" ->
                 if (offline == null) "false" else plugin.luckyChests.isEnabledFor(offline.uniqueId).toString()
-            lower.startsWith("virtual_keys_") -> {
-                val id = lower.removePrefix("virtual_keys_")
-                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, id).keys.toString()
-            }
-            lower.startsWith("keys_") -> {
-                val id = lower.removePrefix("keys_")
-                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, id).keys.toString()
-            }
-            lower.startsWith("physical_keys_") -> {
-                val id = lower.removePrefix("physical_keys_")
-                if (player == null) "0" else plugin.keys.countPhysicalKeys(player, id).toString()
-            }
+            lower.startsWith("virtual_keys_") ->
+                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, lower.removePrefix("virtual_keys_")).keys.toString()
+            lower.startsWith("keys_") ->
+                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, lower.removePrefix("keys_")).keys.toString()
+            lower.startsWith("physical_keys_") ->
+                if (player == null) "0" else plugin.keys.countPhysicalKeys(player, lower.removePrefix("physical_keys_")).toString()
             lower.startsWith("total_keys_") -> {
                 val id = lower.removePrefix("total_keys_")
                 if (offline == null) "0" else {
@@ -84,67 +78,54 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
                     (virt + phys).toString()
                 }
             }
-            lower.startsWith("virtual_crates_") -> {
-                val id = lower.removePrefix("virtual_crates_")
-                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, id).crates.toString()
-            }
-            lower.startsWith("crates_") -> {
-                val id = lower.removePrefix("crates_")
-                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, id).crates.toString()
-            }
+            lower.startsWith("virtual_crates_") ->
+                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, lower.removePrefix("virtual_crates_")).crates.toString()
+            lower.startsWith("crates_") ->
+                if (offline == null) "0" else plugin.keys.cachedBalance(offline.uniqueId, lower.removePrefix("crates_")).crates.toString()
             lower.startsWith("cooldown_") -> {
-                val id = lower.removePrefix("cooldown_")
                 if (player == null) "-" else {
-                    val sec = plugin.openService.remainingCooldownSeconds(player, id, null)
+                    val sec = plugin.openService.remainingCooldownSeconds(player, lower.removePrefix("cooldown_"), null)
                     if (sec <= 0L) "-" else plugin.messageConfig.data.words.duration(sec)
                 }
             }
             lower == "last_crate_opened" ->
                 offline?.let { plugin.openService.cachedHistory(it.uniqueId).firstOrNull()?.crateId } ?: "None"
             lower == "last_crate_opened_rewards" ->
-                offline?.let { plugin.openService.cachedHistory(it.uniqueId).firstOrNull()?.rewards?.joinToString(", ") } ?: "None"
-            lower.startsWith("last_player_") -> {
-                val id = lower.removePrefix("last_player_")
-                plugin.openService.lastOpenedBy(id) ?: "Nobody"
-            }
-            lower.startsWith("last_reward_name_") -> {
-                val id = lower.removePrefix("last_reward_name_")
-                plugin.openService.lastRewardName(id) ?: "Nothing"
-            }
-            lower.startsWith("last_reward_") -> {
-                val id = lower.removePrefix("last_reward_")
-                plugin.openService.lastRewardId(id) ?: "Nothing"
-            }
+                offline?.let { plugin.openService.cachedHistory(it.uniqueId).firstOrNull()?.rewards?.joinToString() } ?: "None"
+            lower.startsWith("last_player_") ->
+                plugin.openService.lastOpenedBy(lower.removePrefix("last_player_")) ?: "Nobody"
+            lower.startsWith("last_reward_name_") ->
+                plugin.openService.lastRewardName(lower.removePrefix("last_reward_name_")) ?: "Nothing"
+            lower.startsWith("last_reward_") ->
+                plugin.openService.lastRewardId(lower.removePrefix("last_reward_")) ?: "Nothing"
             lower.startsWith("crate_name_") -> {
                 val id = lower.removePrefix("crate_name_")
                 val crate = plugin.crates[id] ?: return ""
                 plugin.displayNameOf(id, crate)
             }
-            lower.startsWith("reward_") -> resolveRewardRequest(offline, player, params, lower)
-            lower.startsWith("opens_") -> resolveOpensPlaceholder(offline, lower.removePrefix("opens_"))
+            lower.startsWith("reward_") -> {
+                val [field, rawRest] = splitRewardField(params, lower) ?: return null
+                val rawLower = rawRest.lowercase()
+                val [crateId, rewardId] = sortedCrateIds().firstOrNull { rawLower.startsWith("${it}_") }
+                    ?.let { it to rawRest.substring(it.length + 1) }
+                    ?: rawRest.indexOf('_').takeIf { it > 0 }?.let { rawRest.substring(0, it).lowercase() to rawRest.substring(it + 1) }
+                    ?: return ""
+                val crate = plugin.crates[crateId] ?: return ""
+                val reward = crate.rewards[rewardId] ?: return ""
+                val ctx = plugin.openService.rollContextFor(offline?.uniqueId, player, crateId)
+                resolveRewardFieldValue(field, RewardPlaceholders.compute(crateId, crate, plugin.displayNameOf(crateId, crate), rewardId, reward, ctx))
+            }
+            lower.startsWith("opens_") -> {
+                val playerId = offline?.uniqueId ?: return "0"
+                val rest = lower.removePrefix("opens_")
+                Period.parse(rest)?.let { return plugin.leaderboards.opensOf(playerId, null, it).toString() }
+                val crateId = sortedCrateIds().firstOrNull { rest.startsWith("${it}_") } ?: return null
+                val period = Period.parse(rest.substring(crateId.length + 1)) ?: return null
+                plugin.leaderboards.opensOf(playerId, crateId, period).toString()
+            }
             lower.startsWith("top_") -> resolveTopPlaceholder(lower.removePrefix("top_"))
             else -> null
         }
-    }
-
-    private fun resolveRewardRequest(offline: OfflinePlayer?, player: Player?, params: String, lower: String): String? {
-        val [field, rawRest] = splitRewardField(params, lower) ?: return null
-        val [crateId, rewardId] = splitCrateReward(rawRest) ?: return ""
-        val crate = plugin.crates[crateId] ?: return ""
-        val reward = crate.rewards[rewardId] ?: return ""
-        val ctx = plugin.openService.rollContextFor(offline?.uniqueId, player, crateId)
-        val values = RewardPlaceholders.compute(crateId, crate, plugin.displayNameOf(crateId, crate), rewardId, reward, ctx)
-        return resolveRewardFieldValue(field, values)
-    }
-
-    private fun resolveOpensPlaceholder(offline: OfflinePlayer?, rest: String): String? {
-        val playerId = offline?.uniqueId ?: return "0"
-        Period.parse(rest)?.let { period ->
-            return plugin.leaderboards.opensOf(playerId, null, period).toString()
-        }
-        val crateId = sortedCrateIds().firstOrNull { rest.startsWith("${it}_") } ?: return null
-        val period = Period.parse(rest.substring(crateId.length + 1)) ?: return null
-        return plugin.leaderboards.opensOf(playerId, crateId, period).toString()
     }
 
     private fun resolveTopPlaceholder(rest: String): String? {
@@ -160,9 +141,8 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
         val sep = tail.indexOf('_')
         if (sep <= 0) return null
         val rank = tail.substring(0, sep).toIntOrNull()?.takeIf { it >= 1 } ?: return null
-        val field = tail.substring(sep + 1)
         val entry = plugin.leaderboards.top(crateId, split.period).getOrNull(rank - 1)
-        return when (field) {
+        return when (tail.substring(sep + 1)) {
             "player", "name" -> entry?.playerName ?: "-"
             "opens", "count" -> (entry?.opens ?: 0L).toString()
             else -> null
@@ -170,7 +150,7 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
     }
 
     @Volatile
-    private var sortedIdsRef: Pair<Map<String, mc.xalitoria.crates.paper.data.model.CrateConfig>, List<String>>? = null
+    private var sortedIdsRef: Pair<Map<String, CrateConfig>, List<String>>? = null
 
     private fun sortedCrateIds(): List<String> {
         val current = plugin.crates
@@ -178,15 +158,6 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
         val sorted = current.keys.sortedByDescending { it.length }
         sortedIdsRef = current to sorted
         return sorted
-    }
-
-    private fun splitCrateReward(rest: String): Pair<String, String>? {
-        val restLower = rest.lowercase()
-        val exactCrate = sortedCrateIds().firstOrNull { restLower.startsWith("${it}_") }
-        if (exactCrate != null) return exactCrate to rest.substring(exactCrate.length + 1)
-        val idx = rest.indexOf('_')
-        if (idx <= 0) return null
-        return rest.substring(0, idx).lowercase() to rest.substring(idx + 1)
     }
 
     companion object {
@@ -197,30 +168,28 @@ class CratesExpansion(private val plugin: XaliCrates) : PlaceholderExpansion() {
     }
 }
 
-private val REWARD_FIELD_PREFIXES: List<Pair<String, String>> = listOf(
-    "reward_rarity_name_" to "rarity_name",
-    "reward_base_chance_" to "base_chance",
-    "reward_fallback_only_" to "fallback_only",
-    "reward_bonus_eligible_" to "bonus_eligible",
-    "reward_remaining_wins_" to "remaining_wins",
+private val REWARD_FIELD_PREFIXES: List<Pair<String, String>> = [
+    "reward_rarity_name_"     to "rarity_name",
+    "reward_base_chance_"     to "base_chance",
+    "reward_fallback_only_"   to "fallback_only",
+    "reward_bonus_eligible_"  to "bonus_eligible",
+    "reward_remaining_wins_"  to "remaining_wins",
     "reward_global_max_wins_" to "global_max_wins",
-    "reward_global_wins_" to "global_wins",
-    "reward_max_wins_" to "max_wins",
-    "reward_guaranteed_" to "guaranteed",
-    "reward_obtainable_" to "obtainable",
-    "reward_chance_" to "chance",
-    "reward_weight_" to "weight",
-    "reward_rarity_" to "rarity",
-    "reward_amount_" to "amount",
-    "reward_name_" to "name",
-    "reward_wins_" to "wins",
-)
+    "reward_global_wins_"     to "global_wins",
+    "reward_max_wins_"        to "max_wins",
+    "reward_guaranteed_"      to "guaranteed",
+    "reward_obtainable_"      to "obtainable",
+    "reward_chance_"          to "chance",
+    "reward_weight_"          to "weight",
+    "reward_rarity_"          to "rarity",
+    "reward_amount_"          to "amount",
+    "reward_name_"            to "name",
+    "reward_wins_"            to "wins",
+]
 
 /** Splits `reward_<field>_<crate>_<reward>` into `(field, "<crate>_<reward>")`, matching longer prefixes first. */
 internal fun splitRewardField(params: String, lower: String = params.lowercase()): Pair<String, String>? {
-    for ([prefix, field] in REWARD_FIELD_PREFIXES) {
-        if (lower.startsWith(prefix)) return field to params.substring(prefix.length)
-    }
+    for ([prefix, field] in REWARD_FIELD_PREFIXES) if (lower.startsWith(prefix)) return field to params.substring(prefix.length)
     return null
 }
 
@@ -247,7 +216,7 @@ internal fun resolveRewardFieldValue(field: String, values: RewardPlaceholderVal
 
 private const val MAX_DYNAMIC_CRATES = 16
 
-private val CRATES_STATIC_PLACEHOLDERS: List<String> = listOf(
+private val CRATES_STATIC_PLACEHOLDERS: List<String> = [
     "%xcrates_placed%",
     "%xcrates_total_virtual_keys%",
     "%xcrates_virtual_keys_total%",
@@ -297,7 +266,7 @@ private val CRATES_STATIC_PLACEHOLDERS: List<String> = listOf(
     "%xcrates_opens_<crate>_<period>%",
     "%xcrates_top_<crate>_<period>_<n>_player%",
     "%xcrates_top_<crate>_<period>_<n>_opens%",
-)
+]
 
 /** Placeholder list reported to PlaceholderAPI for `/papi parse` tab-completion and `/papi info`. */
 internal fun crateExpansionPlaceholders(crates: Map<String, CrateConfig> = emptyMap()): List<String> {

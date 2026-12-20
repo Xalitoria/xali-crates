@@ -44,8 +44,8 @@ object KeyRules {
         storageIndices: IntRange,
         location: PhysicalKeyLocation,
     ): List<Int> = when (location) {
-        PhysicalKeyLocation.MAIN_HAND -> listOf(heldSlot)
-        PhysicalKeyLocation.EITHER_HAND -> listOf(heldSlot, offHandSlot)
+        PhysicalKeyLocation.MAIN_HAND -> [heldSlot]
+        PhysicalKeyLocation.EITHER_HAND -> [heldSlot, offHandSlot]
         PhysicalKeyLocation.INVENTORY -> listOf(heldSlot, offHandSlot) + storageIndices.filter { it != heldSlot }
     }
 
@@ -61,17 +61,13 @@ object KeyRules {
     ): Pair<String, Boolean>? {
         fun findPhysical(): Pair<String, Boolean>? {
             if (!source.allowsPhysical) return null
-            for (id in keyIds) {
-                if ((physicalByKey[id] ?: 0) > 0) return id to false
-            }
+            for (id in keyIds) if ((physicalByKey[id] ?: 0) > 0) return id to false
             return null
         }
 
         fun findVirtual(): Pair<String, Boolean>? {
             if (!source.allowsVirtual) return null
-            for (id in keyIds) {
-                if ((virtualByKey[id] ?: 0) > 0) return id to true
-            }
+            for (id in keyIds) if ((virtualByKey[id] ?: 0) > 0) return id to true
             return null
         }
 

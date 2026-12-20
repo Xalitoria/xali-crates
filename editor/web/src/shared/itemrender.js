@@ -4,6 +4,7 @@
 
 import { numberOf, flagOf } from './dynamic.js'
 import { colorOf } from './mctext.js'
+import { isPlainObject, safeText } from './util.js'
 import { Assets, split } from './assets.js'
 import { Model, loadModel, bakeElements, bakeLayers, transformQuads } from './bake.js'
 import { chooseModels, matchLegacyOverrides } from './itemdef.js'
@@ -17,22 +18,24 @@ const TEXTURE_URL = /^https?:\/\/textures\.minecraft\.net\/texture\/[0-9a-f]{16,
 
 function decodeTextureBase64(b64) {
   try {
-    const json = JSON.parse(atob(String(b64 ?? '').trim()))
-    return json?.textures?.SKIN?.url?.replace(/^http:/, 'https:') ?? null
+    const json = JSON.parse(atob(safeText(b64).trim()))
+    const url = json?.textures?.SKIN?.url
+    return typeof url === 'string' ? url.replace(/^http:/, 'https:') : null
   } catch {
     return null
   }
 }
 
 export function skinUrl(material) {
-  const text = String(material ?? '')
+  const text = safeText(material)
   if (!text.startsWith('texture:')) return null
   return decodeTextureBase64(text.slice(8))
 }
 
 export function skinSpec(item) {
+  if (!isPlainObject(item)) return null
   const fromValue = (raw) => {
-    const text = String(raw ?? '').trim()
+    const text = safeText(raw).trim()
     if (!text || /[%{]/.test(text)) return null
     if (TEXTURE_URL.test(text)) return `url:${text.replace(/^http:/, 'https:')}`
     if (text.startsWith('texture:')) {
@@ -54,7 +57,7 @@ export function skinSpec(item) {
     const found = fromValue(item.skull)
     if (found) return found
   }
-  const mat = String(item?.material ?? '').trim()
+  const mat = safeText(item.material).trim()
   if (mat.startsWith('texture:') || mat.startsWith('head:')) {
     const found = fromValue(mat)
     if (found) return found
@@ -76,11 +79,12 @@ export function skinSpec(item) {
 }
 
 export function fireworkColor(item) {
+  if (!isPlainObject(item)) return null
   const rawColors = Array.isArray(item.firework?.effects?.[0]?.colors)
     ? item.firework.effects[0].colors
     : (Array.isArray(item.firework?.colors) ? item.firework.colors : [])
   const colors = rawColors
-    .map((c) => colorOf(String(c)))
+    .map((c) => colorOf(safeText(c)))
     .filter((hex) => typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex))
     .map((hex) => parseInt(hex.slice(1), 16))
   if (colors.length === 0) return null
@@ -89,28 +93,32 @@ export function fireworkColor(item) {
 }
 
 export function stateOf(item, known = {}) {
-  const color = typeof item.color === 'string' && /^#[0-9a-f]{6}$/i.test(item.color) ? parseInt(item.color.slice(1), 16) : null
-  const model = numberOf(item.model ?? item['custom-model-data'], null)
-  const floats = model !== null && model !== 0 ? [model] : known.customModelData
-  const text = String(item.material ?? '')
+  const safeItem = isPlainObject(item) ? item : {}
+  const safeKnown = isPlainObject(known) ? known : {}
+  const color = typeof safeItem.color === 'string' && /^#[0-9a-f]{6}$/i.test(safeItem.color) ? parseInt(safeItem.color.slice(1), 16) : null
+  const model = numberOf(safeItem.model ?? safeItem['custom-model-data'], null)
+  const floats = model !== null && model !== 0 ? [model] : safeKnown.customModelData
+  const text = safeText(safeItem.material)
   const head = text.startsWith('head:') || text.startsWith('texture:')
+  const enchants = isPlainObject(safeItem.enchants) ? safeItem.enchants : (isPlainObject(safeItem.enchantments) ? safeItem.enchantments : {})
+  const storedEnchants = isPlainObject(safeItem['stored-enchants']) ? safeItem['stored-enchants'] : {}
   return {
-    material: head ? 'player_head' : (known.material ?? text.replace(/^minecraft:/, '')),
-    skin: skinSpec(item),
-    banner: Array.isArray(item.banner) ? item.banner : (Array.isArray(item.patterns) ? item.patterns : []),
-    baseColor: typeof item['base-color'] === 'string' ? item['base-color'] : null,
-    glint: flagOf(item.glow, null) === true || (flagOf(item.glow, null) !== false && (Object.keys(item.enchants ?? item.enchantments ?? {}).length > 0 || Object.keys(item['stored-enchants'] ?? {}).length > 0)),
-    itemModel: item['item-model'] ?? known.itemModel ?? null,
+    material: head ? 'player_head' : (typeof safeKnown.material === 'string' ? safeKnown.material : text.replace(/^minecraft:/, '')),
+    skin: skinSpec(safeItem),
+    banner: Array.isArray(safeItem.banner) ? safeItem.banner : (Array.isArray(safeItem.patterns) ? safeItem.patterns : []),
+    baseColor: typeof safeItem['base-color'] === 'string' ? safeItem['base-color'] : null,
+    glint: flagOf(safeItem.glow, null) === true || (flagOf(safeItem.glow, null) !== false && (Object.keys(enchants).length > 0 || Object.keys(storedEnchants).length > 0)),
+    itemModel: typeof safeItem['item-model'] === 'string' ? safeItem['item-model'] : (typeof safeKnown.itemModel === 'string' ? safeKnown.itemModel : null),
     state: {
       customModelData: floats ? { floats } : undefined,
-      damage: numberOf(item.damage, 0),
-      maxDamage: known.maxDamage ?? 0,
-      count: numberOf(item.amount, 1),
+      damage: numberOf(safeItem.damage, 0),
+      maxDamage: safeKnown.maxDamage ?? 0,
+      count: numberOf(safeItem.amount, 1),
       dyedColor: color,
-      potionColor: known.potionColor ?? null,
-      fireworkColor: fireworkColor(item),
-      trimMaterial: typeof item.trim?.material === 'string' && item.trim.material ? item.trim.material.replace(/^minecraft:/, '').toLowerCase() : null,
-      components: item.trim ? ['trim'] : [],
+      potionColor: safeKnown.potionColor ?? null,
+      fireworkColor: fireworkColor(safeItem),
+      trimMaterial: typeof safeItem.trim?.material === 'string' && safeItem.trim.material ? safeItem.trim.material.replace(/^minecraft:/, '').toLowerCase() : null,
+      components: safeItem.trim ? ['trim'] : [],
     },
   }
 }
@@ -184,7 +192,9 @@ export class ItemRenderer {
    */
   async resolveEntries(material, itemModel, state) {
     const preferModern = this.assets.versionInfo ? this.assets.versionInfo.hasItemDefinitions : true
-    const { ns, path } = split(itemModel ?? material)
+    const targetKey = itemModel ?? material
+    if (typeof targetKey !== 'string' || !targetKey) return { entries: [], hasDefinition: false, oversizedInGui: false }
+    const { ns, path } = split(targetKey)
 
     const tryModern = async () => {
       const definition = await this.assets.json(ns, 'items', path)
@@ -231,11 +241,11 @@ export class ItemRenderer {
     if (!key) return null
     const model = await loadModel(this.assets, key)
     if (!model) return null
-    if (entry.special && String(entry.special.type).replace(/^minecraft:/, '') === 'banner') {
+    if (entry.special && safeText(entry.special.type).replace(/^minecraft:/, '') === 'banner') {
       const built = bannerLayers(entry.special.color, banner)
       return built.layers.map((l) => ({ quads: l.quads, display: model.display.gui, guiLight: model.guiLight ?? 'side', tints: l.tints, brightness: 0.766 }))
     }
-    if (entry.special && String(entry.special.type).replace(/^minecraft:/, '') === 'shield') {
+    if (entry.special && safeText(entry.special.type).replace(/^minecraft:/, '') === 'shield') {
       const built = shieldLayers(baseColor, banner)
       const display = { ...model.display.gui, translation: [-1, 0, 0] }
       return built.layers.map((l) => ({ quads: l.quads, display, guiLight: model.guiLight ?? 'side', tints: l.tints }))

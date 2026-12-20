@@ -46,21 +46,10 @@ export function serializePrefs(prefs, { consent = 'accepted' } = {}) {
   return parts.join('&')
 }
 
-/** Parses a compact cookie value (or legacy JSON string) into validated preferences + consent flag. */
+/** Parses a compact query-encoded cookie value into validated preferences + consent flag. */
 export function parsePrefsWithConsent(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return { prefs: { ...DEFAULT_PREFS }, consent: 'undecided' }
   const trimmed = raw.trim()
-  if (trimmed.startsWith('{')) {
-    try {
-      const obj = JSON.parse(trimmed)
-      return {
-        prefs: sanitizePrefs(obj),
-        consent: obj?.consent === 'accepted' ? 'accepted' : 'undecided',
-      }
-    } catch {
-      return { prefs: { ...DEFAULT_PREFS }, consent: 'undecided' }
-    }
-  }
   const parsed = {}
   let consent = 'undecided'
   for (const pair of trimmed.split('&')) {
@@ -76,7 +65,7 @@ export function parsePrefsWithConsent(raw) {
   return { prefs: sanitizePrefs(parsed), consent }
 }
 
-/** Parses a compact cookie value (or legacy JSON string) into validated preferences. */
+/** Parses a compact query-encoded cookie value into validated preferences. */
 export function parsePrefs(raw) {
   return parsePrefsWithConsent(raw).prefs
 }
@@ -135,6 +124,14 @@ export function applyPrefsToDocument(docNode, prefs, { prefersLight = false, bro
   return { ...clean, resolvedTheme, resolvedLocale }
 }
 
+function safeGlobalStorage(name) {
+  try {
+    return globalThis[name] ?? null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Loads consented preferences from cookie (falling back to localStorage), applies them to the document,
  * watches OS theme changes when `theme === 'system'`, and enforces opt-in cookie compliance:
@@ -143,8 +140,8 @@ export function applyPrefsToDocument(docNode, prefs, { prefersLight = false, bro
 export function createPrefsStore({
   docNode = typeof document !== 'undefined' ? document : null,
   win = typeof window !== 'undefined' ? window : null,
-  storage = typeof localStorage !== 'undefined' ? localStorage : null,
-  session = typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+  storage = safeGlobalStorage('localStorage'),
+  session = safeGlobalStorage('sessionStorage'),
   cookieName = PREFS_COOKIE,
 } = {}) {
   const isHttps = Boolean(win?.location?.protocol === 'https:')

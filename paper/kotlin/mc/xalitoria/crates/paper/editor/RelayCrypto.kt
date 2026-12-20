@@ -27,8 +27,9 @@ object RelayCrypto {
     fun newCode(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(9).also(random::nextBytes))
 
     fun derive(code: String): Derived {
-        val spec = PBEKeySpec(code.toCharArray(), PBKDF2_SALT, PBKDF2_ITERATIONS, 48 * 8)
-        val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(PBEKeySpec(code.toCharArray(), PBKDF2_SALT, PBKDF2_ITERATIONS, 48 * 8))
+            .encoded
         val sessionId = Base64.getUrlEncoder().withoutPadding().encodeToString(raw.copyOfRange(0, 16))
         return Derived(sessionId, SecretKeySpec(raw.copyOfRange(16, 48), "AES"))
     }

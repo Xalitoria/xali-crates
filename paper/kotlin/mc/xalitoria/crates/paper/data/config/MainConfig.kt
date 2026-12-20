@@ -8,6 +8,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import mc.xalitoria.crates.paper.data.model.ChooseConfig
 import mc.xalitoria.crates.paper.data.model.ConfigProblem
+import mc.xalitoria.crates.paper.data.model.ConfigProblem.Severity
 import mc.xalitoria.crates.paper.data.model.CsgoConfig
 import mc.xalitoria.crates.paper.data.model.DiscoverConfig
 import mc.xalitoria.crates.paper.data.model.EncloseConfig
@@ -203,7 +204,7 @@ data class MainConfig(
             "Where crate holograms are drawn. AUTO takes the first installed of DecentHolograms, CMI, HolographicDisplays, " +
                 "PacketEvents, ProtocolLib, and then Paper's own TextDisplay entities (NATIVE). Name one of " +
                 "DECENTHOLOGRAMS, CMI, HOLOGRAPHICDISPLAYS, PACKETEVENTS, PROTOCOLLIB or NATIVE to force it " +
-                "(AUTO is used when that one is not installed).",
+                "(AUTO is used when that one is not installed)."
         )
         val provider: HologramProvider = HologramProvider.AUTO,
         @YamlComment("Global vertical offset in blocks added to every crate hologram.")
@@ -326,7 +327,7 @@ data class MainConfig(
     fun warnings(): List<ConfigProblem> = buildList {
         fun duration(path: String, text: String) {
             runCatching { parseDuration(path, text) }.onFailure {
-                add(ConfigProblem(path, it.message?.removePrefix("$path: ") ?: "invalid duration '$text'", ConfigProblem.Severity.WARNING))
+                add(ConfigProblem(path, it.message?.removePrefix("$path: ") ?: "invalid duration '$text'", Severity.WARNING))
             }
         }
         duration("crates.confirm-timeout", crates.confirmTimeout)
@@ -335,7 +336,7 @@ data class MainConfig(
         duration("crates.title-fade-out", crates.titleFadeOut)
         duration("lucky-chest.despawn-after", luckyChest.despawnAfter)
         fun check(wrong: Boolean, path: String, message: String) {
-            if (wrong) add(ConfigProblem(path, message, ConfigProblem.Severity.WARNING))
+            if (wrong) add(ConfigProblem(path, message, Severity.WARNING))
         }
         check(history.maxPerPlayer < 0, "history.max-per-player", "must not be negative")
         check(holograms.viewRange <= 0f, "holograms.view-range", "must be greater than 0")

@@ -87,14 +87,9 @@ class ExtensionRegistry {
         require(FULL_NAME.matches(key)) {
             "'$rawName' is not a valid $kind id; use '<namespace>:<name>' with lowercase letters, digits, and _ - . /"
         }
-        val prev = map.putIfAbsent(key, Owned(owner, value))
-        if (prev != null) {
-            if (prev.owner === owner) {
-                map[key] = Owned(owner, value)
-            } else {
-                throw IllegalArgumentException("$kind '$key' is already registered by another extension or plugin")
-            }
-        }
+        val prev = map.putIfAbsent(key, Owned(owner, value)) ?: return
+        if (prev.owner !== owner) throw IllegalArgumentException("$kind '$key' is already registered by another extension or plugin")
+        map[key] = Owned(owner, value)
     }
 
     companion object {

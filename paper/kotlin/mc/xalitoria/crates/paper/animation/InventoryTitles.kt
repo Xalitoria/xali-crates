@@ -70,16 +70,6 @@ internal object InventoryTitles {
         val view = player.openInventory
         if (view.topInventory !== expectedInventory) return false
 
-        val b = getBridge(player)
-        if (b != null && b.send(player, expectedInventory, title)) return true
-
-        return runCatching {
-            view.setTitle(toLegacyTitle(title))
-            true
-        }.getOrDefault(false)
-    }
-
-    private fun getBridge(player: Player): ComponentTitleBridge? {
         if (!bridgeInit) {
             synchronized(this) {
                 if (!bridgeInit) {
@@ -88,7 +78,12 @@ internal object InventoryTitles {
                 }
             }
         }
-        return bridge
+        if (bridge?.send(player, expectedInventory, title) == true) return true
+
+        return runCatching {
+            view.setTitle(toLegacyTitle(title))
+            true
+        }.getOrDefault(false)
     }
 
     private class ComponentTitleBridge(
@@ -110,8 +105,7 @@ internal object InventoryTitles {
             val menuType = getNotchInventoryType.invoke(null, topInventory) ?: return false
             val vanillaTitle = asVanillaComponent.invoke(null, title) ?: return false
             val connection = connectionField.get(serverPlayer) ?: return false
-            val packet = openScreenCtor.newInstance(containerId, menuType, vanillaTitle)
-            sendPacket.invoke(connection, packet)
+            sendPacket.invoke(connection, openScreenCtor.newInstance(containerId, menuType, vanillaTitle))
             sendAllDataToRemote.invoke(menu)
             true
         }.getOrDefault(false)
@@ -129,22 +123,16 @@ internal object InventoryTitles {
                 val containerIdField = menuClass.getField("containerId")
                 val sendAllDataToRemote = menuClass.getMethod("sendAllDataToRemote")
                 val connectionField = serverPlayerClass.getField("connection")
-                val packetClass = Class.forName("net.minecraft.network.protocol.Packet")
-                val sendPacket = connectionField.type.getMethod("send", packetClass)
+                val sendPacket = connectionField.type.getMethod("send", Class.forName("net.minecraft.network.protocol.Packet"))
 
-                val craftContainerClass = Class.forName("$cbRoot.inventory.CraftContainer")
-                val getNotchInventoryType = craftContainerClass.getMethod("getNotchInventoryType", Inventory::class.java)
-                val menuTypeClass = Class.forName("net.minecraft.world.inventory.MenuType")
-
-                val paperAdventureClass = Class.forName("io.papermc.paper.adventure.PaperAdventure")
-                val asVanillaComponent = paperAdventureClass.getMethod("asVanilla", Component::class.java)
-                val vanillaComponentClass = asVanillaComponent.returnType
-
-                val openScreenPacketClass = Class.forName("net.minecraft.network.protocol.game.ClientboundOpenScreenPacket")
-                val openScreenCtor = openScreenPacketClass.getConstructor(
+                val getNotchInventoryType = Class.forName("$cbRoot.inventory.CraftContainer")
+                    .getMethod("getNotchInventoryType", Inventory::class.java)
+                val asVanillaComponent = Class.forName("io.papermc.paper.adventure.PaperAdventure")
+                    .getMethod("asVanilla", Component::class.java)
+                val openScreenCtor = Class.forName("net.minecraft.network.protocol.game.ClientboundOpenScreenPacket").getConstructor(
                     Int::class.javaPrimitiveType,
-                    menuTypeClass,
-                    vanillaComponentClass,
+                    Class.forName("net.minecraft.world.inventory.MenuType"),
+                    asVanillaComponent.returnType,
                 )
 
                 ComponentTitleBridge(

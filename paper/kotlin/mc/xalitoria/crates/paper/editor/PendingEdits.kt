@@ -104,9 +104,7 @@ internal class PendingEdits(
         if (perSourceLimit <= 0) return
         val matching = edits.values.filter { it.sourceKey == sourceKey }
         val excess = matching.size - (perSourceLimit - 1)
-        if (excess > 0) {
-            for (old in matching.take(excess)) edits.remove(old.id)
-        }
+        if (excess > 0) for (old in matching.take(excess)) edits.remove(old.id)
     }
 
     @Synchronized

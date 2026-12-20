@@ -7,6 +7,7 @@
 // models of this kind show it in the inventory.
 
 import { Model, bakeElements } from './bake.js'
+import { isPlainObject, safeText } from './util.js'
 
 /**
  * A box as faces of an element, in sixteenths of a block with y up.
@@ -60,7 +61,8 @@ const SKINS = {
  * @returns {{model: Model, textures: string[]}|null} null for a kind that is not built here (the piglin and dragon heads)
  */
 export function headModel(kind, texture) {
-  const skin = SKINS[kind]
+  const kindKey = safeText(kind)
+  const skin = Object.hasOwn(SKINS, kindKey) ? SKINS[kindKey] : null
   if (!skin) return null
   const key = texture ?? skin.texture
   const elements = [box([4, 0, 4], [8, 8, 8], [0, 0], skin.sheet, '#t')]
@@ -78,8 +80,8 @@ const CHESTS = {
 
 /** A chest: the body, the lid on top of it, and the latch on the front. [texture] is the texture key of the chest (`minecraft:normal`). */
 export function chestModel(texture) {
-  const name = String(texture ?? 'minecraft:normal').replace(/^minecraft:/, '')
-  const key = CHESTS[name] ?? `minecraft:entity/chest/${name}`
+  const name = safeText(texture, 'minecraft:normal').replace(/^minecraft:/, '')
+  const key = Object.hasOwn(CHESTS, name) ? CHESTS[name] : `minecraft:entity/chest/${name}`
   const sheet = [64, 64]
   const elements = [
     box([1, 0, 1], [14, 10, 14], [0, 19], sheet, '#t', { swapCaps: true, turned: true }),
@@ -91,7 +93,7 @@ export function chestModel(texture) {
 
 /** A shulker box: the base, and the lid over it. [texture] is `minecraft:shulker` or `minecraft:shulker_white` and so on. */
 export function shulkerModel(texture) {
-  const name = String(texture ?? 'minecraft:shulker').replace(/^minecraft:/, '')
+  const name = safeText(texture, 'minecraft:shulker').replace(/^minecraft:/, '')
   const key = `minecraft:entity/shulker/${name}`
   const sheet = [64, 64]
   const elements = [
@@ -107,10 +109,11 @@ export function shulkerModel(texture) {
  * @param {string|null} [skin] a texture key for a player head with a skin of its own
  */
 export function specialQuads(special, skin = null) {
-  const type = String(special?.type ?? '').replace(/^minecraft:/, '')
+  if (!isPlainObject(special)) return null
+  const type = safeText(special.type).replace(/^minecraft:/, '')
   let built = null
   if (type === 'player_head') built = headModel('player', skin ?? undefined)
-  else if (type === 'head') built = headModel(special.kind === 'player' ? 'player' : (special.kind ?? 'player'), special.kind === 'player' ? skin ?? undefined : undefined)
+  else if (type === 'head') built = headModel(special.kind === 'player' ? 'player' : (safeText(special.kind) || 'player'), special.kind === 'player' ? skin ?? undefined : undefined)
   else if (type === 'chest') built = chestModel(special.texture)
   else if (type === 'shulker_box') built = shulkerModel(special.texture)
   return built ? { quads: bakeElements(built.model), textures: built.textures } : null
@@ -120,6 +123,11 @@ export function specialQuads(special, skin = null) {
 export const DYES = {
   white: 0xf9fffe, orange: 0xf9801d, magenta: 0xc74ebd, light_blue: 0x3ab3da, yellow: 0xfed83d, lime: 0x80c71f, pink: 0xf38baa, gray: 0x474f52,
   light_gray: 0x9d9d97, cyan: 0x169c9c, purple: 0x8932b8, blue: 0x3c44aa, brown: 0x835432, green: 0x5e7c16, red: 0xb02e26, black: 0x1d1d21,
+}
+
+const dyeOf = (raw, fallback = DYES.white) => {
+  const k = safeText(raw).toLowerCase()
+  return Object.hasOwn(DYES, k) ? DYES[k] : fallback
 }
 
 /**
@@ -148,13 +156,14 @@ export function bannerLayers(color, patterns = []) {
       box(lowBar, [20, 2, 2], [0, 42], sheet, '#t', { tintindex: 0, extent: [20 * k, 2 * k, 2 * k] }),
     ] })
   })()
-  const dye = DYES[color] ?? DYES.white
+  const dye = dyeOf(color)
   const layers = [{ quads: bakeElements(cloth('minecraft:entity/banner/base', 0)), tints: [dye] }, { quads: bakeElements(pole), tints: [dye] }]
   const textures = ['minecraft:entity/banner/base']
-  for (const { color: c, pattern } of patterns) {
-    const name = String(pattern ?? '').replace(/^minecraft:/, '')
+  for (const entry of Array.isArray(patterns) ? patterns : []) {
+    if (!isPlainObject(entry)) continue
+    const name = safeText(entry.pattern).replace(/^minecraft:/, '')
     const key = `minecraft:entity/banner/${name}`
-    layers.push({ quads: bakeElements(cloth(key, 0)), tints: [DYES[String(c).toLowerCase()] ?? DYES.white] })
+    layers.push({ quads: bakeElements(cloth(key, 0)), tints: [dyeOf(entry.color)] })
     textures.push(key)
   }
   return { layers, textures }
@@ -177,17 +186,20 @@ export function shieldLayers(baseColor, patterns = []) {
   const handle = (texture, tintindex) => new Model({ textures: { t: texture }, elements: [
     box(at(-1, 3, 5), [2, 6, 6], [26, 0], sheet, '#t', { tintindex }),
   ] })
-  const plain = !baseColor && patterns.length === 0
+  const list = Array.isArray(patterns) ? patterns : []
+  const baseText = safeText(baseColor)
+  const plain = !baseText && list.length === 0
   const base = plain ? 'minecraft:entity/shield/shield_base_nopattern' : 'minecraft:entity/shield/shield_base'
-  const tint = plain ? [] : [DYES[String(baseColor ?? 'white').toLowerCase()] ?? DYES.white]
+  const tint = plain ? [] : [dyeOf(baseText || 'white')]
   const index = plain ? undefined : 0
   const layers = [
     { quads: [...bakeElements(plate(base, index)), ...bakeElements(handle(base, index))], tints: tint },
   ]
   const textures = [base]
-  for (const { color, pattern } of patterns) {
-    const key = `minecraft:entity/shield/${String(pattern ?? '').replace(/^minecraft:/, '')}`
-    layers.push({ quads: bakeElements(plate(key, 0)), tints: [DYES[String(color).toLowerCase()] ?? DYES.white] })
+  for (const entry of list) {
+    if (!isPlainObject(entry)) continue
+    const key = `minecraft:entity/shield/${safeText(entry.pattern).replace(/^minecraft:/, '')}`
+    layers.push({ quads: bakeElements(plate(key, 0)), tints: [dyeOf(entry.color)] })
     textures.push(key)
   }
   return { layers, textures }

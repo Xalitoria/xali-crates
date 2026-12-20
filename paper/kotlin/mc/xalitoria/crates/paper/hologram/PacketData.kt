@@ -1,6 +1,11 @@
 package mc.xalitoria.crates.paper.hologram
 
 import net.kyori.adventure.text.Component
+import org.bukkit.Bukkit
+import org.bukkit.Location
+import org.bukkit.World
+import org.bukkit.entity.Player
+import java.util.UUID
 
 /** How a packet-drawn text display looks; the same values the native `TextDisplay` is given. */
 internal data class DisplayStyle(
@@ -56,16 +61,16 @@ internal object DisplayData {
         ((if (style.shadow) FLAG_SHADOW else 0) or (if (style.seeThrough) FLAG_SEE_THROUGH else 0)).toByte()
 
     /** Everything a viewer needs when the display appears. */
-    fun full(text: Component, style: DisplayStyle): List<DataField> = listOf(
+    fun full(text: Component, style: DisplayStyle): List<DataField> = [
         DataField(BILLBOARD, BILLBOARD_CENTER),
         DataField(VIEW_RANGE, style.viewRange),
         DataField(TEXT, text),
         DataField(LINE_WIDTH, LINE_WIDTH_PX),
         DataField(BACKGROUND, style.background),
         DataField(FLAGS, flags(style)),
-    )
+    ]
 
-    fun text(text: Component): List<DataField> = listOf(DataField(TEXT, text))
+    fun text(text: Component): List<DataField> = [DataField(TEXT, text)]
 }
 
 /** The packets of one library (PacketEvents or ProtocolLib) that [PacketHologram] needs; `viewer` is always online. */
@@ -74,17 +79,17 @@ internal interface PacketSender {
 
     /** An entity id the server will not give to a real entity. */
     @Suppress("DEPRECATION")
-    fun nextEntityId(world: org.bukkit.World): Int = org.bukkit.Bukkit.getUnsafe().nextEntityId(world)
+    fun nextEntityId(world: World): Int = Bukkit.getUnsafe().nextEntityId(world)
 
     /** Makes the display appear for [viewer] at [at], with all of [DisplayData.full]. */
-    fun spawn(viewer: org.bukkit.entity.Player, entityId: Int, uuid: java.util.UUID, at: org.bukkit.Location, fields: List<DataField>)
+    fun spawn(viewer: Player, entityId: Int, uuid: UUID, at: Location, fields: List<DataField>)
 
-    fun update(viewer: org.bukkit.entity.Player, entityId: Int, fields: List<DataField>)
+    fun update(viewer: Player, entityId: Int, fields: List<DataField>)
 
     /** Sends the same metadata update to multiple viewers, allowing implementations to build the packet once. */
-    fun updateAll(viewers: Collection<org.bukkit.entity.Player>, entityId: Int, fields: List<DataField>) {
+    fun updateAll(viewers: Collection<Player>, entityId: Int, fields: List<DataField>) {
         for (viewer in viewers) update(viewer, entityId, fields)
     }
 
-    fun destroy(viewer: org.bukkit.entity.Player, entityId: Int)
+    fun destroy(viewer: Player, entityId: Int)
 }

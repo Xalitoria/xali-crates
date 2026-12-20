@@ -3,7 +3,7 @@ package mc.xalitoria.crates.paper
 import com.charleskorn.kaml.Yaml
 import com.charleskorn.kaml.YamlConfiguration
 import com.xalitoria.util.config.DatabaseConfig
-import com.xalitoria.util.message.SafeFiller
+import com.xalitoria.util.strings.SafeFiller
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
@@ -115,14 +115,7 @@ class ItemProtectionTest {
         )
 
         // Empty End void column has no landing spot.
-        assertNull(
-            ItemProtectionRules.findLandingY(
-                minY = 0,
-                maxY = 256,
-                isSolid = { false },
-                isHazardous = { false },
-            ),
-        )
+        assertNull(ItemProtectionRules.findLandingY(minY = 0, maxY = 256, isSolid = { false }, isHazardous = { false }))
     }
 
     @Test

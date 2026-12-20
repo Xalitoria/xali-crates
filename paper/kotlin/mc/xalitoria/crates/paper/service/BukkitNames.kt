@@ -6,13 +6,18 @@ import mc.xalitoria.crates.paper.data.model.GameNames
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.NamespacedKey
-import org.bukkit.Particle
 import org.bukkit.entity.EntityType
 import org.bukkit.inventory.ItemFlag
 
 /** [GameNames] answered by the running server, resolving each name the way the plugin does when it uses it. */
 object BukkitNames : GameNames {
-    private val customSources = mapOf("nexo" to "Nexo", "itemsadder" to "ItemsAdder", "ia" to "ItemsAdder", "hdb" to "HeadDatabase", "headdatabase" to "HeadDatabase")
+    private val customSources = mapOf(
+        "nexo"         to "Nexo",
+        "itemsadder"   to "ItemsAdder",
+        "ia"           to "ItemsAdder",
+        "hdb"          to "HeadDatabase",
+        "headdatabase" to "HeadDatabase",
+    )
 
     private fun material(name: String): Material? {
         val cleaned = name.substringBefore(';').trim()

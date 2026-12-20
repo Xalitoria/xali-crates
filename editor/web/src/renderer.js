@@ -1,4 +1,4 @@
-// Shared rendering bridge for XaliCrates web editor: configures editor-core Assets, Pack, ItemRenderer,
+// Shared rendering bridge for XaliCrates web editor: configures shared web/editor Assets, Pack, ItemRenderer,
 // Minecraft Font Text renderer, Tooltip renderer, and Nexo/Oraxen/ItemsAdder glyph & shift expansion.
 
 import { Assets, setMinecraftVersion, settings as assetSettings } from './shared/assets.js'
@@ -22,11 +22,36 @@ export const renderEnv = {
   lang: {},
   glyphCatalog: [],
   fontIndex: null,
+  onPackMetaChange: null,
+  onPackMetaError: null,
 }
 
-export function configureRenderer({ pack = renderEnv.pack, version = renderEnv.version } = {}) {
+let packLoadGen = 0
+let packAbortController = null
+let versionGen = 0
+let packMetaFormat = null
+
+/** Returns the current pack-load generation counter (used to cancel superseded async fetches). */
+export function currentPackGen() { return packLoadGen }
+
+/** Returns the `AbortSignal` tied to the current pack-load generation (aborted on `bumpPackGen()` or pack change). */
+export function packLoadSignal() {
+  if (!packAbortController && typeof AbortController === 'function') packAbortController = new AbortController()
+  return packAbortController?.signal ?? null
+}
+
+/** Advances the pack-load generation counter and aborts any in-flight pack download from an earlier generation. */
+export function bumpPackGen() {
+  try { packAbortController?.abort() } catch { /* ignore */ }
+  packAbortController = typeof AbortController === 'function' ? new AbortController() : null
+  return ++packLoadGen
+}
+
+export function configureRenderer({ pack = renderEnv.pack, version = renderEnv.version, preservePackGen = false } = {}) {
   const prevPack = renderEnv.pack
   const versionChanged = Boolean(version && version !== renderEnv.version)
+  if (!preservePackGen && pack !== prevPack) bumpPackGen()
+  if (versionChanged) versionGen++
   if (version) {
     renderEnv.version = version
     setMinecraftVersion(version)
@@ -35,13 +60,42 @@ export function configureRenderer({ pack = renderEnv.pack, version = renderEnv.v
     try { prevPack.dispose?.() } catch { /* ignore */ }
   }
   renderEnv.pack = pack
+  if (!pack || pack !== prevPack) {
+    renderEnv.packSummary = null
+    renderEnv.fontIndex = null
+    packMetaFormat = null
+    if (!pack) renderEnv.packLabel = ''
+  }
   renderEnv.assets = new Assets({ pack, version: renderEnv.version })
   if (pack && versionChanged && typeof pack.setPackFormat === 'function') {
-    pack.setPackFormat(renderEnv.assets.packFormat).then(async () => {
-      if (renderEnv.pack !== pack) return
-      renderEnv.fontIndex = await pack.glyphFontIndex()
-      renderEnv.packSummary = await pack.summary()
-    }).catch(() => {})
+    const verGen = versionGen
+    const targetFormat = renderEnv.assets.packFormat
+    ;(async () => {
+      const stale = () => renderEnv.pack !== pack || verGen !== versionGen || renderEnv.assets?.packFormat !== targetFormat
+      try {
+        const changed = await pack.setPackFormat(targetFormat)
+        if (stale()) return
+        if (changed) {
+          const prevPreprocess = renderEnv.text?.preprocess
+          renderEnv.text = new Text(renderEnv.assets, () => renderEnv.pack)
+          if (prevPreprocess) renderEnv.text.preprocess = prevPreprocess
+        }
+        if (!changed && renderEnv.packSummary !== null && packMetaFormat === targetFormat) return
+        const fontIndex = typeof pack.glyphFontIndex === 'function' ? await pack.glyphFontIndex() : new Map()
+        if (stale()) return
+        const summary = await pack.summary()
+        if (stale()) return
+        renderEnv.fontIndex = fontIndex
+        renderEnv.packSummary = summary
+        packMetaFormat = targetFormat
+      } catch (err) {
+        if (stale()) return
+        if (renderEnv.onPackMetaError) renderEnv.onPackMetaError(err)
+        else renderEnv.onPackMetaChange?.()
+        return
+      }
+      renderEnv.onPackMetaChange?.()
+    })().catch(() => {})
   }
   renderEnv.text = new Text(renderEnv.assets, () => renderEnv.pack)
   renderEnv.text.preprocess = (t) => expandPlaceholders(t, renderEnv.glyphCatalog, renderEnv.fontIndex)
@@ -56,13 +110,53 @@ export function configureRenderer({ pack = renderEnv.pack, version = renderEnv.v
   }
 }
 
-export async function loadResourcePack(source, label = 'server pack') {
+export async function loadResourcePack(source, label = 'server pack', { isCurrent = () => true } = {}) {
+  const gen = bumpPackGen()
+  let verGen = versionGen
   const targetFormat = renderEnv.assets?.packFormat ?? null
   const pack = await Pack.load(source, label, targetFormat)
-  configureRenderer({ pack })
-  renderEnv.fontIndex = typeof pack.glyphFontIndex === 'function' ? await pack.glyphFontIndex() : new Map()
+  const isStale = () => gen !== packLoadGen || !isCurrent()
+  const disposePack = () => { try { pack?.dispose?.() } catch { /* ignore */ } }
+  if (isStale()) {
+    disposePack()
+    return null
+  }
+  const canRefresh = typeof pack.setPackFormat === 'function'
+  let fontIndex
+  let summary
+  let stagedFormat
+  try {
+    for (;;) {
+      verGen = versionGen
+      const latestFormat = renderEnv.assets?.packFormat ?? null
+      if (canRefresh && latestFormat !== null && pack.packFormat !== latestFormat) {
+        await pack.setPackFormat(latestFormat)
+        if (isStale()) { disposePack(); return null }
+      }
+      try {
+        fontIndex = typeof pack.glyphFontIndex === 'function' ? await pack.glyphFontIndex() : new Map()
+        if (isStale()) { disposePack(); return null }
+        summary = await pack.summary()
+        if (isStale()) { disposePack(); return null }
+        if (versionGen !== verGen && canRefresh) continue
+        stagedFormat = renderEnv.assets?.packFormat ?? pack.packFormat ?? null
+        break
+      } catch (err) {
+        if (isStale()) { disposePack(); return null }
+        if (versionGen !== verGen && canRefresh) continue
+        throw err
+      }
+    }
+  } catch (err) {
+    disposePack()
+    if (isStale()) return null
+    throw err
+  }
+  configureRenderer({ pack, preservePackGen: true })
   renderEnv.packLabel = label
-  renderEnv.packSummary = await pack.summary()
+  renderEnv.fontIndex = fontIndex
+  renderEnv.packSummary = summary
+  packMetaFormat = stagedFormat
   return pack
 }
 
@@ -77,24 +171,40 @@ export function registerResolvedItems(resolvedMap) {
   }
 }
 
-/** Adapts XaliCrates `CrateItem` keys (`custom-model-data`, `enchantments`, `flags`, `potion-effects`) to editor-core item shape. */
+/** Adapts XaliCrates `CrateItem` keys (`custom-model-data`, `enchantments`, `flags`, `potion-effects`) to `web/editor` item shape. */
 export function normalizeCrateItem(item) {
-  const src = item && typeof item === 'object' ? item : { material: 'chest' }
-  const normalized = { ...src, material: src.material || 'chest' }
+  const src = item && typeof item === 'object' && !Array.isArray(item) ? item : { material: 'chest' }
+  const normalized = { ...src, material: typeof src.material === 'string' && src.material ? src.material : 'chest' }
+  if (normalized.name !== undefined && typeof normalized.name !== 'string') delete normalized.name
+  if (normalized['item-name'] !== undefined && typeof normalized['item-name'] !== 'string') delete normalized['item-name']
+  if (normalized.lore !== undefined) {
+    normalized.lore = Array.isArray(src.lore) ? src.lore.filter((l) => typeof l === 'string') : []
+  }
+  if (normalized.rarity !== undefined && typeof normalized.rarity !== 'string') delete normalized.rarity
+  if (normalized.enchants !== undefined && (!src.enchants || typeof src.enchants !== 'object' || Array.isArray(src.enchants))) {
+    delete normalized.enchants
+  }
+  if (normalized.hide !== undefined) {
+    normalized.hide = Array.isArray(src.hide) ? src.hide.filter((h) => typeof h === 'string') : undefined
+  }
   if (normalized.model === undefined && typeof src['custom-model-data'] === 'number' && src['custom-model-data'] > 0) {
     normalized.model = src['custom-model-data']
   }
-  if (!normalized.enchants && src.enchantments && typeof src.enchantments === 'object') {
+  if (!normalized.enchants && src.enchantments && typeof src.enchantments === 'object' && !Array.isArray(src.enchantments)) {
     normalized.enchants = src.enchantments
   }
   if (!normalized.hide && Array.isArray(src.flags)) {
-    normalized.hide = src.flags.map((f) => {
-      const stripped = String(f).toLowerCase().replace(/^hide_/, '')
-      return stripped === 'enchants' ? 'enchantments' : stripped
-    })
+    normalized.hide = src.flags
+      .filter((f) => typeof f === 'string')
+      .map((f) => {
+        const stripped = f.toLowerCase().replace(/^hide_/, '')
+        return stripped === 'enchants' ? 'enchantments' : stripped
+      })
   }
   if (!normalized.potion && Array.isArray(src['potion-effects'])) {
-    normalized.potion = src['potion-effects'].map((p) => ({ type: p.effect, amplifier: p.amplifier ?? 0 }))
+    normalized.potion = src['potion-effects']
+      .filter((p) => p && typeof p === 'object' && !Array.isArray(p) && typeof p.effect === 'string')
+      .map((p) => ({ type: p.effect, amplifier: typeof p.amplifier === 'number' ? p.amplifier : 0 }))
   }
   return normalized
 }

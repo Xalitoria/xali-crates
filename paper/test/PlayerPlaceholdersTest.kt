@@ -86,7 +86,7 @@ class PlayerPlaceholdersTest {
     } as Player
 
     @Test
-    fun resolvesBuiltInUtilPlayerPlaceholderableValues() {
+    fun `resolves built-in util player placeholderable values`() {
         val world = fakeWorld("spawn")
         val steve = fakePlayer(
             FakeState(
@@ -113,7 +113,7 @@ class PlayerPlaceholdersTest {
     }
 
     @Test
-    fun applyWithPapiShieldsPercentsFromPlayerValuesWithoutBlockingNestedPlayerNames() {
+    fun `apply with PAPI shields percents from player values without blocking nested player names`() {
         val world = fakeWorld("world")
         val steve = fakePlayer(
             FakeState(name = "Steve", displayName = Component.text("50% %secret%")),
@@ -135,7 +135,7 @@ class PlayerPlaceholdersTest {
     }
 
     @Test
-    fun detectsDynamicCrateItemsForPreviewCacheBypass() {
+    fun `detects dynamic crate items for preview cache bypass`() {
         assertFalse(PlayerPlaceholders.hasDynamicPlaceholders(CrateItem(material = "diamond", name = "&bDiamond", lore = ["&7Chance: %chance%"])))
         assertTrue(PlayerPlaceholders.hasDynamicPlaceholders(CrateItem(material = "head:{player_name}")))
         assertTrue(PlayerPlaceholders.hasDynamicPlaceholders(CrateItem(material = "diamond", name = "&bFor {player_name}")))
@@ -143,7 +143,7 @@ class PlayerPlaceholdersTest {
     }
 
     @Test
-    fun packetHologramRendersPerViewerPlayerPlaceholdersAndDeduplicatesUpdates() {
+    fun `packet hologram renders per-viewer player placeholders and deduplicates updates`() {
         val world = fakeWorld("hub")
         val plain = PlainTextComponentSerializer.plainText()
         val sent = mutableListOf<String>()
@@ -212,7 +212,7 @@ class PlayerPlaceholdersTest {
     }
 
     @Test
-    fun placeholderApiExpansionListsStaticAndLoadedCrateSuggestions() {
+    fun `PlaceholderAPI expansion lists static and loaded crate suggestions`() {
         val base = crateExpansionPlaceholders()
         assertTrue(base.all { it.startsWith("%xcrates_") && it.endsWith("%") }, "all entries must be full %xcrates_...% tokens for /papi parse")
         assertTrue("%xcrates_placed%" in base)

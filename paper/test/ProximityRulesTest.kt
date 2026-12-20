@@ -11,7 +11,7 @@ class ProximityRulesTest {
     private val spot = Spot("w:0,64,0", "w", 0.5, 64.5, 0.5, 3.0)
 
     @Test
-    fun zeroAndNegativeRadiusDisableHiding() {
+    fun `zero and negative radius disable hiding`() {
         assertFalse(ProximityRules.active(0.0))
         assertFalse(ProximityRules.active(-2.0))
         assertFalse(ProximityRules.active(Double.NaN))
@@ -23,7 +23,7 @@ class ProximityRulesTest {
     }
 
     @Test
-    fun withinIsStraightLineAndInclusive() {
+    fun `within is straight line and inclusive`() {
         assertEquals(setOf(spot.key), ProximityRules.within([spot], "w", 0.5, 64.5, 3.5))
         assertEquals(emptySet<String>(), ProximityRules.within([spot], "w", 0.5, 64.5, 3.6))
         // 2.5 on two axes is 3.54 away: outside although each axis alone is inside.
@@ -32,12 +32,12 @@ class ProximityRulesTest {
     }
 
     @Test
-    fun anotherWorldIsNotNear() {
+    fun `another world is not near`() {
         assertEquals(emptySet<String>(), ProximityRules.within([spot], "nether", 0.5, 64.5, 0.5))
     }
 
     @Test
-    fun playersHideOnlyWhenTheyShareACrate() {
+    fun `players hide only when they share a crate`() {
         val a = setOf("one", "two")
         assertTrue(ProximityRules.hidesFrom(a, setOf("two")))
         assertTrue(ProximityRules.hidesFrom(setOf("two"), a))

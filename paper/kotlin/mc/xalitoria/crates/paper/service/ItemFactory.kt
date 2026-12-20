@@ -1,20 +1,20 @@
 package mc.xalitoria.crates.paper.service
 
 import com.destroystokyo.paper.profile.ProfileProperty
-import com.xalitoria.util.message.Placeholderable
+import com.xalitoria.util.strings.Placeholderable
 import com.xalitoria.util.message.toComponent
 import io.papermc.paper.datacomponent.DataComponentTypes
 import io.papermc.paper.datacomponent.item.CustomModelData
 import io.papermc.paper.registry.RegistryAccess
 import io.papermc.paper.registry.RegistryKey
 import mc.xalitoria.crates.paper.XaliCrates
-import mc.xalitoria.crates.paper.data.model.BannerPatternSpec
+import mc.xalitoria.crates.paper.data.model.CrateConfig
 import mc.xalitoria.crates.paper.data.model.CrateItem
 import mc.xalitoria.crates.paper.data.model.FireworkConfig
-import mc.xalitoria.crates.paper.data.model.PotionEffectSpec
 import mc.xalitoria.crates.paper.external.CratesExpansion
 import mc.xalitoria.crates.paper.external.CustomItemHook
 import mc.xalitoria.crates.paper.gui.GuiGuard
+import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextDecoration
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
 import org.bukkit.Bukkit
@@ -26,6 +26,7 @@ import org.bukkit.NamespacedKey
 import org.bukkit.attribute.AttributeModifier
 import org.bukkit.block.ShulkerBox
 import org.bukkit.block.banner.Pattern
+import org.bukkit.enchantments.Enchantment
 import org.bukkit.entity.Player
 import org.bukkit.inventory.EquipmentSlotGroup
 import org.bukkit.inventory.ItemFlag
@@ -57,18 +58,18 @@ class ItemFactory(private val plugin: XaliCrates) {
 
     private class LegacyKeyMatcher(
         val crateId: String,
-        val customName: net.kyori.adventure.text.Component?,
-        val lore: List<net.kyori.adventure.text.Component>?,
-        val enchants: Map<org.bukkit.enchantments.Enchantment, Int>,
+        val customName: Component?,
+        val lore: List<Component>?,
+        val enchants: Map<Enchantment, Int>,
     )
 
     private class LegacyKeyIndex(
-        val cratesRef: Map<String, mc.xalitoria.crates.paper.data.model.CrateConfig>,
+        val cratesRef: Map<String, CrateConfig>,
         val byMaterial: Map<Material, List<LegacyKeyMatcher>>,
     )
 
     private class PreviewCache(
-        val cratesRef: Map<String, mc.xalitoria.crates.paper.data.model.CrateConfig>,
+        val cratesRef: Map<String, CrateConfig>,
         val items: ConcurrentHashMap<String, ItemStack> = ConcurrentHashMap(),
     )
 
@@ -86,9 +87,8 @@ class ItemFactory(private val plugin: XaliCrates) {
             if (crate.isMultiCrate || !crate.enabled) continue
             val expected = buildKeyItem(id, 1) ?: continue
             val expectedMeta = expected.itemMeta ?: continue
-            map.getOrPut(expected.type) { ArrayList(2) }.add(
-                LegacyKeyMatcher(id, expectedMeta.customName(), expectedMeta.lore(), expectedMeta.enchants),
-            )
+            map.getOrPut(expected.type) { ArrayList(2) }
+                .add(LegacyKeyMatcher(id, expectedMeta.customName(), expectedMeta.lore(), expectedMeta.enchants))
         }
         legacyKeyIndex = LegacyKeyIndex(current, map)
         return map
@@ -106,12 +106,12 @@ class ItemFactory(private val plugin: XaliCrates) {
     ): ItemStack {
         val papi = if (expandPapi && player != null && plugin.hasPlaceholders) CratesExpansion::parse else null
         fun expandText(raw: String, isName: Boolean): String {
-            val withPlaceholders = when (placeholderable) {
+            var withVars = when (placeholderable) {
                 is RewardPlaceholderValues -> placeholderable.setPlaceholders(raw, includeDisplayName = !isName)
                 null -> raw
                 else -> placeholderable.setPlaceholders(raw)
             }
-            val withVars = applyVars(withPlaceholders, placeholders)
+            for ([k, v] in placeholders) withVars = withVars.replace(k, v)
             return if (papi != null) PlayerPlaceholders.applyWithPapi(player, withVars, papi) else PlayerPlaceholders.apply(player, withVars)
         }
         val decoded = spec.data?.let(::decodeItem)
@@ -132,27 +132,19 @@ class ItemFactory(private val plugin: XaliCrates) {
 
         stack.editMeta { meta ->
             if (keepName && spec.name != null) {
-                val renderedName = expandText(spec.name, isName = true)
-                meta.customName(renderedName.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
+                meta.customName(expandText(spec.name, isName = true).toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE))
             } else if (!keepName) {
                 meta.customName(null)
             }
             if (keepLore && spec.lore.isNotEmpty()) {
-                meta.lore(
-                    spec.lore.map {
-                        val renderedLine = expandText(it, isName = false)
-                        renderedLine.toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE)
-                    },
-                )
+                meta.lore(spec.lore.map { expandText(it, isName = false).toComponent().decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE) })
             } else if (!keepLore) {
                 meta.lore(null)
             }
             if (spec.unbreakable) meta.isUnbreakable = true
             if (spec.glow) meta.setEnchantmentGlintOverride(true)
             if (spec.damage > 0 && meta is Damageable) meta.damage = spec.damage
-            if (!spec.itemModel.isNullOrBlank()) {
-                NamespacedKey.fromString(spec.itemModel)?.let { meta.itemModel = it }
-            }
+            if (!spec.itemModel.isNullOrBlank()) NamespacedKey.fromString(spec.itemModel)?.let { meta.itemModel = it }
 
             if (spec.enchantments.isNotEmpty()) {
                 val enchRegistry = RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT)
@@ -163,9 +155,7 @@ class ItemFactory(private val plugin: XaliCrates) {
                 }
             }
 
-            for (flagName in spec.flags) {
-                runCatching { ItemFlag.valueOf(flagName.uppercase()) }.getOrNull()?.let { meta.addItemFlags(it) }
-            }
+            for (flagName in spec.flags) runCatching { ItemFlag.valueOf(flagName.uppercase()) }.getOrNull()?.let { meta.addItemFlags(it) }
 
             if (spec.color != null) {
                 parseColor(spec.color)?.let { color ->
@@ -210,9 +200,17 @@ class ItemFactory(private val plugin: XaliCrates) {
                     val attr = attrRegistry.get(NamespacedKey.fromString(normalizeKey(attrSpec.attribute)) ?: continue) ?: continue
                     val op = runCatching { AttributeModifier.Operation.valueOf(attrSpec.operation.uppercase()) }
                         .getOrDefault(AttributeModifier.Operation.ADD_NUMBER)
-                    val slot = attrSpec.slot?.let { parseSlotGroup(it) } ?: EquipmentSlotGroup.ANY
-                    val mod = AttributeModifier(NamespacedKey(plugin, "attr_${idx}_${attr.key.key}"), attrSpec.amount, op, slot)
-                    meta.addAttributeModifier(attr, mod)
+                    val slot = when (attrSpec.slot?.uppercase()) {
+                        "HAND", "MAINHAND" -> EquipmentSlotGroup.MAINHAND
+                        "OFF_HAND", "OFFHAND" -> EquipmentSlotGroup.OFFHAND
+                        "HEAD" -> EquipmentSlotGroup.HEAD
+                        "CHEST" -> EquipmentSlotGroup.CHEST
+                        "LEGS" -> EquipmentSlotGroup.LEGS
+                        "FEET" -> EquipmentSlotGroup.FEET
+                        "ARMOR" -> EquipmentSlotGroup.ARMOR
+                        else -> EquipmentSlotGroup.ANY
+                    }
+                    meta.addAttributeModifier(attr, AttributeModifier(NamespacedKey(plugin, "attr_${idx}_${attr.key.key}"), attrSpec.amount, op, slot))
                 }
             }
         }
@@ -334,16 +332,14 @@ class ItemFactory(private val plugin: XaliCrates) {
                 for (childId in reward.shulkerContents) {
                     val child = crate.rewards[childId] ?: continue
                     val childValues = RewardPlaceholders.compute(id, crate, crateDisplay, childId, child, rollCtx)
-                    state.inventory.addItem(
-                        build(
-                            spec = child.displayItem,
-                            placeholderable = childValues,
-                            keepName = child.giveItem.keepName,
-                            keepLore = child.giveItem.keepLore,
-                            player = player,
-                            expandPapi = expandPapi,
-                        ),
-                    )
+                    state.inventory.addItem(build(
+                        spec = child.displayItem,
+                        placeholderable = childValues,
+                        keepName = child.giveItem.keepName,
+                        keepLore = child.giveItem.keepLore,
+                        player = player,
+                        expandPapi = expandPapi,
+                    ))
                 }
                 meta.blockState = state
                 stack.itemMeta = meta
@@ -387,14 +383,26 @@ class ItemFactory(private val plugin: XaliCrates) {
      */
     fun fromItemStack(held: ItemStack): CrateItem {
         val customId = CustomItemHook.identify(held)
-        val stack = withoutMarks(held)
+        val stack = held.clone().apply {
+            val serial = keySerialOf(this) != null
+            editMeta { meta ->
+                for (key in [crateTagKey, keyTagKey, keySerialTagKey, rewardTagKey]) meta.persistentDataContainer.remove(key)
+            }
+            if (serial) resetData(DataComponentTypes.MAX_STACK_SIZE)
+        }
         val meta = stack.itemMeta
         val name = meta?.customName()?.let { LEGACY.serialize(it) }
         val amount = stack.amount.coerceIn(1, 99)
         val material = customId ?: stack.type.key.key
         val lore = meta?.lore()?.map { LEGACY.serialize(it) } ?: []
         if (customId != null) return CrateItem(material = material, amount = amount, name = name, lore = lore)
-        if (!describedByFields(stack)) {
+        val rest = stack.clone().also { it.amount = 1 }
+        for (type in DESCRIBED) rest.resetData(type)
+        val model = rest.getData(DataComponentTypes.CUSTOM_MODEL_DATA)
+        if (model != null && model.floats().size == 1 && model.floats()[0] % 1f == 0f && model.floats()[0] > 0f &&
+            model.flags().isEmpty() && model.strings().isEmpty() && model.colors().isEmpty()
+        ) rest.resetData(DataComponentTypes.CUSTOM_MODEL_DATA)
+        if (!rest.isSimilar(ItemStack(rest.type))) {
             val whole = stack.clone().also { it.amount = 1 }
             return CrateItem(material = material, amount = amount, name = name, data = Base64.getEncoder().encodeToString(whole.serializeAsBytes()))
         }
@@ -410,29 +418,6 @@ class ItemFactory(private val plugin: XaliCrates) {
             unbreakable = meta?.isUnbreakable == true,
             enchantments = meta?.enchants?.entries?.associate { it.key.key.asString().removePrefix("minecraft:") to it.value } ?: emptyMap(),
         )
-    }
-
-    private fun withoutMarks(held: ItemStack): ItemStack {
-        val stack = held.clone()
-        val serial = keySerialOf(stack) != null
-        stack.editMeta { meta ->
-            for (key in listOf(crateTagKey, keyTagKey, keySerialTagKey, rewardTagKey)) meta.persistentDataContainer.remove(key)
-        }
-        if (serial) stack.resetData(DataComponentTypes.MAX_STACK_SIZE)
-        return stack
-    }
-
-    /** Whether nothing of [stack] is left once the components [CrateItem]'s fields write are put back to the material's own. */
-    private fun describedByFields(stack: ItemStack): Boolean {
-        val rest = stack.clone().also { it.amount = 1 }
-        for (type in DESCRIBED) rest.resetData(type)
-        val model = rest.getData(DataComponentTypes.CUSTOM_MODEL_DATA)
-        if (model != null && model.floats().size == 1 && model.floats()[0] % 1f == 0f && model.floats()[0] > 0f &&
-            model.flags().isEmpty() && model.strings().isEmpty() && model.colors().isEmpty()
-        ) {
-            rest.resetData(DataComponentTypes.CUSTOM_MODEL_DATA)
-        }
-        return rest.isSimilar(ItemStack(rest.type))
     }
 
     private fun resolveBaseStack(spec: String): ItemStack {
@@ -466,12 +451,6 @@ class ItemFactory(private val plugin: XaliCrates) {
         val cleaned = spec.substringBefore(';').trim()
         val mat = Material.matchMaterial(cleaned) ?: Material.matchMaterial(cleaned.removePrefix("minecraft:")) ?: Material.CHEST
         return ItemStack(if (mat.isItem) mat else Material.CHEST)
-    }
-
-    private fun applyVars(text: String, vars: Map<String, String>): String {
-        var out = text
-        for ([k, v] in vars) out = out.replace(k, v)
-        return out
     }
 
     companion object {
@@ -545,26 +524,13 @@ class ItemFactory(private val plugin: XaliCrates) {
 
         fun buildFireworkEffect(cfg: FireworkConfig): FireworkEffect {
             val type = runCatching { FireworkEffect.Type.valueOf(cfg.shape.uppercase()) }.getOrDefault(FireworkEffect.Type.STAR)
-            val colors = cfg.colors.mapNotNull(::parseColor).ifEmpty { listOf(Color.WHITE) }
-            val fades = cfg.fadeColors.mapNotNull(::parseColor)
             return FireworkEffect.builder()
                 .with(type)
-                .withColor(colors)
-                .withFade(fades)
+                .withColor(cfg.colors.mapNotNull(::parseColor).ifEmpty { [Color.WHITE] })
+                .withFade(cfg.fadeColors.mapNotNull(::parseColor))
                 .flicker(cfg.flicker)
                 .trail(cfg.trail)
                 .build()
-        }
-
-        private fun parseSlotGroup(name: String): EquipmentSlotGroup = when (name.uppercase()) {
-            "HAND", "MAINHAND" -> EquipmentSlotGroup.MAINHAND
-            "OFF_HAND", "OFFHAND" -> EquipmentSlotGroup.OFFHAND
-            "HEAD" -> EquipmentSlotGroup.HEAD
-            "CHEST" -> EquipmentSlotGroup.CHEST
-            "LEGS" -> EquipmentSlotGroup.LEGS
-            "FEET" -> EquipmentSlotGroup.FEET
-            "ARMOR" -> EquipmentSlotGroup.ARMOR
-            else -> EquipmentSlotGroup.ANY
         }
     }
 }

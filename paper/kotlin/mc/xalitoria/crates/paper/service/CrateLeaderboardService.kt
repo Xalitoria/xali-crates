@@ -4,6 +4,7 @@ import com.xalitoria.util.kotlin.parseDuration
 import com.xalitoria.util.time.Period
 import com.xalitoria.util.time.PeriodClock
 import com.xalitoria.util.time.Snapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -36,7 +37,7 @@ class CrateLeaderboardService(private val plugin: XaliCrates) {
         clock = plugin.config.data.history.clock()
         loopJob?.cancel()
         loopJob = plugin.scope.launch {
-            runCatching { refreshAll() }
+            try { refreshAll() } catch (_: Throwable) {}
             while (isActive) {
                 val now = System.currentTimeMillis()
                 val cfg = plugin.config.data.history
@@ -45,7 +46,7 @@ class CrateLeaderboardService(private val plugin: XaliCrates) {
                     .coerceIn(5_000L, 3_600_000L)
                 val nextBoundary = (clock.nextBoundary(now) - now + 250L).coerceAtLeast(1_000L)
                 delay(minOf(refreshMs, nextBoundary))
-                runCatching { refreshAll() }
+                try { refreshAll() } catch (_: Throwable) {}
             }
         }
     }
@@ -61,16 +62,12 @@ class CrateLeaderboardService(private val plugin: XaliCrates) {
     }
 
     /** Returns the cached leaderboard entries for [crateId] (or all crates when null) in [period]. */
-    fun top(crateId: String? = null, period: Period = Period.ALL, now: Long = System.currentTimeMillis()): List<HistoryRepository.TopOpener> {
-        val key = crateId?.lowercase().orEmpty()
-        return boards[key]?.get(period)?.at(now).orEmpty()
-    }
+    fun top(crateId: String? = null, period: Period = Period.ALL, now: Long = System.currentTimeMillis()): List<HistoryRepository.TopOpener> =
+        boards[crateId?.lowercase().orEmpty()]?.get(period)?.at(now).orEmpty()
 
     /** Cached open count for [player] in [period] for [crateId] (or all crates when null). */
-    fun opensOf(player: UUID, crateId: String? = null, period: Period = Period.ALL): Long {
-        val key = crateId?.lowercase().orEmpty()
-        return playerCounts[player]?.get(key to period) ?: 0L
-    }
+    fun opensOf(player: UUID, crateId: String? = null, period: Period = Period.ALL): Long =
+        playerCounts[player]?.get(crateId?.lowercase().orEmpty() to period) ?: 0L
 
     /** Loads per-period open counters for [player] across all crates and each loaded crate on join. */
     suspend fun loadPlayer(player: UUID) {
@@ -86,9 +83,7 @@ class CrateLeaderboardService(private val plugin: XaliCrates) {
                 if (count > 0L) map[scopeKey to period] = count
             }
         }
-        if (plugin.server.getPlayer(player) != null) {
-            playerCounts[player] = map
-        }
+        if (plugin.server.getPlayer(player) != null) playerCounts[player] = map
     }
 
     fun forgetPlayer(player: UUID) {
@@ -110,13 +105,13 @@ class CrateLeaderboardService(private val plugin: XaliCrates) {
             plugin.scope.launch {
                 delay(1_500L)
                 dirty.set(false)
-                runCatching { refreshAll() }
+                try { refreshAll() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             }
         }
     }
 
     fun refreshAsync() {
-        plugin.scope.launch { runCatching { refreshAll() } }
+        plugin.scope.launch { try { refreshAll() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
     }
 
     suspend fun refreshAll() {
@@ -129,9 +124,8 @@ class CrateLeaderboardService(private val plugin: XaliCrates) {
             val nextKeys = HashSet<String>(scopes.size * 2)
             for (scopeKey in scopes) {
                 nextKeys.add(scopeKey)
-                val crateArg = scopeKey.ifEmpty { null }
-                val raw = HistoryRepository.allTops(crateArg, limit, currentClock, now)
-                boards[scopeKey] = raw.mapValues { [period, list] -> Snapshot(currentClock.window(period, now), list) }
+                boards[scopeKey] = HistoryRepository.allTops(scopeKey.ifEmpty { null }, limit, currentClock, now)
+                    .mapValues { [period, list] -> Snapshot(currentClock.window(period, now), list) }
             }
             boards.keys.retainAll(nextKeys)
         }

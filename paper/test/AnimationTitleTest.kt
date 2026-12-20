@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 
 class AnimationTitleTest {
     @Test
-    fun resolveTemplateFollowsStageRepeatAnimationCratePrecedence() {
+    fun `resolve template follows stage repeat animation crate precedence`() {
         assertEquals(
             "repeat",
             InventoryTitles.resolveTemplate(
@@ -67,7 +67,7 @@ class AnimationTitleTest {
     }
 
     @Test
-    fun formatTitleReplacesCratePlayerAndStagePlaceholders() {
+    fun `format title replaces crate player and stage placeholders`() {
         val formatted = InventoryTitles.formatTitle(
             template = "&d%crate% &8(%crate_id%) &7- %player% &f[%stage%/%stages%]",
             crateId = "mythic",
@@ -80,15 +80,14 @@ class AnimationTitleTest {
     }
 
     @Test
-    fun toLegacyTitlePreservesHexColors() {
-        val comp = Component.text("Spin", TextColor.color(0xAA00FF))
-        val legacy = InventoryTitles.toLegacyTitle(comp)
+    fun `to legacy title preserves hex colors`() {
+        val legacy = InventoryTitles.toLegacyTitle(Component.text("Spin", TextColor.color(0xAA00FF)))
         assertTrue(legacy.contains("§x§a§a§0§0§f§f"), "Expected hex sequence in $legacy")
         assertTrue(legacy.endsWith("Spin"))
     }
 
     @Test
-    fun updateTitleUpdatesMatchingOpenViewInPlaceWithoutClosingOrReopening() {
+    fun `update title updates matching open view in place without closing or reopening`() {
         val animInv = fakeInventory()
         val otherInv = fakeInventory()
         val appliedTitles = mutableListOf<String>()
@@ -125,8 +124,7 @@ class AnimationTitleTest {
             } as Player
         }
 
-        val matching = makePlayer(online = true, dead = false, topInv = animInv)
-        assertTrue(InventoryTitles.updateTitle(matching, animInv, "&aFrame 2".toComponent()))
+        assertTrue(InventoryTitles.updateTitle(makePlayer(online = true, dead = false, topInv = animInv), animInv, "&aFrame 2".toComponent()))
         assertEquals(1, appliedTitles.size)
         assertTrue(appliedTitles[0].contains("Frame 2"))
         assertFalse(closedOrReopened, "Title update must never close or reopen the inventory")
@@ -140,7 +138,7 @@ class AnimationTitleTest {
     }
 
     @Test
-    fun animationConfigAndStageYamlRoundTripInventoryTitle() {
+    fun `animation config and stage YAML round-trip inventory title`() {
         val anim = AnimationConfig(
             inventoryTitle = "&dOpening %crate%",
             stages = [
@@ -148,9 +146,7 @@ class AnimationTitleTest {
                     inventoryTitle = "&eSpinning %stage%/%stages%",
                     grid = ["F,F,F,F,R,F,F,F,F"],
                 ),
-                AnimationStage(
-                    grid = ["F,F,F,F,R1,F,F,F,F"],
-                ),
+                AnimationStage(grid = ["F,F,F,F,R1,F,F,F,F"]),
             ],
         )
         val yaml = CrateRegistry.yaml.encodeToString(AnimationConfig.serializer(), anim)

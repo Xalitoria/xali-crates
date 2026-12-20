@@ -43,7 +43,7 @@ class SpecializedCratesMigratorTest {
     }
 
     @Test
-    fun migratesCratesMultiCratesAnimationsMenusAndSqliteData(@TempDir tmp: Path) = runBlocking<Unit> {
+    fun `migrates crates multi-crates animations menus and SQLite data`(@TempDir tmp: Path) = runBlocking<Unit> {
         val source = tmp.resolve("SpecializedCrates")
         val target = tmp.resolve("XaliCrates")
         val menuDir = tmp.resolve("XaliMenu/menus")

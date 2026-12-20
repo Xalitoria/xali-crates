@@ -4,7 +4,14 @@
 // This file holds the parts that need no browser: reading the lists, following references between fonts, the widths of the
 // space characters, and writing an offset as space characters. Turning pictures into glyphs is in pack.js.
 
+import { isPlainObject } from './util.js'
+
 export const DEFAULT_FONT = 'minecraft:default'
+
+/** Filters a font JSON `providers` value down to plain provider objects with a string `type`. */
+export function validProviders(raw) {
+  return Array.isArray(raw) ? raw.filter((p) => isPlainObject(p) && typeof p.type === 'string') : []
+}
 
 /** `font:name` and `name` both mean a key; a bare name is in the `minecraft` namespace. */
 export function key(text, fallback = 'minecraft') {
@@ -22,7 +29,9 @@ export async function readFonts(zip) {
     const match = path.match(/^assets\/([^/]+)\/font\/(.+)\.json$/)
     if (!match) continue
     try {
-      fonts.set(`${match[1]}:${match[2]}`, (await zip.json(path)).providers ?? [])
+      const data = await zip.json(path)
+      if (!isPlainObject(data)) continue
+      fonts.set(`${match[1]}:${match[2]}`, validProviders(data.providers))
     } catch { /* a font that cannot be read is left out, as the game would */ }
   }
   return fonts
@@ -36,9 +45,15 @@ export function flatten(fonts, fontKey, seen = new Set()) {
   if (seen.has(fontKey)) return []
   seen.add(fontKey)
   const result = []
-  for (const provider of fonts.get(fontKey) ?? []) {
-    if (provider.type === 'reference') result.push(...flatten(fonts, key(provider.id), seen))
-    else result.push({ ...provider, font: fontKey })
+  const raw = fonts.get(fontKey)
+  if (!Array.isArray(raw)) return result
+  for (const provider of raw) {
+    if (!isPlainObject(provider) || typeof provider.type !== 'string') continue
+    if (provider.type === 'reference') {
+      if (typeof provider.id === 'string') result.push(...flatten(fonts, key(provider.id), seen))
+    } else {
+      result.push({ ...provider, font: fontKey })
+    }
   }
   return result
 }
@@ -51,12 +66,20 @@ export function cells(row) {
 /** The advance of each character of the `space` providers, in pixels. @returns {Map<string, number>} */
 export function spaces(providers) {
   const result = new Map()
+  if (!Array.isArray(providers)) return result
   for (const provider of providers) {
-    if (provider.type !== 'space') continue
-    for (const [character, advance] of Object.entries(provider.advances ?? {})) if (!result.has(character)) result.set(character, advance)
+    if (!isPlainObject(provider) || provider.type !== 'space') continue
+    if (!isPlainObject(provider.advances)) continue
+    for (const [character, advance] of Object.entries(provider.advances)) {
+      if ([...character].length !== 1) continue
+      if (typeof advance !== 'number' || !Number.isFinite(advance)) continue
+      if (!result.has(character)) result.set(character, advance)
+    }
   }
   return result
 }
+
+const MAX_SHIFT_CHARS = 4096
 
 /**
  * The characters that move the text on by [pixels] (negative to move it back), from the space characters a font has. It uses
@@ -66,12 +89,19 @@ export function spaces(providers) {
  * @returns {{text: string, rest: number}} the characters, and what could not be made up (0 when it is exact)
  */
 export function shift(pixels, advances) {
-  const steps = [...advances.entries()].filter(([, advance]) => Number.isInteger(advance) && advance !== 0).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+  if (!Number.isFinite(pixels)) return { text: '', rest: 0 }
+  const steps = [...advances.entries()].filter(([character, advance]) => typeof character === 'string' && character.length > 0 && Number.isSafeInteger(advance) && advance !== 0).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
   let rest = Math.trunc(pixels)
   let text = ''
+  let remaining = MAX_SHIFT_CHARS
   for (const [character, advance] of steps) {
+    if (remaining <= 0) break
     if (Math.sign(advance) !== Math.sign(rest)) continue
-    while (Math.abs(rest) >= Math.abs(advance)) { text += character; rest -= advance }
+    const count = Math.min(remaining, Math.trunc(Math.abs(rest) / Math.abs(advance)))
+    if (count <= 0) continue
+    text += character.repeat(count)
+    rest -= advance * count
+    remaining -= count
   }
   return { text, rest }
 }

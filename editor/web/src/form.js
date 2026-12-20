@@ -4,28 +4,29 @@
 import { defaultForType, defaultObject, typeDef } from './schema.js'
 import { renderEnv } from './renderer.js'
 import { createCombobox, normalizeOption } from './shared/combobox.js'
-import { doc } from './shared/dom.js'
+import { doc, h as el, linkLabel } from './shared/dom.js'
 import { renderMcTextCanvas } from './shared/textpreview.js'
+import { isPlainObject, isSafeKey, parseSafeNumber, safeText } from './shared/util.js'
 import { resolveSuggestions, setLiveRegistries } from './suggestions.js'
 
-const MC_TEXT_KEYS = new Set(['name', 'display-name', 'inventory-title', 'entity-name', 'reward-line', 'value', 'lore', 'lines', 'prefixes'])
+export { el }
 
-export function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag)
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue
-    if (k === 'class') node.className = v
-    else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v)
-    else if (k === 'checked' || k === 'disabled' || k === 'selected' || k === 'open') node[k] = Boolean(v)
-    else if (k === 'value') node.value = v
-    else node.setAttribute(k, String(v))
+/** Assigns a stable path-based identity and initial value to an editable form control for redraw preservation. */
+function tagControl(control, fieldKey) {
+  const target = control?.input ?? control
+  if (!target || typeof target.setAttribute !== 'function') return
+  const tag = target.tagName?.toUpperCase()
+  if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return
+  target.setAttribute('data-field-key', fieldKey)
+  target.setAttribute('data-dirty-track', 'true')
+  if (target.type !== 'checkbox') {
+    const init = safeText(target.value ?? '')
+    target.setAttribute('data-initial-value', init)
+    if (tag === 'INPUT' || tag === 'TEXTAREA') target.defaultValue = init
   }
-  for (const child of children.flat()) {
-    if (child === null || child === undefined || child === false) continue
-    node.append(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(String(child)) : child)
-  }
-  return node
 }
+
+const MC_TEXT_KEYS = new Set(['name', 'display-name', 'inventory-title', 'entity-name', 'reward-line', 'value', 'lore', 'lines', 'prefixes'])
 
 /** Updates cached live server registries used by combobox suggestions. */
 export function syncRegistryDatalists(registries) {
@@ -35,25 +36,35 @@ export function syncRegistryDatalists(registries) {
 function attachLivePreview(input, initialValue, color) {
   const box = el('div', { class: 'mc-preview', hidden: !initialValue })
   const update = (text) => {
-    const val = String(text ?? '')
+    const val = safeText(text)
     box.hidden = !val
     if (val) renderMcTextCanvas(box, renderEnv.text, val, { scale: 2, color, shadow: true })
     else box.replaceChildren()
   }
   if (initialValue) update(initialValue)
   input.addEventListener('input', () => update(input.value))
+  input._syncPreview = () => update(input.value)
   return box
+}
+
+/** Normalizes a numeric input back to its committed value so no-op edits never leave it marked dirty. */
+function normalizeNumberInput(input, committed) {
+  const text = committed === null || committed === undefined ? '' : String(committed)
+  input.value = text
+  input.defaultValue = text
+  input.setAttribute?.('data-initial-value', text)
+  input._xaliDirty = false
 }
 
 /**
  * Renders a schema-driven object form for `typeName`.
  * `onChange(nextObject)` is called whenever any field commits a change.
  */
-export function renderObjectForm({ schema, typeName, value, onChange, readOnly = false, excludeKeys = [], onlyKeys = null, ctx = null }) {
+export function renderObjectForm({ schema, typeName, value, onChange, readOnly = false, excludeKeys = [], onlyKeys = null, ctx = null, pathPrefix = typeName }) {
   const def = typeDef(schema, typeName)
   const container = el('div', { class: 'form-object' })
   if (!def) return container
-  const obj = value && typeof value === 'object' ? value : {}
+  const obj = isPlainObject(value) ? value : {}
   const skip = new Set(excludeKeys)
   const allow = onlyKeys ? new Set(onlyKeys) : null
 
@@ -61,6 +72,7 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
     if (skip.has(field.key)) continue
     if (allow && !allow.has(field.key)) continue
     const fieldVal = obj[field.key]
+    const fieldPath = `${pathPrefix}.${field.key}`
 
     // Nested object -> collapsible details section
     if (field.type.kind === 'object') {
@@ -92,6 +104,7 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
           value: fieldVal ?? defaultObject(schema, field.type.type),
           readOnly,
           ctx,
+          pathPrefix: fieldPath,
           onChange: (nextSub) => onChange({ ...obj, [field.key]: nextSub }),
         }))
       }
@@ -104,14 +117,16 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
 
     if (field.type.kind === 'boolean' && !field.nullable) {
       const row = el('div', { class: 'field field-check' })
+      const cb = el('input', {
+        type: 'checkbox',
+        checked: Boolean(fieldVal ?? field.default ?? false),
+        disabled: readOnly,
+        onChange: (e) => setField(e.target.checked),
+      })
+      tagControl(cb, fieldPath)
       row.append(
         el('label', { class: 'check-label' },
-          el('input', {
-            type: 'checkbox',
-            checked: Boolean(fieldVal ?? field.default ?? false),
-            disabled: readOnly,
-            onChange: (e) => setField(e.target.checked),
-          }),
+          cb,
           el('span', {}, field.key),
         ),
       )
@@ -121,7 +136,8 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
     }
 
     const row = el('div', { class: 'field' })
-    row.append(el('label', {}, field.key))
+    const label = el('label', {}, field.key)
+    row.append(label)
     const ctrl = el('div', { class: 'control' })
 
     if (field.type.kind === 'boolean') {
@@ -147,29 +163,46 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
       }
       ctrl.append(sel)
     } else if (field.type.kind === 'int' || field.type.kind === 'number') {
+      const numVal = typeof fieldVal === 'number' && Number.isFinite(fieldVal)
+        ? fieldVal
+        : (typeof field.default === 'number' && Number.isFinite(field.default) ? field.default : '')
       ctrl.append(el('input', {
         type: 'number',
         step: field.type.kind === 'int' ? '1' : 'any',
         min: field.min ?? undefined,
         max: field.max ?? undefined,
-        value: fieldVal ?? field.default ?? '',
+        value: numVal,
         disabled: readOnly,
         onChange: (e) => {
+          if (e.target.validity?.badInput) {
+            e.target.value = e.target.getAttribute?.('data-initial-value') ?? ''
+            e.target._xaliDirty = false
+            return
+          }
           const raw = e.target.value.trim()
           if (raw === '' && field.nullable) {
+            normalizeNumberInput(e.target, '')
             setField(null)
             return
           }
           if (raw === '') {
-            setField(field.default ?? 0)
+            const fallback = field.default ?? 0
+            normalizeNumberInput(e.target, fallback)
+            setField(fallback)
             return
           }
-          const parsed = field.type.kind === 'int' ? parseInt(raw, 10) : parseFloat(raw)
-          if (Number.isFinite(parsed)) setField(parsed)
+          const parsed = parseSafeNumber(raw, field.type.kind === 'int')
+          if (parsed !== null) {
+            normalizeNumberInput(e.target, parsed)
+            setField(parsed)
+          } else {
+            e.target.value = e.target.getAttribute?.('data-initial-value') ?? ''
+            e.target._xaliDirty = false
+          }
         },
       }))
     } else if (field.type.kind === 'string') {
-      const initial = fieldVal ?? (field.nullable ? '' : (field.default ?? ''))
+      const initial = typeof fieldVal === 'string' ? fieldVal : safeText(field.nullable ? '' : (field.default ?? ''))
       const suggest = resolveSuggestions({ typeName, fieldKey: field.key, kind: 'field', ctx })
       let input
       if (suggest) {
@@ -211,6 +244,7 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
         items: Array.isArray(fieldVal) ? fieldVal : [],
         readOnly,
         ctx,
+        pathPrefix: fieldPath,
         onChange: setField,
       }))
     } else if (field.type.kind === 'map') {
@@ -219,20 +253,23 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
         typeName,
         fieldKey: field.key,
         valueType: field.type.of,
-        map: fieldVal && typeof fieldVal === 'object' ? fieldVal : {},
+        map: isPlainObject(fieldVal) ? fieldVal : {},
         readOnly,
         ctx,
+        pathPrefix: fieldPath,
         onChange: setField,
       }))
     } else {
       ctrl.append(el('input', {
         type: 'text',
-        value: fieldVal ?? '',
+        value: safeText(fieldVal),
         disabled: readOnly,
         onChange: (e) => setField(e.target.value),
       }))
     }
 
+    tagControl(ctrl.firstElementChild, fieldPath)
+    linkLabel(label, ctrl.firstElementChild)
     row.append(ctrl)
     if (field.doc) row.append(el('div', { class: 'hint' }, doc(field.doc)))
     container.append(row)
@@ -241,13 +278,14 @@ export function renderObjectForm({ schema, typeName, value, onChange, readOnly =
   return container
 }
 
-function renderListEditor({ schema, typeName, fieldKey, itemType, min, max, items, readOnly, ctx, onChange }) {
+function renderListEditor({ schema, typeName, fieldKey, itemType, min, max, items, readOnly, ctx, pathPrefix, onChange }) {
   const box = el('div', { class: 'list-box' })
   const suggest = itemType.kind === 'string'
     ? resolveSuggestions({ typeName, fieldKey, kind: 'list', ctx })
     : null
   items.forEach((item, idx) => {
     const row = el('div', { class: 'list-row' })
+    const itemPath = `${pathPrefix}[${idx}]`
     const updateAt = (next) => {
       const copy = items.slice()
       copy[idx] = next
@@ -255,30 +293,40 @@ function renderListEditor({ schema, typeName, fieldKey, itemType, min, max, item
     }
     if (itemType.kind === 'object') {
       const card = el('details', { class: 'nested', open: items.length <= 3 })
-      card.append(el('summary', {}, `#${idx + 1} ${item?.type ?? item?.sound ?? item?.material ?? item?.effect ?? item?.attribute ?? item?.pattern ?? itemType.type}`))
+      const summaryLabel = safeText(item?.type) || safeText(item?.sound) || safeText(item?.material) || safeText(item?.effect) || safeText(item?.attribute) || safeText(item?.pattern) || itemType.type
+      card.append(el('summary', {}, `#${idx + 1} ${summaryLabel}`))
       const body = el('div', { class: 'nested-body' })
-      body.append(renderObjectForm({ schema, typeName: itemType.type, value: item, readOnly, ctx, onChange: updateAt }))
+      body.append(renderObjectForm({ schema, typeName: itemType.type, value: item, readOnly, ctx, pathPrefix: itemPath, onChange: updateAt }))
       card.append(body)
       row.append(card)
     } else if (itemType.kind === 'int' || itemType.kind === 'number') {
-      row.append(el('input', {
+      const numInput = el('input', {
         type: 'number',
         step: itemType.kind === 'int' ? '1' : 'any',
         min: min ?? undefined,
         max: max ?? undefined,
-        value: item ?? 0,
+        value: typeof item === 'number' && Number.isFinite(item) ? item : 0,
         disabled: readOnly,
         onChange: (e) => {
-          const parsed = itemType.kind === 'int' ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
-          if (Number.isFinite(parsed)) updateAt(parsed)
+          const parsed = parseSafeNumber(e.target.value, itemType.kind === 'int')
+          if (parsed !== null) {
+            normalizeNumberInput(e.target, parsed)
+            updateAt(parsed)
+          } else {
+            e.target.value = e.target.getAttribute?.('data-initial-value') ?? ''
+            e.target._xaliDirty = false
+          }
         },
-      }))
+      })
+      tagControl(numInput, itemPath)
+      row.append(numInput)
     } else {
       const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:3px' })
+      const itemText = safeText(item)
       let input
       if (suggest) {
         const combo = createCombobox({
-          value: item ?? '',
+          value: itemText,
           disabled: readOnly,
           options: suggest,
           ariaLabel: `${fieldKey} item ${idx + 1}`,
@@ -289,14 +337,15 @@ function renderListEditor({ schema, typeName, fieldKey, itemType, min, max, item
       } else {
         input = el('input', {
           type: 'text',
-          value: item ?? '',
+          value: itemText,
           disabled: readOnly,
           onChange: (e) => updateAt(e.target.value),
         })
         wrap.append(input)
       }
+      tagControl(input, itemPath)
       if (MC_TEXT_KEYS.has(fieldKey)) {
-        wrap.append(attachLivePreview(input, item ?? '', fieldKey === 'lore' ? '#aa00aa' : '#ffffff'))
+        wrap.append(attachLivePreview(input, itemText, fieldKey === 'lore' ? '#aa00aa' : '#ffffff'))
       }
       row.append(wrap)
     }
@@ -330,21 +379,32 @@ function renderListEditor({ schema, typeName, fieldKey, itemType, min, max, item
   return box
 }
 
-function renderMapEditor({ schema, typeName, fieldKey, valueType, map, readOnly, ctx, onChange }) {
+function renderMapEditor({ schema, typeName, fieldKey, valueType, map, readOnly, ctx, pathPrefix, onChange }) {
   const box = el('div', { class: 'map-box' })
   const keySuggest = resolveSuggestions({ typeName, fieldKey, kind: 'map-key', ctx })
   for (const [k, v] of Object.entries(map)) {
     const entry = el('div', { class: 'map-entry' })
     const head = el('div', { class: 'map-entry-head' })
-    const renameKey = (raw, revert) => {
-      const nk = String(raw ?? '').trim()
-      if (!nk || nk === k || nk === '__proto__' || nk === 'constructor' || nk === 'prototype' || Object.hasOwn(map, nk)) {
-        revert()
-        return
+    const keyPath = `${pathPrefix}.__key:${k}`
+    const valPath = `${pathPrefix}.${k}`
+    const renameKey = (raw, inputEl) => {
+      const nk = safeText(raw).trim()
+      if (!nk || nk === k || !isSafeKey(nk) || Object.hasOwn(map, nk)) {
+        if (inputEl) {
+          inputEl.value = k
+          inputEl.defaultValue = k
+          inputEl.setAttribute?.('data-initial-value', k)
+          inputEl._xaliDirty = false
+        }
+        return nk === k
       }
-      const next = {}
-      for (const [ek, ev] of Object.entries(map)) next[ek === k ? nk : ek] = ev
+      if (inputEl) {
+        inputEl.value = nk
+        inputEl._xaliDirty = false
+      }
+      const next = Object.fromEntries(Object.entries(map).map(([ek, ev]) => [ek === k ? nk : ek, ev]))
       onChange(next)
+      return true
     }
     if (keySuggest) {
       const combo = createCombobox({
@@ -353,18 +413,21 @@ function renderMapEditor({ schema, typeName, fieldKey, valueType, map, readOnly,
         ariaLabel: `${fieldKey} key`,
         options: () => keySuggest().filter((opt) => {
           const val = normalizeOption(opt)?.value
-          return val && (val === k || !Object.hasOwn(map, val))
+          return val && isSafeKey(val) && (val === k || !Object.hasOwn(map, val))
         }),
-        onCommit: (nk) => renameKey(nk, () => { combo.input.value = k }),
+        onCommit: (nk) => renameKey(nk, combo.input),
       })
+      tagControl(combo, keyPath)
       head.append(combo)
     } else {
-      head.append(el('input', {
+      const keyInput = el('input', {
         type: 'text',
         value: k,
         disabled: readOnly,
-        onChange: (e) => renameKey(e.target.value, () => { e.target.value = k }),
-      }))
+        onChange: (e) => renameKey(e.target.value, e.target),
+      })
+      tagControl(keyInput, keyPath)
+      head.append(keyInput)
     }
     if (!readOnly) {
       head.append(el('button', {
@@ -384,23 +447,33 @@ function renderMapEditor({ schema, typeName, fieldKey, valueType, map, readOnly,
         value: v,
         readOnly,
         ctx,
+        pathPrefix: valPath,
         onChange: (nextVal) => onChange({ ...map, [k]: nextVal }),
       }))
     } else {
-      entry.append(el('input', {
-        type: valueType.kind === 'int' || valueType.kind === 'number' ? 'number' : 'text',
+      const isNum = valueType.kind === 'int' || valueType.kind === 'number'
+      const valInput = el('input', {
+        type: isNum ? 'number' : 'text',
         step: valueType.kind === 'int' ? '1' : valueType.kind === 'number' ? 'any' : undefined,
-        value: v ?? '',
+        value: isNum ? (typeof v === 'number' && Number.isFinite(v) ? v : '') : safeText(v),
         disabled: readOnly,
         onChange: (e) => {
-          if (valueType.kind === 'int' || valueType.kind === 'number') {
-            const parsed = valueType.kind === 'int' ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
-            if (Number.isFinite(parsed)) onChange({ ...map, [k]: parsed })
+          if (isNum) {
+            const parsed = parseSafeNumber(e.target.value, valueType.kind === 'int')
+            if (parsed !== null) {
+              normalizeNumberInput(e.target, parsed)
+              onChange({ ...map, [k]: parsed })
+            } else {
+              e.target.value = e.target.getAttribute?.('data-initial-value') ?? ''
+              e.target._xaliDirty = false
+            }
             return
           }
           onChange({ ...map, [k]: e.target.value })
         },
-      }))
+      })
+      tagControl(valInput, valPath)
+      entry.append(valInput)
     }
     box.append(entry)
   }
@@ -413,7 +486,7 @@ function renderMapEditor({ schema, typeName, fieldKey, valueType, map, readOnly,
         if (keySuggest) {
           for (const opt of keySuggest()) {
             const candidate = normalizeOption(opt)?.value
-            if (candidate && !Object.hasOwn(map, candidate)) {
+            if (candidate && isSafeKey(candidate) && !Object.hasOwn(map, candidate)) {
               nextKey = candidate
               break
             }
@@ -421,7 +494,7 @@ function renderMapEditor({ schema, typeName, fieldKey, valueType, map, readOnly,
         }
         if (!nextKey) {
           let idx = Object.keys(map).length + 1
-          while (map[`entry_${idx}`] !== undefined) idx++
+          while (Object.hasOwn(map, `entry_${idx}`)) idx++
           nextKey = `entry_${idx}`
         }
         onChange({ ...map, [nextKey]: defaultForType(schema, valueType) })

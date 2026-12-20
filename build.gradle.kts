@@ -16,7 +16,7 @@ subprojects {
         "editor" -> "com.xalitoria.crates"
         else -> error("No group for $path")
     }
-    version = "0.10.1"
+    version = "0.10.2"
 }
 
 tasks.named("build") {
@@ -27,7 +27,8 @@ paper {
     name = "XaliCrates"
     main = "mc.xalitoria.crates.paper.XaliCrates"
     prefix = "XaliCrates"
-    author = "audizian"
+    author = "Xalitoria"
+    authors += "audizian"
     website = "https://github.com/Xalitoria/xali-crates"
     description = "Customizable crates, animations, virtual keys, lucky chests, custom XaliMenu menus, and a web editor."
     apiVersion = "26.2"

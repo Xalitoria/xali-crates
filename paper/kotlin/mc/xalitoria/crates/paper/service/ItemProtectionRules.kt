@@ -77,9 +77,7 @@ object ItemProtectionRules {
             if (!isSolid(y)) continue
             val above = y + 1
             val head = y + 2
-            if (!isSolid(above) && !isSolid(head) && !isHazardous(above) && !isHazardous(head)) {
-                return above
-            }
+            if (!isSolid(above) && !isSolid(head) && !isHazardous(above) && !isHazardous(head)) return above
         }
         return null
     }
@@ -119,6 +117,6 @@ object ItemProtectionRules {
         if (protection.invulnerable) parts.add("invulnerable")
         if (protection.noDespawn) parts.add("no-despawn")
         if (protection.voidRescue) parts.add("void-rescue")
-        return parts.joinToString(", ")
+        return parts.joinToString()
     }
 }

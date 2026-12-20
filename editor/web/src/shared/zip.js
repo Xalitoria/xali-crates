@@ -5,6 +5,7 @@ const EOCD = 0x06054b50
 const CENTRAL = 0x02014b50
 const LOCAL = 0x04034b50
 const MAX_UNCOMPRESSED_ENTRY = 64 * 1024 * 1024
+const MAX_DIRECTORY_BYTES = 16 * 1024 * 1024
 
 async function inflateBounded(stored, maxBytes) {
   const stream = new Blob([stored]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
@@ -54,6 +55,7 @@ export class Zip {
     const size = tail.getUint32(at + 12, true)
     const offset = tail.getUint32(at + 16, true)
     if (count === 0xffff || size === 0xffffffff || offset === 0xffffffff) throw new Error('ZIP64 archives are not supported')
+    if (size > MAX_DIRECTORY_BYTES) throw new Error('The zip directory exceeds the maximum allowed size')
     if (offset + size > blob.size) throw new Error('The zip directory is damaged')
     const directory = new DataView(await blob.slice(offset, offset + size).arrayBuffer())
     const decoder = new TextDecoder()
@@ -94,7 +96,7 @@ export class Zip {
     if (header.byteLength < 30 || header.getUint32(0, true) !== LOCAL) throw new Error('The zip is damaged')
     const start = entry.local + 30 + header.getUint16(26, true) + header.getUint16(28, true)
     if (start + entry.compressed > this.blob.size) throw new Error('The zip is damaged')
-    if (entry.method === 0 && entry.compressed > MAX_UNCOMPRESSED_ENTRY) {
+    if (entry.compressed > MAX_UNCOMPRESSED_ENTRY || entry.uncompressed > MAX_UNCOMPRESSED_ENTRY) {
       throw new Error(`${path} exceeds the maximum entry size`)
     }
     const raw = this.blob.slice(start, start + entry.compressed)

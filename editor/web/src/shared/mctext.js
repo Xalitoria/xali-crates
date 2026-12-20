@@ -5,6 +5,7 @@
 // horizontal pixel shifts (`<shift:N>`, `<s:N>`, `%nexo_shift_N%`, `%oraxen_shift_N%`, `%img_offset_N%`).
 
 import { NAMED_COLORS } from './colors.js'
+import { safeText } from './util.js'
 import mixbox from './vendor/mixbox.js'
 
 const COLORS = {
@@ -27,7 +28,7 @@ const TAG = /^<[/!]?[a-z#][^<>]*>/i
 
 /** `#rrggbb` for the text of a color: hex (3 or 6 digits, with or without `#`), a name of the color module, or a name of a legacy color. Null when it is none. */
 export function colorOf(query) {
-  const text = String(query).trim()
+  const text = safeText(query).trim()
   const hex = text.match(/^#?((?:[0-9a-f]{3}){1,2})$/i)
   if (hex) {
     const digits = hex[1].length === 3 ? [...hex[1]].map((c) => c + c).join('') : hex[1]
@@ -39,7 +40,7 @@ export function colorOf(query) {
 /** Parses a MiniMessage `<shadow:...>` color value (`#rrggbbaa`, `#rrggbb`, named color, or `none`/`false`). */
 function shadowColorOf(arg, alphaArg) {
   if (!arg) return undefined
-  const text = String(arg).trim().toLowerCase()
+  const text = safeText(arg).trim().toLowerCase()
   if (text === 'none' || text === 'false' || text === 'off') return false
   const hex8 = text.match(/^#([0-9a-f]{6})([0-9a-f]{2})$/i)
   if (hex8) {
@@ -140,7 +141,7 @@ function miniGradients(text) {
  * @param {string} text
  */
 export function runs(text) {
-  const normalized = String(text ?? '')
+  const normalized = safeText(text)
     .replace(/%(?:nexo|oraxen)_shift_(-?\d+)%/gi, '<shift:$1>')
     .replace(/%img_offset_(-?\d+)%/gi, '<shift:$1>')
   const source = miniGradients(legacyGradients(normalized))

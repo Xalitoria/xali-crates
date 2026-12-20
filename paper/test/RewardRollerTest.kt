@@ -15,14 +15,13 @@ import org.junit.jupiter.api.Test
 import kotlin.random.Random
 
 class RewardRollerTest {
-
     @Test
-    fun probabilityPercentagesIgnoreFallbackAndGuaranteed() {
+    fun `probability percentages ignore fallback and guaranteed`() {
         val crate = CrateConfig(
             rewards = mapOf(
-                "common" to RewardConfig(weight = 75.0, displayItem = CrateItem("coal")),
-                "rare" to RewardConfig(weight = 25.0, displayItem = CrateItem("diamond")),
-                "bonus" to RewardConfig(weight = 100.0, guaranteed = true, displayItem = CrateItem("apple")),
+                "common"   to RewardConfig(weight = 75.0, displayItem = CrateItem("coal")),
+                "rare"     to RewardConfig(weight = 25.0, displayItem = CrateItem("diamond")),
+                "bonus"    to RewardConfig(weight = 100.0, guaranteed = true, displayItem = CrateItem("apple")),
                 "fallback" to RewardConfig(weight = 50.0, fallbackOnly = true, displayItem = CrateItem("gold_ingot")),
             ),
         )
@@ -33,7 +32,7 @@ class RewardRollerTest {
     }
 
     @Test
-    fun fallbackResolvesAndGuardsCycles() {
+    fun `fallback resolves and guards cycles`() {
         val crate = CrateConfig(
             rewards = mapOf(
                 "perm_reward" to RewardConfig(
@@ -75,11 +74,11 @@ class RewardRollerTest {
     }
 
     @Test
-    fun rollRespectsRepeatPreventAndGuaranteedList() {
+    fun `roll respects repeat prevent and guaranteed list`() {
         val crate = CrateConfig(
             rewards = mapOf(
-                "r1" to RewardConfig(weight = 1000.0, displayItem = CrateItem("diamond"), repeat = RepeatConfig(chance = 0.0, max = 0)),
-                "r2" to RewardConfig(weight = 1.0, displayItem = CrateItem("emerald"), repeat = RepeatConfig(chance = 100.0, max = 3)),
+                "r1"     to RewardConfig(weight = 1000.0, displayItem = CrateItem("diamond"), repeat = RepeatConfig(chance = 0.0, max = 0)),
+                "r2"     to RewardConfig(weight = 1.0, displayItem = CrateItem("emerald"), repeat = RepeatConfig(chance = 100.0, max = 3)),
                 "always" to RewardConfig(weight = 1.0, guaranteed = true, displayItem = CrateItem("apple")),
             ),
         )
@@ -93,7 +92,7 @@ class RewardRollerTest {
     }
 
     @Test
-    fun amountPlaceholderSubstitutesRanges() {
+    fun `amount placeholder substitutes ranges`() {
         val out = RewardRoller.expandRandomAmounts("give %player% diamond %amount3-7% and %amount10-10%", Random(7))
         val match = Regex("""give %player% diamond (\d+) and (\d+)""").matchEntire(out)
         assertTrue(match != null, "Unexpected output: $out")

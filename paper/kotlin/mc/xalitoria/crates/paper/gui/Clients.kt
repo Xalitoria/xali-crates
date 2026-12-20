@@ -32,43 +32,34 @@ internal object Clients {
     private var getPlayerVersionMethod: Method? = null
 
     /** Whether [player] speaks a pre-1.17 protocol (< 755, i.e. 1.13–1.16.5). */
-    fun isLegacyInventoryClient(player: Player): Boolean {
-        val protocol = versionOf(player) ?: return false
-        return protocol < LEGACY_CLICK_PROTOCOL
-    }
+    fun isLegacyInventoryClient(player: Player): Boolean = versionOf(player)?.let { it < LEGACY_CLICK_PROTOCOL } == true
 
     /**
      * Whether [player] speaks a pre-1.21.5 protocol (< 770, i.e. 1.13–21.4 via ViaVersion/ViaBackwards).
      * Clients in this range need a debounced next-tick `player.updateInventory()` after cancelled GUI clicks so
      * translated component mismatches or missing `stateId` never leave ghost items on the cursor or hotbar.
      */
-    fun isPreHashedClickClient(player: Player): Boolean {
-        val protocol = versionOf(player) ?: return false
-        return protocol < HASHED_CLICK_PROTOCOL
-    }
+    fun isPreHashedClickClient(player: Player): Boolean = versionOf(player)?.let { it < HASHED_CLICK_PROTOCOL } == true
 
     private fun viaVersion(player: Player): Int? {
         if (!Bukkit.getPluginManager().isPluginEnabled("ViaVersion")) return null
         if (!viaResolved) {
             synchronized(this) {
                 if (!viaResolved) {
-                    runCatching {
-                        val viaClass = Class.forName("com.viaversion.viaversion.api.Via")
-                        val apiMethod = viaClass.getMethod("getAPI")
-                        val apiType = apiMethod.returnType
-                        getPlayerVersionMethod = apiType.getMethod("getPlayerVersion", UUID::class.java)
+                    try {
+                        val apiMethod = Class.forName("com.viaversion.viaversion.api.Via").getMethod("getAPI")
+                        getPlayerVersionMethod = apiMethod.returnType.getMethod("getPlayerVersion", UUID::class.java)
                         getApiMethod = apiMethod
-                    }
+                    } catch (_: Throwable) {}
                     viaResolved = true
                 }
             }
         }
         val apiMethod = getApiMethod ?: return null
         val versionMethod = getPlayerVersionMethod ?: return null
-        val protocol = runCatching {
+        return runCatching {
             val api = apiMethod.invoke(null) ?: return null
-            (versionMethod.invoke(api, player.uniqueId) as? Int)
-        }.getOrNull()
-        return protocol?.takeIf { it > 0 }
+            versionMethod.invoke(api, player.uniqueId) as? Int
+        }.getOrNull()?.takeIf { it > 0 }
     }
 }

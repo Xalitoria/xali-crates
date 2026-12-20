@@ -4,6 +4,7 @@
 import { h } from './dom.js'
 import { potionColor } from './potions.js'
 import { settings as assetSettings } from './assets.js'
+import { isPlainObject, safeText } from './util.js'
 
 export const settings = {
   /** Fallback texture base URL when the 3D model renderer cannot draw an item. Dynamically tracks `assetSettings.version`. */
@@ -25,7 +26,7 @@ function tile(label, seed) {
 }
 
 export function parts(material) {
-  const text = String(material ?? '').trim()
+  const text = safeText(material).trim()
   const colon = text.indexOf(':')
   if (colon < 0) return { prefix: null, id: text.toLowerCase() }
   const prefix = text.slice(0, colon).toLowerCase()
@@ -34,8 +35,11 @@ export function parts(material) {
 }
 
 export function potionSpec(item) {
-  const type = item['potion-type'] ?? null
-  const effects = (item.potion ?? []).map((e) => ({ type: e.type, amplifier: e.amplifier ?? 0 }))
+  if (!isPlainObject(item)) return null
+  const type = typeof item['potion-type'] === 'string' ? item['potion-type'] : null
+  const effects = (Array.isArray(item.potion) ? item.potion : [])
+    .filter((e) => isPlainObject(e) && typeof e.type === 'string')
+    .map((e) => ({ type: e.type, amplifier: typeof e.amplifier === 'number' && Number.isFinite(e.amplifier) ? e.amplifier : 0 }))
   return type || effects.length ? { type, effects } : null
 }
 
@@ -50,20 +54,21 @@ export const potionKey = (spec) => JSON.stringify(spec)
  * @returns {HTMLElement}
  */
 export function icon(item, scale = 3, ratio = 1, { contain = false } = {}) {
-  const material = String(item.material ?? '')
+  const safeItem = isPlainObject(item) ? item : {}
+  const material = safeText(safeItem.material)
   const { prefix, id } = parts(material)
   const label = (prefix ? prefix : id).replace(/_/g, ' ').split(' ').map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase()
   const slotPx = (16 * scale) / ratio
   const wrapper = h('span', { class: 'icon-wrap', style: `width:${slotPx}px;height:${slotPx}px` }, tile(label || '?', material || '?'))
-  const spec = potionSpec(item)
+  const spec = potionSpec(safeItem)
   const color = spec ? (settings.potionColors.get(potionKey(spec)) ?? potionColor(spec.type, spec.effects)) : null
   const known = { ...(settings.resolved.get(material) ?? {}), ...(color !== null ? { potionColor: color } : {}) }
   if (!material.includes('%') && settings.renderer) {
-    settings.renderer.render(item, known, scale).then((image) => {
+    settings.renderer.render(safeItem, known, scale).then((image) => {
       if (image) wrapper.replaceChildren(toCanvas(image, slotPx, ratio, contain))
-      else fallback(wrapper, material, prefix, id, item, known, slotPx)
+      else fallback(wrapper, material, prefix, id, safeItem, known, slotPx)
     })
-  } else fallback(wrapper, material, prefix, id, item, known, slotPx)
+  } else fallback(wrapper, material, prefix, id, safeItem, known, slotPx)
   return wrapper
 }
 
@@ -101,7 +106,7 @@ function isSafeTextureId(id) {
 function fallback(wrapper, material, prefix, id, item, known, slotPx) {
   const details = {
     material: known.material,
-    itemModel: item['item-model'] ?? known.itemModel,
+    itemModel: typeof item['item-model'] === 'string' ? item['item-model'] : known.itemModel,
     customModelData: typeof item.model === 'number' ? [item.model] : known.customModelData,
   }
   const sources = []

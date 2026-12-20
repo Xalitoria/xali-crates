@@ -21,6 +21,7 @@ import mc.xalitoria.crates.paper.gui.GuiGuard
 import mc.xalitoria.crates.paper.service.PlacedLookup
 import mc.xalitoria.crates.paper.service.WorldObjectBridge
 import org.bukkit.Location
+import org.bukkit.World
 import org.bukkit.block.BlockFace
 import org.bukkit.entity.Entity
 import org.bukkit.entity.ItemDisplay
@@ -109,11 +110,9 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
         }
         // Interaction, shulker, and ghast hitboxes have no barrier blocks; delegate to Nexo's entity hitbox raycast.
         val found = runCatching { NexoFurniture.findTargetFurniture(player) }.getOrNull()
-        if (found != null && !found.isDead && found.world == world) {
-            if (targetBlock == null || eye.distance(found.location) <= blockDist + 1.5) {
-                return found.location
-            }
-        }
+        if (found != null && !found.isDead && found.world == world &&
+            (targetBlock == null || eye.distance(found.location) <= blockDist + 1.5)
+        ) return found.location
         return null
     }
 
@@ -149,13 +148,8 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
     override fun removeAt(location: Location): Boolean {
         val world = location.world ?: return false
         return runCatching {
-            val base = findBaseEntity(location, world)
-            if (base != null) {
-                return@runCatching NexoFurniture.remove(base, null, Drop.emptyDrop())
-            }
-            if (NexoBlocks.isCustomBlock(location.block)) {
-                return@runCatching NexoBlocks.remove(location, null, Drop.emptyDrop())
-            }
+            findBaseEntity(location, world)?.let { return@runCatching NexoFurniture.remove(it, null, Drop.emptyDrop()) }
+            if (NexoBlocks.isCustomBlock(location.block)) return@runCatching NexoBlocks.remove(location, null, Drop.emptyDrop())
             false
         }.getOrDefault(false)
     }
@@ -181,16 +175,11 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
             event.isCancelled = true
             return
         }
-        if (action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) {
-            // Allow Nexo's break pipeline to fire so a sneaking admin can break and remove the crate.
-            return
-        }
+        // Allow Nexo's break pipeline to fire so a sneaking admin can break and remove the crate.
+        if (action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) return
         event.isCancelled = true
-        if (action == Action.RIGHT_CLICK_BLOCK) {
-            plugin.listeners.handlePlacedRightClick(player, placed)
-        } else {
-            plugin.listeners.handlePlacedLeftClick(player, placed)
-        }
+        if (action == Action.RIGHT_CLICK_BLOCK) plugin.listeners.handlePlacedRightClick(player, placed)
+        else plugin.listeners.handlePlacedLeftClick(player, placed)
     }
 
     /**
@@ -245,18 +234,19 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
             plugin.listeners.scheduleResync(player, sweep = true)
             return
         }
-        if (plugin.items.keyCrateIdOf(item) != null) {
-            event.isCancelled = true
-            return
-        }
-        if (findPlacedForBase(event.baseEntity, event.mechanic) != null) {
+        if (plugin.items.keyCrateIdOf(item) != null || findPlacedForBase(event.baseEntity, event.mechanic) != null) {
             event.isCancelled = true
             return
         }
         val crateId = plugin.items.crateIdOf(item) ?: return
-        if (!plugin.listeners.placeCrateFromItem(player, crateId, event.baseEntity.location, checkHeadroom = false)) {
-            event.isCancelled = true
-        }
+        if (!plugin.listeners.canPlaceCrateAt(player, crateId, event.baseEntity.location, checkHeadroom = false)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onFurniturePlaceMonitor(event: NexoFurniturePlaceEvent) {
+        val crateId = plugin.items.crateIdOf(event.itemInHand) ?: return
+        if (findPlacedForBase(event.baseEntity, event.mechanic) != null) return
+        plugin.listeners.registerPlacedCrateFromItem(event.player, crateId, event.baseEntity.location)
     }
 
     // ---- Custom block listeners
@@ -270,14 +260,12 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
             event.isCancelled = true
             return
         }
-        if (event.action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) {
-            return
-        }
+        if (event.action == Action.LEFT_CLICK_BLOCK && player.isSneaking && player.hasPermission(Permissions.ADMIN)) return
         event.isCancelled = true
-        if (event.action == Action.RIGHT_CLICK_BLOCK) {
-            plugin.listeners.handlePlacedRightClick(player, placed)
-        } else if (event.action == Action.LEFT_CLICK_BLOCK) {
-            plugin.listeners.handlePlacedLeftClick(player, placed)
+        when (event.action) {
+            Action.RIGHT_CLICK_BLOCK -> plugin.listeners.handlePlacedRightClick(player, placed)
+            Action.LEFT_CLICK_BLOCK -> plugin.listeners.handlePlacedLeftClick(player, placed)
+            else -> {}
         }
     }
 
@@ -300,7 +288,7 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
         plugin.listeners.handlePlacedBreak(event.player, placed)
     }
 
-    /** Registers physical crate items whose material is a Nexo custom block and blocks key/GUI/overlap placement. */
+    /** Pre-validates physical crate items whose material is a Nexo custom block and blocks key/GUI/overlap placement. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onBlockPlace(event: NexoBlockPlaceEvent) {
         val player = event.player
@@ -310,18 +298,19 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
             plugin.listeners.scheduleResync(player, sweep = true)
             return
         }
-        if (plugin.items.keyCrateIdOf(item) != null) {
-            event.isCancelled = true
-            return
-        }
-        if (plugin.placed.at(event.block.location) != null) {
+        if (plugin.items.keyCrateIdOf(item) != null || plugin.placed.at(event.block.location) != null) {
             event.isCancelled = true
             return
         }
         val crateId = plugin.items.crateIdOf(item) ?: return
-        if (!plugin.listeners.placeCrateFromItem(player, crateId, event.block.location, checkHeadroom = true)) {
-            event.isCancelled = true
-        }
+        if (!plugin.listeners.canPlaceCrateAt(player, crateId, event.block.location, checkHeadroom = true)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onBlockPlaceMonitor(event: NexoBlockPlaceEvent) {
+        val crateId = plugin.items.crateIdOf(event.itemInHand) ?: return
+        if (plugin.placed.at(event.block.location) != null) return
+        plugin.listeners.registerPlacedCrateFromItem(event.player, crateId, event.block.location)
     }
 
     // ---- Helpers
@@ -335,23 +324,18 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
         val basePos = BlockPos(worldName, baseLoc.blockX, baseLoc.blockY, baseLoc.blockZ)
         // Fast path: anchored furniture crates hit on basePos without computing or allocating barrier lists.
         lookup(basePos)?.let { return it }
-        val barriers = barrierPositions(base, worldName, mechanic)
-        if (barriers.isEmpty()) return null
-        return PlacedLookup.findInFurniture(basePos, barriers, lookup)
+        val positions = runCatching { IFurniturePacketManager.Companion.barrierHitboxLocationMap[base] }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?.map { BlockPos(worldName, it.blockX, it.blockY, it.blockZ) }
+            ?: (mechanic ?: runCatching { NexoFurniture.furnitureMechanic(base) }.getOrNull())
+                ?.let { runCatching { it.hitbox.barrierLocations(baseLoc, baseLoc.yaw) }.getOrNull() }
+                ?.map { BlockPos(worldName, it.blockX, it.blockY, it.blockZ) }
+            ?: return null
+        if (positions.isEmpty()) return null
+        return PlacedLookup.findInFurniture(basePos, positions, lookup)
     }
 
-    private fun barrierPositions(base: ItemDisplay, worldName: String, mechanic: FurnitureMechanic?): List<BlockPos> {
-        val cached = runCatching { IFurniturePacketManager.Companion.barrierHitboxLocationMap[base] }.getOrNull()
-        if (!cached.isNullOrEmpty()) {
-            return cached.map { BlockPos(worldName, it.blockX, it.blockY, it.blockZ) }
-        }
-        val resolved = mechanic ?: runCatching { NexoFurniture.furnitureMechanic(base) }.getOrNull() ?: return []
-        val computed = runCatching { resolved.hitbox.barrierLocations(base.location, base.location.yaw) }.getOrNull()
-            ?: return []
-        return computed.map { BlockPos(worldName, it.blockX, it.blockY, it.blockZ) }
-    }
-
-    private fun findBaseEntity(location: Location, world: org.bukkit.World): ItemDisplay? {
+    private fun findBaseEntity(location: Location, world: World): ItemDisplay? {
         runCatching { NexoFurniture.baseEntity(location) }.getOrNull()?.let { if (!it.isDead) return it }
         val bx = location.blockX
         val by = location.blockY
@@ -359,21 +343,16 @@ class NexoHook(private val plugin: XaliCrates) : WorldObjectBridge, Listener {
         val center = Location(world, bx + 0.5, by + 0.5, bz + 0.5)
         // Use a 0.55 radius so floor-placed ItemDisplays at (bx + 0.5, by + 0.0, bz + 0.5) are strictly inside
         // Minecraft's AABB intersection check (which uses strict inequality and misses exact 0.5 boundary entities).
-        return world.getNearbyEntitiesByType(ItemDisplay::class.java, center, 0.55)
-            .firstOrNull { candidate ->
-                !candidate.isDead &&
-                    candidate.location.let { it.blockX == bx && it.blockY == by && it.blockZ == bz } &&
-                    isNexoFurnitureEntity(candidate)
-            }
-    }
-
-    private fun isNexoFurnitureEntity(entity: ItemDisplay): Boolean {
-        if (runCatching { NexoFurniture.isFurniture(entity) }.getOrDefault(false)) return true
-        // Fallback before NexoItemsLoadedEvent finishes registering mechanics: persisted Nexo furniture entities
-        // always carry Nexo's furniture PDC key on the ItemDisplay itself.
-        val pdc = entity.persistentDataContainer
-        return runCatching {
-            pdc.has(FurnitureMechanic.FURNITURE_KEY) || pdc.has(FurnitureMechanic.INVALID_FURNITURE_KEY)
-        }.getOrDefault(false)
+        return world.getNearbyEntitiesByType(ItemDisplay::class.java, center, 0.55).firstOrNull { candidate ->
+            !candidate.isDead &&
+                candidate.location.let { it.blockX == bx && it.blockY == by && it.blockZ == bz } &&
+                (runCatching { NexoFurniture.isFurniture(candidate) }.getOrDefault(false) ||
+                    // Fallback before NexoItemsLoadedEvent finishes registering mechanics: persisted Nexo furniture
+                    // entities always carry Nexo's furniture PDC key on the ItemDisplay itself.
+                    runCatching {
+                        val pdc = candidate.persistentDataContainer
+                        pdc.has(FurnitureMechanic.FURNITURE_KEY) || pdc.has(FurnitureMechanic.INVALID_FURNITURE_KEY)
+                    }.getOrDefault(false))
+        }
     }
 }

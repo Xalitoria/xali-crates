@@ -7,6 +7,7 @@
 //   - PAPI bridge:   <papi:placeholder>, <placeholderapi:placeholder>
 
 import { DEFAULT_FONT } from './fonts.js'
+import { safeText } from './util.js'
 
 const catalogLookupCache = new WeakMap()
 
@@ -45,7 +46,8 @@ function catalogIndexOf(catalog) {
  */
 export function expandPlaceholders(text, catalog = [], fontIndex = null) {
   if (!text) return ''
-  let result = String(text)
+  let result = safeText(text)
+  if (!result) return ''
 
   // 1. PlaceholderAPI & ItemsAdder shift variants -> canonical `<shift:N>` (handled natively in mctext.js + text.js)
   result = result.replace(/%(?:nexo|oraxen)_shift_(-?\d+)%/gi, '<shift:$1>')

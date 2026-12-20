@@ -215,12 +215,8 @@ object RewardRoller {
     private fun remainingWins(reward: NamedReward, context: RollContext): Int {
         val cfg = reward.config
         var rem = Int.MAX_VALUE
-        if (cfg.maxWins > 0) {
-            rem = minOf(rem, (cfg.maxWins - (context.playerWins[reward.id] ?: 0)).coerceAtLeast(0))
-        }
-        if (cfg.globalMaxWins > 0) {
-            rem = minOf(rem, (cfg.globalMaxWins - (context.globalWins[reward.id] ?: 0)).coerceAtLeast(0))
-        }
+        if (cfg.maxWins > 0) rem = minOf(rem, (cfg.maxWins - (context.playerWins[reward.id] ?: 0)).coerceAtLeast(0))
+        if (cfg.globalMaxWins > 0) rem = minOf(rem, (cfg.globalMaxWins - (context.globalWins[reward.id] ?: 0)).coerceAtLeast(0))
         return rem
     }
 
@@ -269,9 +265,7 @@ object RewardRoller {
         bonus: Boolean = false,
     ): NamedReward? {
         val compiledPool = compiled(crate)
-        if (context === RollContext.DEFAULT && previous.isEmpty() && !bonus) {
-            return compiledPool.pickUnfiltered(random)
-        }
+        if (context === RollContext.DEFAULT && previous.isEmpty() && !bonus) return compiledPool.pickUnfiltered(random)
         val pool = compiledPool.rollable
         if (pool.isEmpty()) return null
         val counts = HashMap<String, Int>(previous.size * 2)
@@ -335,21 +329,18 @@ object RewardRoller {
     ): List<NamedReward> {
         val picked = ArrayList<NamedReward>()
         val running = ArrayList<NamedReward>(alreadyWon)
-        val baseCount = crate.opening.rewardCount.coerceAtLeast(1)
-        repeat(baseCount) {
+        repeat(crate.opening.rewardCount.coerceAtLeast(1)) {
             val next = roll(crate, running, random, context, bonus = false) ?: return@repeat
             picked.add(next)
             running.add(next)
         }
-        val bonusCount = countBonus(crate.opening.bonusChances, crate.opening.bonusMode, random)
-        repeat(bonusCount) {
+        repeat(countBonus(crate.opening.bonusChances, crate.opening.bonusMode, random)) {
             val next = roll(crate, running, random, context, bonus = true) ?: return@repeat
             picked.add(next)
             running.add(next)
         }
         for (g in guaranteed(crate, context)) {
-            val pendingCount = running.count { it.id == g.id }
-            if (withinWinCaps(g, context, pendingCount)) {
+            if (withinWinCaps(g, context, running.count { it.id == g.id })) {
                 picked.add(g)
                 running.add(g)
             }
@@ -387,7 +378,6 @@ object RewardRoller {
             val b = match.groupValues[2].toIntOrNull() ?: return@replace match.value
             val low = minOf(a, b)
             val high = maxOf(a, b)
-            val picked = if (low == high) low else random.nextInt(low, high + 1)
-            picked.toString()
+            (if (low == high) low else random.nextInt(low, high + 1)).toString()
         }
 }

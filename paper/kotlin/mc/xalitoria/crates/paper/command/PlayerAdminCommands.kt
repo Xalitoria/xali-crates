@@ -2,12 +2,15 @@ package mc.xalitoria.crates.paper.command
 
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.xalitoria.util.bukkit.runOwned
-import com.xalitoria.util.bukkit.runTask
 import com.xalitoria.util.message.fail
 import com.xalitoria.util.message.send
+import com.xalitoria.util.paper.runOwned
+import com.xalitoria.util.paper.runTask
+import com.xalitoria.util.paper.suggestLastToken
+import com.xalitoria.util.strings.verbatim
 import io.papermc.paper.command.brigadier.CommandSourceStack
-import io.papermc.paper.command.brigadier.Commands
+import io.papermc.paper.command.brigadier.Commands.argument
+import io.papermc.paper.command.brigadier.Commands.literal
 import kotlinx.coroutines.launch
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.data.constants.Permissions
@@ -93,7 +96,7 @@ internal data class HoldingOptions(
                     isCrate = isCrate ?: false,
                     virtual = virtual ?: false,
                     silent = silent,
-                ),
+                )
             )
         }
 
@@ -151,64 +154,40 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
     }
 
     private fun holdingNode(verb: String, isGive: Boolean): LiteralArgumentBuilder<CommandSourceStack> =
-        Commands.literal(verb)
+        literal(verb)
             .permission(if (isGive) Permissions.ADMIN_GIVE else Permissions.ADMIN_TAKE)
-            .then(
-                playerOrAllArg().then(
-                    crateArg()
-                        .executes { run(it) { sender -> handleHolding(sender, str(it, "player"), str(it, "crate"), "", isGive) } }
-                        .then(
-                            Commands.argument("options", StringArgumentType.greedyString())
-                                .suggests { ctx, b ->
-                                    val firstArg = runCatching { str(ctx, "crate") }.getOrDefault("")
-                                    b.suggestLastToken { prior -> HoldingOptions.suggestions(firstArg, prior, plugin.crates.keys) }
-                                }
-                                .executes {
-                                    run(it) { sender ->
-                                        handleHolding(sender, str(it, "player"), str(it, "crate"), str(it, "options"), isGive)
-                                    }
-                                },
-                        ),
-                ),
+            .then(playerOrAllArg()
+                .then(crateArg()
+                    .executor { handleHolding(it, str("player"), str("crate"), "", isGive) }
+                    .then(argument("options", StringArgumentType.greedyString())
+                        .suggests { ctx, b ->
+                            val firstArg = runCatching { ctx.str("crate") }.getOrDefault("")
+                            b.suggestLastToken { prior -> HoldingOptions.suggestions(firstArg, prior, plugin.crates.keys) }
+                        }
+                        .executor { handleHolding(it, str("player"), str("crate"), str("options"), isGive) }
+                    )
+                )
             )
 
     // ---- Handlers
 
     private fun handleHolding(sender: CommandSender, targetArg: String, firstArg: String, rawOptions: String, isGive: Boolean) {
         val opts = when (val parsed = HoldingOptions.parse(firstArg, rawOptions, plugin.crates.keys)) {
-            is HoldingOptions.Result.Invalid -> {
-                sender fail parsed.message
-                return
-            }
+            is HoldingOptions.Result.Invalid -> return sender fail parsed.message.verbatim()
             is HoldingOptions.Result.Ok -> parsed.options
         }
         val id = opts.crateId.lowercase()
-        val crate = plugin.crates[id] ?: run {
-            sender fail msg.commands.unknownCrate(plugin.filler, opts.crateId)
-            return
-        }
-        if (!opts.virtual && opts.amount > MAX_PHYSICAL) {
-            sender fail msg.admin.tooManyPhysical(plugin.filler, MAX_PHYSICAL)
-            return
-        }
+        val crate = plugin.crates[id] ?: return sender fail msg.commands.unknownCrate(plugin.filler, opts.crateId)
+        if (!opts.virtual && opts.amount > MAX_PHYSICAL) return sender fail msg.admin.tooManyPhysical(plugin.filler, MAX_PHYSICAL)
         val crateDisplay = plugin.displayNameOf(id, crate)
         val kindWord = if (opts.virtual) "virtual" else "physical"
 
-        if (targetArg.equals("all", ignoreCase = true)) {
-            applyAll(sender, id, crateDisplay, opts, isGive, kindWord)
-            return
-        }
+        if (targetArg.equals("all", ignoreCase = true)) return applyAll(sender, id, crateDisplay, opts, isGive, kindWord)
 
-        val resolved = resolveOffline(targetArg) ?: run {
-            sender fail msg.commands.playerNotFound(plugin.filler, targetArg)
-            return
-        }
-        val online = Bukkit.getPlayer(resolved.first)
-        if (!opts.virtual && online == null) {
-            sender fail msg.admin.offlineNeedsVirtual(plugin.filler, resolved.second)
-            return
-        }
-        applyOne(resolved.first, resolved.second, online, id, crateDisplay, opts, isGive, kindWord, sender)
+        val [uuid, name] = resolveOffline(targetArg) ?: return sender fail msg.commands.playerNotFound(plugin.filler, targetArg)
+        val online = Bukkit.getPlayer(uuid)
+        if (!opts.virtual && online == null) return sender fail msg.admin.offlineNeedsVirtual(plugin.filler, name)
+        applyOne(uuid, name, online, id, crateDisplay, opts, isGive, kindWord, sender)
     }
 
     private fun applyAll(
@@ -220,10 +199,7 @@ internal class PlayerAdminCommands(plugin: XaliCrates) : CommandGroup(plugin) {
         kindWord: String,
     ) {
         val online = Bukkit.getOnlinePlayers().toList()
-        if (online.isEmpty()) {
-            sender fail msg.commands.noOnlinePlayers
-            return
-        }
+        if (online.isEmpty()) return sender fail msg.commands.noOnlinePlayers
         plugin.scope.launch {
             var total = 0
             var affected = 0

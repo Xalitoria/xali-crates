@@ -3,6 +3,7 @@
 
 import { nineSlice } from './ninepatch.js'
 import { flagOf } from './dynamic.js'
+import { isPlainObject, safeText } from './util.js'
 
 const RARITY = { COMMON: '#ffffff', UNCOMMON: '#ffff55', RARE: '#55ffff', EPIC: '#ff55ff' }
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
@@ -12,7 +13,7 @@ const CURSES = new Set(['binding_curse', 'vanishing_curse'])
 
 /** The level as the game writes it: roman numerals up to 10, a number beyond. */
 export function level(value) {
-  return ROMAN[value] ?? String(value)
+  return (typeof value === 'number' && ROMAN[value]) || safeText(value)
 }
 
 /**
@@ -23,20 +24,32 @@ export function level(value) {
  * @param {{itemName?: string}} [known]
  */
 export function tooltipLines(item, lang, known = {}) {
+  if (!isPlainObject(item)) return []
   if (flagOf(item['hide-tooltip'], false) === true) return []
-  const material = String(item.material ?? '').replace(/^minecraft:/, '')
+  const safeLang = isPlainObject(lang) ? lang : {}
+  const material = safeText(item.material).replace(/^minecraft:/, '')
   const base = material.includes(':') ? null : material
-  const fallback = lang[`item.minecraft.${base}`] ?? lang[`block.minecraft.${base}`] ?? known.itemName ?? material
-  const lines = [{ text: item.name ?? item['item-name'] ?? fallback, color: RARITY[item.rarity] ?? '#ffffff' }]
-  const hidden = new Set((item.hide ?? []).map((h) => h.replace(/^minecraft:/, '')))
+  const knownName = typeof known?.itemName === 'string' ? known.itemName : undefined
+  const fallback = safeLang[`item.minecraft.${base}`] ?? safeLang[`block.minecraft.${base}`] ?? knownName ?? material
+  const titleText = typeof item.name === 'string' ? item.name : typeof item['item-name'] === 'string' ? item['item-name'] : fallback
+  const rarityColor = typeof item.rarity === 'string' && Object.hasOwn(RARITY, item.rarity) ? RARITY[item.rarity] : '#ffffff'
+  const lines = [{ text: titleText, color: rarityColor }]
+  const hidden = new Set((Array.isArray(item.hide) ? item.hide : []).filter((h) => typeof h === 'string').map((h) => h.replace(/^minecraft:/, '')))
   if (!hidden.has('enchantments')) {
-    for (const [key, value] of Object.entries({ ...item.enchants, ...item['stored-enchants'] })) {
+    const enchants = {
+      ...(isPlainObject(item.enchants) ? item.enchants : {}),
+      ...(isPlainObject(item['stored-enchants']) ? item['stored-enchants'] : {}),
+    }
+    for (const [key, value] of Object.entries(enchants)) {
+      if (typeof value !== 'number' && typeof value !== 'string') continue
       const id = key.replace(/^minecraft:/, '')
-      const name = lang[`enchantment.minecraft.${id}`] ?? id
+      const name = safeLang[`enchantment.minecraft.${id}`] ?? id
       lines.push({ text: SINGLE.has(id) && value === 1 ? name : `${name} ${level(value)}`, color: CURSES.has(id) ? '#ff5555' : '#aaaaaa' })
     }
   }
-  for (const text of item.lore ?? []) lines.push({ text, color: '#aa00aa' })
+  for (const text of Array.isArray(item.lore) ? item.lore : []) {
+    if (typeof text === 'string') lines.push({ text, color: '#aa00aa' })
+  }
   if (flagOf(item.unbreakable, false) === true && !hidden.has('unbreakable')) lines.push({ text: 'Unbreakable', color: '#5555ff' })
   return lines
 }

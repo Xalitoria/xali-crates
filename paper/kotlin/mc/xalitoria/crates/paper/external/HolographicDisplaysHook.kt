@@ -38,6 +38,6 @@ internal class HolographicDisplaysHook(plugin: XaliCrates) : HologramBackend {
     }
 
     override fun close() {
-        runCatching { api.deleteHolograms() }
+        try { api.deleteHolograms() } catch (_: Throwable) {}
     }
 }

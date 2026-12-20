@@ -64,16 +64,17 @@ class OptimizationsTest {
     // ---- RewardRoller CompiledPool & binary search
 
     @Test
-    fun compiledPoolBinarySearchMatchesConfiguredProbabilities() {
+    fun `compiled pool binary search matches configured probabilities`() {
         val crate = CrateConfig(
             rewards = mapOf(
-                "common" to RewardConfig(weight = 70.0, displayItem = CrateItem("coal")),
+                "common"   to RewardConfig(weight = 70.0, displayItem = CrateItem("coal")),
                 "uncommon" to RewardConfig(weight = 25.0, displayItem = CrateItem("iron_ingot")),
-                "rare" to RewardConfig(weight = 4.5, displayItem = CrateItem("diamond")),
-                "mythic" to RewardConfig(weight = 0.5, displayItem = CrateItem("nether_star")),
-                "bonus" to RewardConfig(weight = 50.0, guaranteed = true, displayItem = CrateItem("apple")),
+                "rare"     to RewardConfig(weight = 4.5, displayItem = CrateItem("diamond")),
+                "mythic"   to RewardConfig(weight = 0.5, displayItem = CrateItem("nether_star")),
+
+                "bonus"    to RewardConfig(weight = 50.0, guaranteed = true, displayItem = CrateItem("apple")),
                 "fallback" to RewardConfig(weight = 50.0, fallbackOnly = true, displayItem = CrateItem("stick")),
-                "zero" to RewardConfig(weight = 0.0, displayItem = CrateItem("dirt")),
+                "zero"     to RewardConfig(weight = 0.0, displayItem = CrateItem("dirt")),
             ),
         )
         assertEquals(100.0, RewardRoller.totalWeight(crate), 1e-9)
@@ -95,31 +96,32 @@ class OptimizationsTest {
         assertEquals(null, counts["bonus"])
         assertEquals(null, counts["fallback"])
         assertEquals(null, counts["zero"])
-        for ([id, expectedPct] in mapOf("common" to 70.0, "uncommon" to 25.0, "rare" to 4.5, "mythic" to 0.5)) {
+        for ([id, expectedPct] in mapOf(
+            "common"   to 70.0,
+            "uncommon" to 25.0,
+            "rare"     to 4.5,
+            "mythic"   to 0.5,
+        )) {
             val actualPct = (counts[id] ?: 0) * 100.0 / trials
             assertTrue(abs(actualPct - expectedPct) < 0.8, "$id expected ~$expectedPct% got $actualPct%")
         }
     }
 
     @Test
-    fun compiledPoolHandlesEmptyExhaustedRepeatAndEditedCrateConfigs() {
+    fun `compiled pool handles empty exhausted repeat and edited crate configs`() {
         val empty = CrateConfig(rewards = emptyMap())
         assertNull(RewardRoller.roll(empty))
         assertEquals(0.0, RewardRoller.totalWeight(empty))
 
-        val one = CrateConfig(
-            rewards = mapOf(
-                "only" to RewardConfig(weight = 10.0, displayItem = CrateItem("diamond"), repeat = RepeatConfig(chance = 0.0, max = 0)),
-            ),
-        )
+        val one = CrateConfig(rewards = mapOf(
+            "only" to RewardConfig(weight = 10.0, displayItem = CrateItem("diamond"), repeat = RepeatConfig(chance = 0.0, max = 0)),
+        ))
         // When every candidate is filtered out by repeat rules, roll falls back to unfiltered pick.
         val prev = [NamedReward("only", one.rewards.getValue("only"))]
         assertEquals("only", RewardRoller.roll(one, previous = prev, random = Random(1))?.id)
 
         // An edited copy of a crate gets its own compiled weights and probabilities.
-        val edited = one.copy(
-            rewards = one.rewards + ("second" to RewardConfig(weight = 30.0, displayItem = CrateItem("emerald"))),
-        )
+        val edited = one.copy(rewards = one.rewards + ("second" to RewardConfig(weight = 30.0, displayItem = CrateItem("emerald"))))
         assertEquals(100.0, RewardRoller.probabilityPercent(one, "only"), 1e-9)
         assertEquals(25.0, RewardRoller.probabilityPercent(edited, "only"), 1e-9)
         assertEquals(75.0, RewardRoller.probabilityPercent(edited, "second"), 1e-9)
@@ -128,7 +130,7 @@ class OptimizationsTest {
     // ---- PhysicalKeyRepository batch & chunked operations
 
     @Test
-    fun batchSpendHandlesSameTimestampAlreadyUsedKeyWithoutMisclassifying() = runBlocking<Unit> {
+    fun `batch spend handles same timestamp already used key without misclassifying`() = runBlocking<Unit> {
         val [usedEarlier, stillActive] = PhysicalKeyRepository.issue("starter", steve, "test", 2, now = 1000L)
         val sameNow = 5000L
 
@@ -144,7 +146,7 @@ class OptimizationsTest {
     }
 
     @Test
-    fun batchSpendPreservesOrderAndRejectionReasonsAcrossMixedKeys() = runBlocking<Unit> {
+    fun `batch spend preserves order and rejection reasons across mixed keys`() = runBlocking<Unit> {
         val [active1, active2, alreadyUsed, revoked] = PhysicalKeyRepository.issue("starter", steve, "test", 4)
         val [otherCrate] = PhysicalKeyRepository.issue("legendary", steve, "test", 1)
         val forged = UUID.randomUUID()
@@ -165,7 +167,7 @@ class OptimizationsTest {
     }
 
     @Test
-    fun batchSpendRestoreAndConvertChunkCleanlyBeyond500Serials() = runBlocking<Unit> {
+    fun `batch spend restore and convert chunk cleanly beyond 500 serials`() = runBlocking<Unit> {
         val serials = PhysicalKeyRepository.issue("starter", steve, "test", 620)
         assertEquals(620, serials.size)
 
@@ -193,7 +195,7 @@ class OptimizationsTest {
     // ---- History pruning & cooldown purge
 
     @Test
-    fun historyPruningSelectsOnlyIdsAndIsolatesPerPlayer() = runBlocking<Unit> {
+    fun `history pruning selects only ids and isolates per-player`() = runBlocking<Unit> {
         repeat(12) { i ->
             HistoryRepository.record(steve.id, "Steve", "starter", ["s$i"], openedAt = 1000L + i, virtual = false, maxPerPlayer = 4)
         }
@@ -208,7 +210,7 @@ class OptimizationsTest {
     }
 
     @Test
-    fun cooldownPurgeExpiredDeletesOnlyStaleRows() = runBlocking<Unit> {
+    fun `cooldown purge expired deletes only stale rows`() = runBlocking<Unit> {
         val now = 100_000L
         CooldownRepository.set(steve.id, "starter", "", now - 1L)
         CooldownRepository.set(steve.id, "starter", "world:1:2:3", now)
@@ -248,7 +250,7 @@ class OptimizationsTest {
     }
 
     @Test
-    fun packetHologramLinesUsesUpdateAllOnceAndSkipsWhenEmpty() {
+    fun `packet hologram lines uses update all once and skips when empty`() {
         var updateAllCalls = 0
         var lastBatchSize = 0
         var singleUpdateCalls = 0
@@ -303,7 +305,7 @@ class OptimizationsTest {
     // ---- EditorApi precompiled BYTE_RANGE parser
 
     @Test
-    fun editorApiByteRangeHandlesValidBoundedOpenAndInvalidHeaders() {
+    fun `editor API byte range handles valid bounded open and invalid headers`() {
         assertEquals(0L..99L, EditorApi.byteRange("bytes=0-99", 500))
         assertEquals(100L..499L, EditorApi.byteRange("bytes=100-", 500))
         assertEquals(0L..499L, EditorApi.byteRange("bytes=0-99999", 500))

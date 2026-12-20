@@ -1,6 +1,6 @@
 package mc.xalitoria.crates.paper.external
 
-import com.xalitoria.util.bukkit.runTask
+import com.xalitoria.util.paper.runTask
 import com.xalitoria.util.message.toComponent
 import mc.xalitoria.crates.paper.XaliCrates
 import mc.xalitoria.crates.paper.api.ApiSnapshots
@@ -18,12 +18,10 @@ import net.xalitoria.menu.MenuContext
 import net.xalitoria.menu.XaliMenuApi
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
+import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.io.path.createDirectories
-import kotlin.io.path.exists
-import kotlin.io.path.writeText
 
 /**
  * XaliMenu integration (required dependency).
@@ -40,7 +38,11 @@ class MenuHook(private val plugin: XaliCrates) {
             plugin,
             CATALOG_CRATES,
             CRATES_VALUES,
-            mapOf("multi-crate" to "all-crates", "enabled-only" to "true", "owned-only" to "false"),
+            mapOf(
+                "multi-crate"  to "all-crates",
+                "enabled-only" to "true",
+                "owned-only"   to "false",
+            ),
         ) { settings ->
             CratesCatalog(
                 plugin = plugin,
@@ -61,20 +63,10 @@ class MenuHook(private val plugin: XaliCrates) {
                 includeFallback = settings.boolean("include-fallback", false),
             )
         }
-        api.registerCatalog(
-            plugin,
-            CATALOG_KEYS,
-            KEYS_VALUES,
-            mapOf("only-owned" to "false"),
-        ) { settings ->
+        api.registerCatalog(plugin, CATALOG_KEYS, KEYS_VALUES, mapOf("only-owned" to "false")) { settings ->
             KeysCatalog(plugin = plugin, onlyOwned = settings.boolean("only-owned", false))
         }
-        api.registerCatalog(
-            plugin,
-            CATALOG_HISTORY,
-            HISTORY_VALUES,
-            mapOf("limit" to "28"),
-        ) { settings ->
+        api.registerCatalog(plugin, CATALOG_HISTORY, HISTORY_VALUES, mapOf("limit" to "28")) { settings ->
             HistoryCatalog(plugin = plugin, limit = settings.int("limit", 28))
         }
 
@@ -86,18 +78,10 @@ class MenuHook(private val plugin: XaliCrates) {
                 virtual = settings.boolean("virtual", true),
             )
         }
-        api.registerAction(plugin, ACTION_PREVIEW) { settings ->
-            PreviewCrateAction(plugin, settings.requireString("crate"))
-        }
-        api.registerAction(plugin, ACTION_CLAIM_KEY) { settings ->
-            ClaimKeyAction(plugin, settings.string("crate", ""), settings.int("amount", 1))
-        }
-        api.registerAction(plugin, ACTION_DEPOSIT_KEY) { settings ->
-            DepositKeyAction(plugin, settings.string("crate", ""), settings.int("amount", 1))
-        }
-        api.registerAction(plugin, ACTION_TOGGLE_LUCKY) {
-            ToggleLuckyAction(plugin)
-        }
+        api.registerAction(plugin, ACTION_PREVIEW) { PreviewCrateAction(plugin, it.requireString("crate")) }
+        api.registerAction(plugin, ACTION_CLAIM_KEY) { ClaimKeyAction(plugin, it.string("crate", ""), it.int("amount", 1)) }
+        api.registerAction(plugin, ACTION_DEPOSIT_KEY) { DepositKeyAction(plugin, it.string("crate", ""), it.int("amount", 1)) }
+        api.registerAction(plugin, ACTION_TOGGLE_LUCKY) { ToggleLuckyAction(plugin) }
 
         api.registerCondition(plugin, COND_HAS_KEY) { settings ->
             HasKeyCondition(
@@ -108,12 +92,8 @@ class MenuHook(private val plugin: XaliCrates) {
                 physicalOnly = settings.boolean("physical-only", false),
             )
         }
-        api.registerCondition(plugin, COND_CAN_OPEN) { settings ->
-            CanOpenCondition(plugin, settings.requireString("crate"))
-        }
-        api.registerCondition(plugin, COND_ON_COOLDOWN) { settings ->
-            OnCooldownCondition(plugin, settings.requireString("crate"))
-        }
+        api.registerCondition(plugin, COND_CAN_OPEN) { CanOpenCondition(plugin, it.requireString("crate")) }
+        api.registerCondition(plugin, COND_ON_COOLDOWN) { OnCooldownCondition(plugin, it.requireString("crate")) }
 
         api.registerItemSource(plugin, CratesItemSource(plugin))
     }
@@ -121,7 +101,7 @@ class MenuHook(private val plugin: XaliCrates) {
     val loadedMenus: Set<String> get() = api.menus
 
     /** The folder XaliCrates keeps its own menus in, which XaliMenu reads as the namespace [NAMESPACE]. */
-    val menuFolder: java.nio.file.Path get() = plugin.dataPath.resolve("menus")
+    val menuFolder: Path get() = plugin.dataPath.resolve("menus")
 
     /**
      * The id of the menu a config names: an id that is loaded as it is written (a menu of the server's own, or `xalicrates:history`), else the
@@ -144,8 +124,8 @@ class MenuHook(private val plugin: XaliCrates) {
     /** `/crates` opens the hub menu, which takes no arguments; a multi-crate opens its own menu with its id as the argument. */
     fun openCratesHub(player: Player, multiCrateId: String? = null): Boolean {
         if (multiCrateId == null) return open(player, plugin.config.data.menus.crates)
-        val crateMenu = plugin.crates[multiCrateId.lowercase()]?.menus?.multiCrate
-        val menuName = crateMenu?.takeIf { it.isNotBlank() } ?: plugin.config.data.menus.multi
+        val menuName = plugin.crates[multiCrateId.lowercase()]?.menus?.multiCrate?.takeIf { it.isNotBlank() }
+            ?: plugin.config.data.menus.multi
         return open(player, menuName, [multiCrateId])
     }
 
@@ -204,13 +184,9 @@ class MenuHook(private val plugin: XaliCrates) {
     ) : Catalog {
         override fun elements(ctx: MenuContext): List<Map<String, String>> {
             val resolvedMulti = ctx.parse(multiCrateId).lowercase()
-            val ids = if (resolvedMulti.isNotBlank()) {
-                plugin.crates[resolvedMulti]?.multiCrate?.crates?.map { it.lowercase() }
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: plugin.crates.entries.filter { !it.value.isMultiCrate }.map { it.key }
-            } else {
-                plugin.crates.entries.filter { !it.value.isMultiCrate }.map { it.key }
-            }
+            val ids = resolvedMulti.takeIf { it.isNotBlank() }
+                ?.let { plugin.crates[it]?.multiCrate?.crates?.map(String::lowercase)?.takeIf(List<String>::isNotEmpty) }
+                ?: plugin.crates.entries.filter { !it.value.isMultiCrate }.map { it.key }
             val physicalByCrate = plugin.keys.countAllPhysicalKeys(ctx.player)
             return ids.mapNotNull { id ->
                 val crate = plugin.crates[id] ?: return@mapNotNull null
@@ -219,19 +195,17 @@ class MenuHook(private val plugin: XaliCrates) {
                 val physical = physicalByCrate[id] ?: 0
                 val totalKeys = balance.keys + physical
                 if (ownedOnly && totalKeys <= 0 && balance.crates <= 0) return@mapNotNull null
-                val cooldownSec = plugin.openService.remainingCooldownSeconds(ctx.player, id, null)
-                val canOpen = plugin.openService.canOpenNow(ctx.player, id)
                 mapOf(
-                    "id" to id,
-                    "name" to PlayerPlaceholders.apply(ctx.player, plugin.displayNameOf(id, crate)),
+                    "id"       to id,
+                    "name"     to PlayerPlaceholders.apply(ctx.player, plugin.displayNameOf(id, crate)),
                     "material" to "xalicrates:crate/$id",
-                    "keys" to balance.keys.toString(),
+                    "keys"          to balance.keys.toString(),
                     "physical_keys" to physical.toString(),
-                    "total_keys" to totalKeys.toString(),
-                    "crates" to balance.crates.toString(),
-                    "cost" to crate.cost.amount.toString(),
-                    "cooldown" to cooldownSec.toString(),
-                    "can_open" to canOpen.toString(),
+                    "total_keys"    to totalKeys.toString(),
+                    "crates"        to balance.crates.toString(),
+                    "cost"         to crate.cost.amount.toString(),
+                    "cooldown"     to plugin.openService.remainingCooldownSeconds(ctx.player, id, null).toString(),
+                    "can_open"     to plugin.openService.canOpenNow(ctx.player, id).toString(),
                     "reward_count" to crate.rewards.count { !it.value.fallbackOnly }.toString(),
                 )
             }
@@ -263,22 +237,22 @@ class MenuHook(private val plugin: XaliCrates) {
                         rollCtx = rollCtx,
                     )
                     mapOf(
-                        "id" to rewardId,
-                        "crate" to crateId,
-                        "name" to PlayerPlaceholders.apply(ctx.player, values.displayName),
+                        "id"       to rewardId,
+                        "crate"    to crateId,
+                        "name"     to PlayerPlaceholders.apply(ctx.player, values.displayName),
                         "material" to "xalicrates:reward/$crateId/$rewardId",
-                        "chance" to values.chance,
+                        "chance"      to values.chance,
                         "base_chance" to values.baseChance,
-                        "weight" to values.weight,
-                        "rarity" to values.rarityId,
+                        "weight"      to values.weight,
+                        "rarity"      to values.rarityId,
                         "rarity_name" to values.rarityDisplay,
-                        "guaranteed" to values.guaranteed.toString(),
-                        "wins" to values.wins.toString(),
-                        "max_wins" to values.maxWins.toString(),
-                        "remaining_wins" to values.remainingWins,
-                        "global_wins" to values.globalWins.toString(),
+                        "guaranteed"  to values.guaranteed.toString(),
+                        "wins"            to values.wins.toString(),
+                        "max_wins"        to values.maxWins.toString(),
+                        "remaining_wins"  to values.remainingWins,
+                        "global_wins"     to values.globalWins.toString(),
                         "global_max_wins" to values.globalMaxWins.toString(),
-                        "obtainable" to values.obtainable.toString(),
+                        "obtainable"      to values.obtainable.toString(),
                     )
                 }
         }
@@ -297,12 +271,12 @@ class MenuHook(private val plugin: XaliCrates) {
                     val physical = physicalByCrate[id] ?: 0
                     if (onlyOwned && bal.keys <= 0 && physical <= 0 && bal.crates <= 0) return@mapNotNull null
                     mapOf(
-                        "id" to id,
-                        "name" to PlayerPlaceholders.apply(ctx.player, plugin.displayNameOf(id, crate)),
+                        "id"       to id,
+                        "name"     to PlayerPlaceholders.apply(ctx.player, plugin.displayNameOf(id, crate)),
                         "material" to "xalicrates:key/$id",
-                        "keys" to bal.keys.toString(),
+                        "keys"          to bal.keys.toString(),
                         "physical_keys" to physical.toString(),
-                        "crates" to bal.crates.toString(),
+                        "crates"        to bal.crates.toString(),
                     )
                 }
         }
@@ -313,10 +287,10 @@ class MenuHook(private val plugin: XaliCrates) {
         override fun elements(ctx: MenuContext): List<Map<String, String>> =
             plugin.openService.cachedHistory(ctx.player.uniqueId).take(limit).map { entry ->
                 mapOf(
-                    "crate" to entry.crateId,
-                    "rewards" to entry.rewards.joinToString(", "),
-                    "time" to formatter.format(Instant.ofEpochMilli(entry.openedAt)),
-                    "virtual" to entry.virtual.toString(),
+                    "crate"    to entry.crateId,
+                    "rewards"  to entry.rewards.joinToString(),
+                    "time"     to formatter.format(Instant.ofEpochMilli(entry.openedAt)),
+                    "virtual"  to entry.virtual.toString(),
                     "material" to "xalicrates:crate/${entry.crateId}",
                 )
             }
@@ -446,52 +420,52 @@ class MenuHook(private val plugin: XaliCrates) {
         const val COND_ON_COOLDOWN = "xalicrates:on-cooldown"
 
         private val CRATES_VALUES = mapOf(
-            "id" to "starter",
-            "name" to "Starter Crate",
+            "id"       to "starter",
+            "name"     to "Starter Crate",
             "material" to "chest",
-            "keys" to "3",
+            "keys"          to "3",
             "physical_keys" to "1",
-            "total_keys" to "4",
-            "crates" to "0",
-            "cost" to "0.0",
-            "cooldown" to "0",
-            "can_open" to "true",
+            "total_keys"    to "4",
+            "crates"        to "0",
+            "cost"         to "0.0",
+            "cooldown"     to "0",
+            "can_open"     to "true",
             "reward_count" to "8",
         )
 
         private val REWARDS_VALUES = mapOf(
-            "id" to "diamonds",
-            "crate" to "starter",
-            "name" to "3x Diamonds",
+            "id"       to "diamonds",
+            "crate"    to "starter",
+            "name"     to "3x Diamonds",
             "material" to "diamond",
-            "chance" to "25",
+            "chance"      to "25",
             "base_chance" to "25",
-            "weight" to "30",
-            "rarity" to "rare",
+            "weight"      to "30",
+            "rarity"      to "rare",
             "rarity_name" to "Rare",
-            "guaranteed" to "false",
-            "wins" to "0",
-            "max_wins" to "0",
-            "remaining_wins" to "unlimited",
-            "global_wins" to "0",
+            "guaranteed"  to "false",
+            "wins"            to "0",
+            "max_wins"        to "0",
+            "remaining_wins"  to "unlimited",
+            "global_wins"     to "0",
             "global_max_wins" to "0",
-            "obtainable" to "true",
+            "obtainable"      to "true",
         )
 
         private val KEYS_VALUES = mapOf(
-            "id" to "starter",
-            "name" to "Starter Crate",
+            "id"       to "starter",
+            "name"     to "Starter Crate",
             "material" to "tripwire_hook",
-            "keys" to "3",
+            "keys"          to "3",
             "physical_keys" to "1",
-            "crates" to "0",
+            "crates"        to "0",
         )
 
         private val HISTORY_VALUES = mapOf(
-            "crate" to "starter",
-            "rewards" to "3x Diamonds",
-            "time" to "2026-11-23 12:00",
-            "virtual" to "true",
+            "crate"    to "starter",
+            "rewards"  to "3x Diamonds",
+            "time"     to "2026-11-23 12:00",
+            "virtual"  to "true",
             "material" to "chest",
         )
     }

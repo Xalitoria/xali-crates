@@ -3,6 +3,9 @@
 // at half size (8 pixels of the game high), advances by half its width plus one, and `size_overrides` cut a range of glyphs to the columns
 // from `left` to `right`. Without an override the columns with something in them are kept.
 
+import { isPlainObject } from './util.js'
+import { Zip } from './zip.js'
+
 /** The glyphs of the `.hex` text, as code point to its hex digits. @returns {Map<number, string>} */
 export function parseHex(text) {
   const glyphs = new Map()
@@ -23,6 +26,18 @@ function pixel(hex, digits, row, column) {
   return ((digit >> (3 - (column & 3))) & 1) === 1
 }
 
+function toIntColumn(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback
+}
+
+function parseCodePoint(value) {
+  if (typeof value === 'string') {
+    const chars = [...value]
+    return chars.length === 1 ? chars[0].codePointAt(0) : null
+  }
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0x10ffff ? value : null
+}
+
 /**
  * Where the glyph's columns start and end, and how far it moves the text on.
  * @param {string} hex the glyph's digits
@@ -35,8 +50,8 @@ export function measure(hex, code, overrides = []) {
   let right = bits - 1
   const override = overrides.find((o) => code >= o.from && code <= o.to)
   if (override) {
-    left = Math.max(0, Math.min(bits - 1, Number(override.left) || 0))
-    right = Math.max(left, Math.min(bits - 1, Number(override.right) || left))
+    left = Math.max(0, Math.min(bits - 1, toIntColumn(override.left, 0)))
+    right = Math.max(left, Math.min(bits - 1, toIntColumn(override.right, left)))
   } else {
     let first = -1
     let last = -1
@@ -57,8 +72,8 @@ export function measure(hex, code, overrides = []) {
 /** The RGBA pixels of the columns [left] to [right] of the glyph, 16 rows, white where the bit is set. */
 export function pixels(hex, left, right) {
   const digits = hex.length / 16
-  const safeLeft = Math.max(0, Number(left) || 0)
-  const width = Math.max(1, (Number(right) || safeLeft) - safeLeft + 1)
+  const safeLeft = Math.max(0, toIntColumn(left, 0))
+  const width = Math.max(1, toIntColumn(right, safeLeft) - safeLeft + 1)
   const data = new Uint8ClampedArray(width * 16 * 4)
   for (let row = 0; row < 16; row++) {
     for (let x = 0; x < width; x++) {
@@ -70,11 +85,18 @@ export function pixels(hex, left, right) {
 
 /** `size_overrides` as the numbers the game reads: `from` and `to` are characters. */
 export function readOverrides(list = []) {
-  return list.map((o) => ({
-    from: typeof o.from === 'string' ? o.from.codePointAt(0) : o.from,
-    to: typeof o.to === 'string' ? o.to.codePointAt(0) : o.to,
-    left: o.left, right: o.right,
-  }))
+  if (!Array.isArray(list)) return []
+  const out = []
+  for (const o of list) {
+    if (!isPlainObject(o)) continue
+    const from = parseCodePoint(o.from)
+    const to = parseCodePoint(o.to)
+    if (from === null || to === null || from > to) continue
+    if (typeof o.left !== 'number' || !Number.isInteger(o.left) || o.left < 0) continue
+    if (typeof o.right !== 'number' || !Number.isInteger(o.right) || o.right < o.left) continue
+    out.push({ from, to, left: o.left, right: o.right })
+  }
+  return out
 }
 
 /** The glyphs of some `unihex` providers, read from their zip files when first asked, in the order the providers are listed. */
@@ -101,7 +123,6 @@ export class UnihexSet {
         try {
           const bytes = await this.loadBytes(provider.hex_file)
           if (!bytes) continue
-          const { Zip } = await import('./zip.js')
           const zip = await Zip.open(new Blob([bytes]))
           const entries = new Map()
           for (const name of zip.list().filter((n) => n.endsWith('.hex'))) for (const [code, rows] of parseHex(await zip.text(name))) entries.set(code, rows)

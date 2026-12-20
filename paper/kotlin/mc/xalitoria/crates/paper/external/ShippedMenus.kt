@@ -11,7 +11,7 @@ import kotlin.io.path.writeText
 /** The menus XaliCrates keeps in its own folder for XaliMenu to read, apart from the server. */
 object ShippedMenus {
     /** The names of the menus, each `xalicrates:<name>`: the namespace says whose they are, so no name repeats it. */
-    val NAMES = listOf("crates", "multi", "preview", "keys", "history")
+    val NAMES = ["crates", "multi", "preview", "keys", "history"]
 
     /** Renames `<name>.conf` in [folder] to `<name>.conf.bak`, replacing an earlier backup; false if there is no such file. XaliMenu does not read a `.bak`. */
     @Synchronized
@@ -38,26 +38,27 @@ object ShippedMenus {
             if (file.exists() && !replace) continue
             val text = read(resource) ?: continue
             if (file.exists() && file.readText(Charsets.UTF_8) == text) continue
-            put(folder, name, text)
+            val staged = folder.resolve("$name.conf.tmp")
+            try {
+                staged.writeText(text, Charsets.UTF_8)
+                backUp(folder, name)
+                staged.moveTo(file, overwrite = true)
+            } finally {
+                staged.deleteIfExists()
+            }
             written.add(name)
         }
         return written
     }
 
-    /** Writes [text] as `<name>.conf`, setting aside a file that is there. It is written in full first, so that a write that fails leaves the old file where it was. */
-    private fun put(folder: Path, name: String, text: String) {
-        val staged = folder.resolve("$name.conf.tmp")
-        try {
-            staged.writeText(text, Charsets.UTF_8)
-            backUp(folder, name)
-            staged.moveTo(folder.resolve("$name.conf"), overwrite = true)
-        } finally {
-            staged.deleteIfExists()
-        }
-    }
-
     /** The menu a file an earlier version wrote into XaliMenu's own folder (`crates-history.conf`) was, by the name it has now (`history`). */
-    private val EARLIER = mapOf("crates" to "crates", "crates-multi" to "multi", "crates-preview" to "preview", "crates-keys" to "keys", "crates-history" to "history")
+    private val EARLIER = mapOf(
+        "crates"         to "crates",
+        "crates-multi"   to "multi",
+        "crates-preview" to "preview",
+        "crates-keys"    to "keys",
+        "crates-history" to "history",
+    )
 
     /**
      * The name of the shipped menu that [name] stands for in a config: `xalicrates:history` and `history` are `history`, and `crates-history`, the name

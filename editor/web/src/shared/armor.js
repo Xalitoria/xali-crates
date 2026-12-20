@@ -3,10 +3,11 @@
 // ask for them; `wornCanvas` is the one that draws.
 
 import { Texture } from './assets.js'
+import { safeText } from './util.js'
 
 /** The slot an item of [material] is worn in (`head`, `chest`, `legs`, `feet`), or null for what is not armor. */
 export function slotOf(material) {
-  const id = String(material ?? '').trim().toLowerCase().replace(/^minecraft:/, '')
+  const id = safeText(material).trim().toLowerCase().replace(/^minecraft:/, '')
   if (/(^|_)helmet$/.test(id)) return 'head'
   if (/_chestplate$/.test(id)) return 'chest'
   if (/_leggings$/.test(id)) return 'legs'
@@ -18,9 +19,9 @@ const ARMOR_IDS = { golden: 'gold', turtle: 'turtle_scute' }
 
 /** The equipment asset of an armor item: `iron_chestplate` is `iron`, `golden_boots` is `gold`, the turtle shell is `turtle_scute`. */
 export function equipmentOf(material) {
-  const id = String(material ?? '').trim().toLowerCase().replace(/^minecraft:/, '')
+  const id = safeText(material).trim().toLowerCase().replace(/^minecraft:/, '')
   const prefix = id.replace(/_(helmet|chestplate|leggings|boots)$/, '')
-  return ARMOR_IDS[prefix] ?? prefix
+  return Object.hasOwn(ARMOR_IDS, prefix) ? ARMOR_IDS[prefix] : prefix
 }
 
 /**
@@ -43,18 +44,19 @@ export const WORN = {
 /** The size of the figure in pixels of the game. */
 export const FIGURE = { width: 16, height: 32 }
 
-const bare = (id) => String(id ?? '').trim().toLowerCase().replace(/^minecraft:/, '')
+const bare = (id) => safeText(id).trim().toLowerCase().replace(/^minecraft:/, '')
 
 /**
  * The textures that make up the armor, bottom first, as `{path, tint}` (a path of `textures/`, without the extension; a tint is a color to multiply the texture by).
  * [equipment] is the pack's or the game's `equipment/<id>.json` when there is one, which says the layers, and which of them are dyed: leather is dyed with [dye].
  */
 export function armorLayers(slot, material, equipment, dye) {
+  if (!Object.hasOwn(WORN, slot)) return []
   const { layer } = WORN[slot]
   const id = equipmentOf(material)
   const listed = equipment?.layers?.[layer]
   const entries = Array.isArray(listed) && listed.length ? listed : [{ texture: id }]
-  return entries.filter((e) => typeof e.texture === 'string').map((entry) => {
+  return entries.filter((e) => e && typeof e.texture === 'string').map((entry) => {
     const name = entry.texture.replace(/^minecraft:/, '')
     const undyed = entry.dyeable ? (entry.dyeable.color_when_undyed ?? 0xa06540) & 0xffffff : null
     return { path: `entity/equipment/${layer}/${name}`, tint: entry.dyeable ? (typeof dye === 'number' ? dye : undyed) : null }
@@ -68,7 +70,7 @@ export function armorLayers(slot, material, equipment, dye) {
 export function trimPath(slot, material, trim) {
   const pattern = bare(trim?.pattern)
   const trimMaterial = bare(trim?.material)
-  if (!pattern || !trimMaterial || !slot) return null
+  if (!pattern || !trimMaterial || !slot || !Object.hasOwn(WORN, slot)) return null
   const folder = WORN[slot].layer === 'humanoid_leggings' ? 'humanoid_leggings' : 'humanoid'
   const darker = equipmentOf(material) === trimMaterial ? '_darker' : ''
   return `trims/entity/${folder}/${pattern}_${trimMaterial}${darker}`
@@ -87,6 +89,7 @@ export function compose(slot, layers, trimTexture, textures, scale = 1) {
     if (!texture) return
     // The textures are 64 wide for an armor, but a pack may ship a bigger one: the parts are read in proportion.
     const k = texture.width / 64
+    if (!Object.hasOwn(WORN, slot)) return
     for (const piece of WORN[slot].pieces) {
       const [sx, sy, w, h] = piece.from
       for (let y = 0; y < h * scale; y++) {
