@@ -187,6 +187,7 @@ export function createRequestTimeout(callerSignal, timeoutMs) {
   let timedOut = false
   let timer = null
   let cleaned = false
+  let activeRaces = 0
   const onCallerAbort = () => {
     if (timer) { clearTimeout(timer); timer = null }
     controller.abort(callerSignal.reason)
@@ -197,12 +198,14 @@ export function createRequestTimeout(callerSignal, timeoutMs) {
   }
   if (hasTimeout && !controller.signal.aborted) {
     timer = setTimeout(() => {
+      timer = null
       if (controller.signal.aborted) return
       callerSignal?.removeEventListener?.('abort', onCallerAbort)
       timedOut = true
       controller.abort(new Error('Request timed out'))
     }, timeoutMs)
-    // Unref in Node so an abandoned unconsumed request cannot keep test processes alive; browser timers are numeric.
+    // Start unref'd in Node so an abandoned unconsumed request cannot hang the process,
+    // and ref() while a race() caller is actively awaiting settlement (Node 22 exits early otherwise).
     timer?.unref?.()
   }
   const cleanup = () => {
@@ -216,12 +219,24 @@ export function createRequestTimeout(callerSignal, timeoutMs) {
       Promise.resolve(promise).catch(() => {})
       return Promise.reject(controller.signal.reason ?? new Error(timedOut ? 'Request timed out' : 'Aborted'))
     }
+    activeRaces++
+    timer?.ref?.()
+    let settled = false
+    const release = () => {
+      if (settled) return
+      settled = true
+      activeRaces = Math.max(0, activeRaces - 1)
+      if (activeRaces === 0) timer?.unref?.()
+    }
     return new Promise((resolve, reject) => {
-      const onAbort = () => reject(controller.signal.reason ?? new Error(timedOut ? 'Request timed out' : 'Aborted'))
+      const onAbort = () => {
+        release()
+        reject(controller.signal.reason ?? new Error(timedOut ? 'Request timed out' : 'Aborted'))
+      }
       controller.signal.addEventListener('abort', onAbort, { once: true })
       Promise.resolve(promise).then(
-        (val) => { controller.signal.removeEventListener('abort', onAbort); resolve(val) },
-        (err) => { controller.signal.removeEventListener('abort', onAbort); reject(err) },
+        (val) => { controller.signal.removeEventListener('abort', onAbort); release(); resolve(val) },
+        (err) => { controller.signal.removeEventListener('abort', onAbort); release(); reject(err) },
       )
     })
   }
