@@ -36,7 +36,7 @@ data class MainConfig(
     val database: DatabaseConfig = DatabaseConfig(
         tablePrefix = "xalicrates_",
         sqlite = DatabaseConfig.Sqlite("xalicrates.db"),
-        mysql = DatabaseConfig.Mysql(database = "xalicrates"),
+        remote = DatabaseConfig.Remote(database = "xalicrates"),
     ),
     val keys: KeysSettings = KeysSettings(),
     val crates: CratesSettings = CratesSettings(),

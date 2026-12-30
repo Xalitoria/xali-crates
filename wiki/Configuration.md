@@ -133,7 +133,7 @@ language: "en-us"
 database:
   type: mariadb
   table-prefix: xalicrates_
-  mysql:
+  remote:
     host: "10.0.0.15"
     port: 3306
     database: "xalicrates"
@@ -201,16 +201,16 @@ editor:
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `database.type` | Text | `"sqlite"` | Storage backend: `sqlite`, `mariadb`, or `mysql`. |
+| `database.type` | Text | `"sqlite"` | Storage backend: `sqlite`, `mariadb`, `mysql`, or `postgresql` (`postgres`). |
 | `database.table-prefix` | Text | `"xalicrates_"` | Prefix added to table names (letters, digits, and underscores only). |
 | `database.sqlite.filename` | Text | `"xalicrates.db"` | SQLite file path inside `plugins/XaliCrates/`. |
-| `database.mysql.host` | Text | `"localhost"` | MariaDB or MySQL server address. |
-| `database.mysql.port` | Number | `3306` | MariaDB or MySQL port (`1..65535`). |
-| `database.mysql.database` | Text | `"xalicrates"` | Database name. |
-| `database.mysql.username` | Text | `"root"` | Database username. |
-| `database.mysql.password` | Text | `""` | Database password. |
-| `database.mysql.use-ssl` | Boolean | `false` | Encrypts the database connection with TLS/SSL. |
-| `database.mysql.pool-size` | Number | `10` | Maximum pooled database connections open at once. |
+| `database.remote.host` | Text | `"localhost"` | Remote database server address. |
+| `database.remote.port` | Number | `3306` | Remote database port (`1..65535`; `3306` for MariaDB/MySQL, `5432` for PostgreSQL). |
+| `database.remote.database` | Text | `"xalicrates"` | Database name. |
+| `database.remote.username` | Text | `"root"` | Database username (`root` for MariaDB/MySQL, `postgres` for PostgreSQL). |
+| `database.remote.password` | Text | `""` | Database password. |
+| `database.remote.use-ssl` | Boolean | `false` | Encrypts the database connection with TLS/SSL. |
+| `database.remote.pool-size` | Number | `10` | Maximum pooled database connections open at once. |
 
 ## Key Settings (`keys`)
 
@@ -425,7 +425,7 @@ See [Placeholders](Placeholders#language-file-placeholders) for all formatting m
 
 XaliCrates checks every file on startup and `/xalicrates reload`:
 
-- **Invalid `config.yml` values (rejected):** Out-of-range settings checked by `validate()` — `keys.max-shift-click-opening`, `crates.required-slots`, `opening.max-concurrent-openings`, `opening.tick-interval`, `editor.port`, and `editor.session-minutes` — or broken YAML syntax cause `config.yml` to be rejected instead of loading bad values. *(Note: `history.top-size` is clamped to `1..200`, and `database.mysql.port` is checked when connecting to the database.)*
+- **Invalid `config.yml` values (rejected):** Out-of-range settings checked by `validate()` — `keys.max-shift-click-opening`, `crates.required-slots`, `opening.max-concurrent-openings`, `opening.tick-interval`, `editor.port`, and `editor.session-minutes` — or broken YAML syntax cause `config.yml` to be rejected instead of loading bad values. *(Note: `history.top-size` is clamped to `1..200`, and `database.remote.port` is checked when connecting to the database.)*
 - **Broken crate or animation files (errors):** Errors stop that crate or animation from loading. During `/xalicrates reload`, broken **crates** keep their last working version active so players are not interrupted, while broken **animations** stay unloaded until fixed.
 - **Warnings (file still loads):** Alerts you to non-fatal issues:
   - Unknown or misspelled keys (only the **first** unknown key per file is reported).

@@ -786,6 +786,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
                     plugin.logger.warning("Failed to use up a key or virtual crate for ${player.name}: ${e.message}")
                 }
 
+                // Runs inside NonCancellable rollback; every refund step must run so keys/crates are never lost.
+                @Suppress("KLOT_SWALLOWED_CANCELLATION")
                 suspend fun undo() {
                     onAbortClaim()
                     refundMoney()
@@ -991,6 +993,8 @@ class CrateOpenService(private val plugin: XaliCrates) {
                 var cratesTaken = 0
                 val checkedKeys = HashSet<String>()
 
+                // Runs inside NonCancellable rollback; every refund step must run so keys/crates are never lost.
+                @Suppress("KLOT_SWALLOWED_CANCELLATION")
                 suspend fun undo() {
                     for ([keyId, count] in virtTakenByKey) {
                         if (count > 0) try { VirtualBalanceRepository.giveKeys(playerId, keyId, count) } catch (_: Throwable) {}

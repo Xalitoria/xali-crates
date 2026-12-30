@@ -256,13 +256,17 @@ class KeyService(private val plugin: XaliCrates) {
         if (!plugin.isEnabled) return null
         val claimed = AtomicBoolean()
         val result = CompletableDeferred<Result<T>?>()
-        val scheduled = runCatching {
+        val scheduled = try {
             player.scheduler.run(plugin, {
                 if (claimed.compareAndSet(false, true)) {
                     result.complete(if (player.isOnline && !player.isDead) runCatching(block) else null)
                 }
             }, { if (claimed.compareAndSet(false, true)) result.complete(null) })
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
         if (scheduled == null) return null
         val answer = withTimeoutOrNull(SCHEDULE_TIMEOUT_MS) { result.await() }
         if (answer != null) return answer.getOrThrow()
@@ -273,6 +277,8 @@ class KeyService(private val plugin: XaliCrates) {
      * Gives back keys that were taken for something that came to nothing: used serials become active again and the items
      * return, or, when the player is no longer there to take them, they become virtual keys.
      */
+    // Runs inside NonCancellable rollback; restore/reload failures must not skip virtual-key fallback.
+    @Suppress("KLOT_SWALLOWED_CANCELLATION")
     suspend fun returnKeys(
         player: Player,
         crateId: String,
@@ -294,6 +300,8 @@ class KeyService(private val plugin: XaliCrates) {
         }
     }
 
+    // Runs inside NonCancellable rollback; virtual-key rescue and cache reload are best-effort.
+    @Suppress("KLOT_SWALLOWED_CANCELLATION")
     private suspend fun keepAsVirtual(
         player: UUID,
         crateId: String,

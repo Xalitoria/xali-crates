@@ -70,7 +70,7 @@ database:
   # Always use "mariadb" for MariaDB (especially MariaDB 11+), or "mysql" for MySQL
   type: mariadb
   table-prefix: xalicrates_
-  mysql:
+  remote:
     host: localhost
     port: 3306
     database: xalicrates
